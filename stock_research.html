@@ -2066,11 +2066,10 @@ function buildFanChart(candles, targets, currentPrice) {
 
     // Shaded cone — bounded by actual (un-spread) price positions at the axis
     const cone = bdefs.slice(0, -1).map((b, i) => {
-        const b2 = bdefs[i + 1];
-        const other = b.lbl === 'Current' ? b2 : b2.lbl === 'Current' ? b : null;
-        const col = !other ? 'rgba(63,185,80,0.08)'
-            : other.col === '#f85149' ? 'rgba(248,81,73,0.08)'
-            : 'rgba(96,165,250,0.08)';
+        const b2  = bdefs[i + 1];
+        const col = (b.origY + b2.origY) / 2 < jY
+            ? 'rgba(63,185,80,0.12)'
+            : 'rgba(248,81,73,0.12)';
         return `<polygon points="${f(CHART_X)},${f(jY)} ${f(RPX)},${f(b.origY)} ${f(RPX)},${f(b2.origY)}" fill="${col}"/>`;
     }).join('');
 
