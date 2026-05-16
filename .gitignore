@@ -1,0 +1,8 @@
+# virtualenv
+Lib/
+Scripts/
+pyvenv.cfg
+.virtualenv
+
+# secrets
+.env
