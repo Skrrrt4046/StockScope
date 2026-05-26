@@ -305,7 +305,8 @@
         .expand-btn { background: none; border: none; color: var(--blue); cursor: pointer; font-size: 12px; margin-top: 8px; padding: 0; }
 
         /* ── Visualize Trade full-page overlay (independent — design freely) ── */
-        #visualizeTradePage {
+        #visualizeTradePage,
+        #viewTradePage {
             display: none;
             position: fixed;
             inset: 0;
@@ -313,7 +314,75 @@
             background: var(--bg);
             flex-direction: column;
         }
-        #visualizeTradePage.active { display: flex; }
+        /* View Trade is launched from inside Track Trades (z-index 200),
+           so it needs to sit above it. */
+        #viewTradePage { z-index: 300; }
+        #visualizeTradePage.active,
+        #viewTradePage.active { display: flex; }
+
+        /* ── View Trade — read-only price rows ── */
+        .vt-price-row-readonly {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--fg);
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+        .vw-info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(48,54,61,0.6);
+            font-size: 13px;
+        }
+        .vw-info-row:last-child { border-bottom: none; }
+        .vw-info-row .vw-info-label { color: var(--muted); font-size: 12px; }
+        .vw-info-row .vw-info-value { color: var(--fg); font-weight: 700; font-variant-numeric: tabular-nums; }
+        .vw-info-row .vw-info-value.pos { color: #3fb950; }
+        .vw-info-row .vw-info-value.neg { color: #f85149; }
+
+        /* ── Notes textarea (View Trade panel) ── */
+        .vw-notes {
+            width: 100%;
+            min-height: 110px;
+            max-height: 280px;
+            resize: vertical;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            padding: 10px 12px;
+            font-size: 13px;
+            line-height: 1.5;
+            font-family: inherit;
+            box-sizing: border-box;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+        .vw-notes::placeholder { color: var(--muted); }
+        .vw-notes:focus { border-color: #58a6ff; }
+        .vw-notes-saved {
+            font-size: 11px;
+            color: #3fb950;
+            margin-top: 6px;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .vw-notes-saved.show { opacity: 1; }
+
+        /* ── Inline "View" button on each trade row ── */
+        .tt-view {
+            background: none;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 4px 10px;
+            border-radius: 5px;
+            font-size: 11px;
+            cursor: pointer;
+            width: 100%;
+        }
+        .tt-view:hover { border-color: var(--blue); color: var(--blue); }
 
         .vt-topbar {
             background: var(--surface);
@@ -396,6 +465,24 @@
             cursor: pointer;
             border: none;
         }
+        /* "Auto" button — resets the price-axis stretch back to auto-scale.
+           Used inside .vt-zoom-bar, beside the zoom slider. */
+        .vt-auto-btn {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.07em;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            border-radius: 5px;
+            cursor: pointer;
+            white-space: nowrap;
+            margin-left: 4px;
+            transition: color 0.15s, border-color 0.15s;
+        }
+        .vt-auto-btn:hover { color: #58a6ff; border-color: #58a6ff; }
 
         /* Trade Info panel on the far right (~25% of the viewport width) */
         .vt-info-panel {
@@ -543,6 +630,278 @@
             color: var(--muted);
             font-size: 14px;
         }
+
+        /* ── Track Trades overlay ── */
+        #trackTradesPage {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            background: var(--bg);
+            flex-direction: column;
+        }
+        #trackTradesPage.active { display: flex; }
+
+        .tt-topbar {
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 12px 24px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            flex-shrink: 0;
+        }
+        .tt-title { font-size: 15px; font-weight: 700; }
+
+        /* ── Folder bar ── */
+        .tt-folderbar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 24px;
+            border-bottom: 1px solid var(--border);
+            background: var(--surface);
+            overflow-x: auto;
+            flex-shrink: 0;
+        }
+        .tt-folder-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+        .tt-folder-tab {
+            padding: 6px 12px;
+            border-radius: 6px;
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .tt-folder-tab:hover { color: var(--text); border-color: var(--blue); }
+        .tt-folder-tab.active {
+            background: var(--blue);
+            color: #0d1117;
+            border-color: var(--blue);
+        }
+        .tt-folder-x {
+            opacity: 0.55;
+            font-size: 14px;
+            line-height: 1;
+            cursor: pointer;
+            padding: 0 2px;
+        }
+        .tt-folder-x:hover { opacity: 1; }
+        .tt-folder-new {
+            padding: 6px 12px;
+            border-radius: 6px;
+            background: transparent;
+            border: 1px dashed var(--border);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            margin-left: 4px;
+        }
+        .tt-folder-new:hover { color: var(--text); border-color: var(--text); }
+
+        /* ── Modal overlay (folder picker) ── */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: rgba(0,0,0,0.65);
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 22px;
+            width: 420px;
+            max-width: 92vw;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 12px 48px rgba(0,0,0,0.6);
+        }
+        .modal-title { font-size: 15px; font-weight: 700; margin-bottom: 14px; color: var(--text); }
+        .modal-folder-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            overflow-y: auto;
+            margin-bottom: 14px;
+            max-height: 50vh;
+        }
+        .modal-folder-item {
+            padding: 11px 14px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: transparent;
+            color: var(--text);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: left;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .modal-folder-item:hover { border-color: var(--blue); color: var(--blue); }
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* ── Split layout ── */
+        .tt-split {
+            display: flex;
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
+        }
+        .tt-pane {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .tt-pane-header {
+            padding: 12px 24px 10px;
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--muted);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+        .tt-pane-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px 24px 24px;
+        }
+        /* Closed Trades pane: suppress horizontal scrollbar — its table has
+           more columns than the active pane, but we'd rather have content clip
+           than show a horizontal scroll bar at the bottom. */
+        #ttClosedBody { overflow-x: hidden; }
+        .tt-vdivider {
+            width: 1px;
+            background: var(--border);
+            flex-shrink: 0;
+        }
+
+        .tt-empty {
+            text-align: center;
+            color: var(--muted);
+            font-size: 14px;
+            margin-top: 80px;
+        }
+
+        .tt-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        .tt-table th {
+            text-align: left;
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: var(--muted);
+            padding: 0 14px 10px 14px;
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+        .tt-table td {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+        .tt-table tr:last-child td { border-bottom: none; }
+        .tt-table tr:hover td { background: var(--surface); }
+
+        .tt-ticker {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--blue);
+            cursor: pointer;
+            display: inline-block;
+            transition: color 0.15s;
+        }
+        .tt-ticker:hover { color: #79b8ff; text-decoration: underline; }
+        .tt-date { color: var(--muted); font-size: 11px; }
+        .tt-pos  { color: var(--green); font-weight: 600; }
+        .tt-neg  { color: var(--red);   font-weight: 600; }
+        .tt-neu  { color: var(--text);  font-weight: 600; }
+        .tt-del, .tt-close  {
+            background: none;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 4px 10px;
+            border-radius: 5px;
+            font-size: 11px;
+            cursor: pointer;
+            width: 100%;
+        }
+        .tt-del:hover   { border-color: var(--red);   color: var(--red);   }
+        .tt-close:hover { border-color: var(--green);  color: var(--green); }
+
+        .tt-saved-flash {
+            display: block;
+            margin-top: 10px;
+            background: var(--green);
+            color: #0d1117;
+            font-size: 13px;
+            font-weight: 700;
+            text-align: center;
+            padding: 8px 20px;
+            border-radius: 8px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .tt-saved-flash.show { opacity: 1; }
+
+        /* ── Auto-close toasts ── */
+        #tt-toast-container {
+            position: fixed;
+            bottom: 28px;
+            right: 28px;
+            z-index: 99999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            pointer-events: none;
+        }
+        .tt-toast {
+            padding: 13px 20px;
+            border-radius: 10px;
+            font-size: 13px;
+            font-weight: 700;
+            color: #0d1117;
+            opacity: 0;
+            transform: translateY(10px);
+            transition: opacity 0.3s, transform 0.3s;
+            pointer-events: none;
+            max-width: 300px;
+            line-height: 1.5;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+        }
+        .tt-toast.show { opacity: 1; transform: translateY(0); }
+        .tt-toast.tp   { background: #3fb950; }
+        .tt-toast.sl   { background: #f85149; }
 
         /* ── Chart full-page overlay ── */
         #chartPage {
@@ -762,6 +1121,8 @@
     </style>
 </head>
 <body>
+<!-- Auto-close toast notifications -->
+<div id="tt-toast-container"></div>
 
 <div class="topbar">
     <div class="logo" onclick="goHome()" style="cursor:pointer">StockScope</div>
@@ -769,6 +1130,7 @@
         <input id="tickerInput" type="text" placeholder="Ticker (e.g. AAPL)" maxlength="10" autocomplete="off" spellcheck="false" onfocus="this.select()" />
         <button class="btn" onclick="searchStock()">Search</button>
     </div>
+    <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
 </div>
 
 <!-- Full-screen Visualize Trade page (independent from the News chart page) -->
@@ -785,6 +1147,7 @@
                 <span>−</span>
                 <input type="range" class="vt-zoom-slider" id="vtZoomSlider" min="0" max="1000" value="500">
                 <span>+</span>
+                <button class="vt-auto-btn" id="vtAutoBtn" title="Reset price-axis stretch">Auto</button>
             </div>
         </div>
         <div class="vt-info-panel">
@@ -840,6 +1203,150 @@
             <div id="vtEventsContainer" class="vt-events-container">
                 <div class="vt-events-loading">Loading events…</div>
             </div>
+
+            <!-- Notes — captured into the trade when "Track Trade" is clicked -->
+            <div class="vt-info-title" style="margin-top:22px;">Notes</div>
+            <textarea class="vw-notes" id="vtNotes" placeholder="Add notes about this trade — your thesis, what you saw on the chart, why you're entering here…"></textarea>
+
+            <button class="btn" style="width:100%;margin-top:22px;border:1px solid transparent" onclick="trackTrade()">Track Trade</button>
+            <div class="tt-saved-flash" id="ttFlash">Trade saved!</div>
+        </div>
+    </div>
+</div>
+
+<!-- View Trade overlay (read-only chart of a saved trade's lifetime) -->
+<div id="viewTradePage">
+    <div class="vt-topbar">
+        <button class="btn-ghost" onclick="hideViewTrade()">← Back</button>
+        <div class="vt-title" id="vwTitle"></div>
+    </div>
+    <div class="vt-body">
+        <div class="vt-chart-wrap">
+            <div class="vt-status" id="vwStatus">Loading…</div>
+            <div id="vwChart" style="width:100%;flex:1 1 auto;min-height:0;position:relative;"></div>
+            <div class="vt-zoom-bar">
+                <span>−</span>
+                <input type="range" class="vt-zoom-slider" id="vwZoomSlider" min="0" max="1000" value="1000">
+                <span>+</span>
+                <button class="vt-auto-btn" id="vwAutoBtn" title="Reset price-axis stretch">Auto</button>
+            </div>
+        </div>
+        <div class="vt-info-panel">
+            <div class="vt-info-title">Trade Info</div>
+            <div class="vt-stats-grid">
+                <div class="vt-price-row tp">
+                    <span class="vt-price-row-label">Take Profit</span>
+                    <span class="vt-price-row-readonly" id="vwTpValue">—</span>
+                </div>
+                <div class="vt-price-row reward">
+                    <span class="vt-price-row-label">Reward</span>
+                    <span class="vt-stat-value positive" id="vwRewardValue">—</span>
+                </div>
+                <div class="vt-price-row entry">
+                    <span class="vt-price-row-label">Entry</span>
+                    <span class="vt-price-row-readonly" id="vwEntryValue">—</span>
+                </div>
+                <div class="vt-price-row risk-stat">
+                    <span class="vt-price-row-label">Risk</span>
+                    <span class="vt-stat-value negative" id="vwRiskValue">—</span>
+                </div>
+                <div class="vt-price-row sl">
+                    <span class="vt-price-row-label">Stop Loss</span>
+                    <span class="vt-price-row-readonly" id="vwSlValue">—</span>
+                </div>
+                <div class="vt-price-row rr">
+                    <span class="vt-price-row-label">Risk:Reward</span>
+                    <span class="vt-stat-value neutral" id="vwRRValue">—</span>
+                </div>
+            </div>
+
+            <div class="vt-info-title" style="margin-top:22px;">Portfolio Risk</div>
+            <div class="vt-stats-grid">
+                <div class="vt-price-row" style="border-left-color:#8b949e">
+                    <span class="vt-price-row-label" style="color:#8b949e">Max Risk</span>
+                    <span class="vt-price-row-readonly" id="vwMaxRisk">—</span>
+                </div>
+                <div class="vt-price-row" style="border-left-color:#8b949e">
+                    <span class="vt-price-row-label" style="color:#8b949e">% Of Portfolio</span>
+                    <span class="vt-stat-value neutral" id="vwPortfolioPct">—</span>
+                </div>
+            </div>
+
+            <div class="vt-info-title" style="margin-top:22px;">Timeline</div>
+            <div class="vw-info-row"><span class="vw-info-label">Bought</span><span class="vw-info-value" id="vwBought">—</span></div>
+            <div class="vw-info-row"><span class="vw-info-label">Sold</span><span class="vw-info-value" id="vwSold">—</span></div>
+            <div class="vw-info-row"><span class="vw-info-label">Duration</span><span class="vw-info-value" id="vwDuration">—</span></div>
+
+            <div class="vt-info-title" id="vwPnlTitle" style="margin-top:22px;display:none;">Performance</div>
+            <div class="vw-info-row" id="vwTradePnlRow" style="display:none"><span class="vw-info-label">Trade P&amp;L</span><span class="vw-info-value" id="vwTradePnl">—</span></div>
+            <div class="vw-info-row" id="vwAcctPnlRow"  style="display:none"><span class="vw-info-label">Account P&amp;L</span><span class="vw-info-value" id="vwAcctPnl">—</span></div>
+            <div class="vw-info-row" id="vwAutoCloseRow" style="display:none"><span class="vw-info-label">Auto-close</span><span class="vw-info-value" id="vwAutoClose">—</span></div>
+
+            <div class="vt-info-title" style="margin-top:22px;">Notes</div>
+            <textarea class="vw-notes" id="vwNotes" placeholder="Add notes about this trade — your thesis, what you saw on the chart, what worked or didn't…"></textarea>
+            <div class="vw-notes-saved" id="vwNotesSaved">Saved ✓</div>
+        </div>
+    </div>
+</div>
+
+<!-- Track Trades overlay -->
+<div id="trackTradesPage">
+    <div class="tt-topbar">
+        <button class="btn-ghost" onclick="hideTrackedTrades()">← Back</button>
+        <div class="tt-title">Tracked Trades</div>
+    </div>
+    <div class="tt-folderbar">
+        <div class="tt-folder-tabs" id="ttFolderTabs"></div>
+        <button class="tt-folder-new" onclick="createFolder()">+ New Folder</button>
+    </div>
+    <div class="tt-split">
+        <div class="tt-pane">
+            <div class="tt-pane-header">Active Trades</div>
+            <div class="tt-pane-body" id="ttActiveBody"></div>
+        </div>
+        <div class="tt-vdivider"></div>
+        <div class="tt-pane">
+            <div class="tt-pane-header">Closed Trades</div>
+            <div class="tt-pane-body" id="ttClosedBody"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Close Trade modal (lets the user pick "now" or a custom past date/time) -->
+<div id="closeTradeModal" class="modal-overlay" onclick="if(event.target===this)cancelCloseTrade()">
+    <div class="modal-card">
+        <div class="modal-title">Close Trade</div>
+        <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px">When did you close this trade?</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer">
+                <input type="radio" name="ctTime" value="now" id="ctTimeNow" checked onchange="_onCloseTimeModeChange()">
+                <span>Right now</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer">
+                <input type="radio" name="ctTime" value="custom" id="ctTimeCustom" onchange="_onCloseTimeModeChange()">
+                <span>At a specific date &amp; time</span>
+            </label>
+            <input type="datetime-local" id="ctTimeInput" disabled
+                   style="background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);
+                          padding:8px 10px;font-size:13px;font-family:inherit;outline:none;margin-left:24px;
+                          color-scheme:dark">
+            <div id="ctTimeError" style="display:none;color:#f85149;font-size:12px;margin-left:24px;margin-top:-2px"></div>
+        </div>
+        <div class="modal-actions">
+            <button class="btn-ghost" onclick="cancelCloseTrade()">Cancel</button>
+            <button class="btn" id="ctConfirmBtn" onclick="confirmCloseTrade()" style="border:1px solid transparent">Close Trade</button>
+        </div>
+    </div>
+</div>
+
+<!-- Folder picker modal (used when tracking a new trade) -->
+<div id="folderPickerModal" class="modal-overlay" onclick="if(event.target===this)cancelFolderPicker()">
+    <div class="modal-card">
+        <div class="modal-title">Save trade to folder</div>
+        <div class="modal-folder-list" id="folderPickerList"></div>
+        <div class="modal-actions">
+            <button class="btn-ghost" onclick="createFolderFromPicker()">+ New folder</button>
+            <button class="btn-ghost" onclick="cancelFolderPicker()">Cancel</button>
         </div>
     </div>
 </div>
@@ -851,9 +1358,15 @@
         <div class="chart-page-title" id="chartPageTitle"></div>
     </div>
     <div class="chart-page-body">
-        <div class="chart-page-chart">
+        <div class="chart-page-chart" style="display:flex;flex-direction:column">
             <div class="chart-status" id="chartStatus">Loading…</div>
-            <div id="priceChart" style="width:100%;height:100%;position:relative;"></div>
+            <div id="priceChart" style="width:100%;flex:1 1 auto;min-height:0;position:relative;"></div>
+            <div class="vt-zoom-bar">
+                <span>−</span>
+                <input type="range" class="vt-zoom-slider" id="cpZoomSlider" min="0" max="1000" value="1000">
+                <span>+</span>
+                <button class="vt-auto-btn" id="cpAutoBtn" title="Reset price-axis stretch">Auto</button>
+            </div>
         </div>
         <div class="chart-controls" id="chartControls" style="display:none">
             <button class="btn-ghost" id="selectBtn" onclick="toggleSelectionMode()">Select Period</button>
@@ -934,12 +1447,1144 @@ function goHome() {
     renderWelcome();
 }
 
+// ── Track Trades ─────────────────────────────────────────────
+const _livePrices       = {};    // { TICKER: latestPrice }
+let   _ttAutoCloseTimer = null;  // setInterval handle for auto-close polling
+
+// ── Toast notification ────────────────────────────────────────
+function _showAutoCloseToast(ticker, reason, price) {
+    const container = document.getElementById('tt-toast-container');
+    if (!container) return;
+    const isTp  = reason === 'tp';
+    const label = isTp ? '🎯 Take Profit Hit' : '🛑 Stop Loss Hit';
+    const el    = document.createElement('div');
+    el.className = `tt-toast ${isTp ? 'tp' : 'sl'}`;
+    el.innerHTML = `${label}<br><span style="font-size:12px;font-weight:600">${ticker} auto-closed at $${Number(price).toFixed(2)}</span>`;
+    container.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+    setTimeout(() => {
+        el.classList.remove('show');
+        setTimeout(() => el.remove(), 350);
+    }, 6000);
+}
+
+// ── Auto-close polling ────────────────────────────────────────
+async function _autoCheckTrades() {
+    let trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    if (!trades.length) { _stopAutoCheck(); return; }
+
+    // Fetch fresh prices for every tracked ticker
+    const tickers = [...new Set(trades.map(t => t.ticker))];
+    await Promise.all(tickers.map(async ticker => {
+        try {
+            const q = await fi(`/api/quote/${ticker}`);
+            if (q?.c) _livePrices[ticker] = q.c;
+        } catch (_) {}
+    }));
+
+    // Re-read in case a concurrent action changed storage
+    trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const closed    = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const remaining = [];
+    let   anyHit    = false;
+
+    for (const t of trades) {
+        const price = _livePrices[t.ticker];
+        let reason  = null;
+        if (price != null && t.tp != null && t.sl != null) {
+            if (price >= t.tp) reason = 'tp';
+            else if (price <= t.sl) reason = 'sl';
+        }
+        if (reason) {
+            closed.unshift({
+                ...t,
+                closedAt:        new Date().toISOString(),
+                closedPrice:     price,
+                autoCloseReason: reason,
+            });
+            _showAutoCloseToast(t.ticker, reason, price);
+            anyHit = true;
+        } else {
+            remaining.push(t);
+        }
+    }
+
+    if (anyHit) {
+        localStorage.setItem('ss_trades',        JSON.stringify(remaining));
+        localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+        if (document.getElementById('trackTradesPage')?.classList.contains('active')) {
+            renderTrackedTradesTable();
+        }
+        if (!remaining.length) _stopAutoCheck();
+    }
+}
+
+function _startAutoCheck() {
+    if (_ttAutoCloseTimer) return;                                    // already running
+    if (!JSON.parse(localStorage.getItem('ss_trades') || '[]').length) return; // nothing to watch
+    _autoCheckTrades();                                               // run immediately
+    _ttAutoCloseTimer = setInterval(_autoCheckTrades, 60_000);       // then every 60 s
+}
+
+function _stopAutoCheck() {
+    clearInterval(_ttAutoCloseTimer);
+    _ttAutoCloseTimer = null;
+}
+
+// ── Folders ───────────────────────────────────────────────────
+const DEFAULT_FOLDER_ID = 'default';
+
+function _getFolders() {
+    let folders = null;
+    try { folders = JSON.parse(localStorage.getItem('ss_folders') || 'null'); } catch (_) {}
+    if (!Array.isArray(folders) || !folders.length) {
+        folders = [{ id: DEFAULT_FOLDER_ID, name: 'Trading Strategy #1' }];
+        localStorage.setItem('ss_folders', JSON.stringify(folders));
+    }
+    return folders;
+}
+
+function _saveFolders(f) { localStorage.setItem('ss_folders', JSON.stringify(f)); }
+
+function _getCurrentFolderId() {
+    const folders = _getFolders();
+    const stored  = localStorage.getItem('ss_current_folder');
+    return folders.some(f => f.id === stored) ? stored : folders[0].id;
+}
+
+function _setCurrentFolderId(id) {
+    localStorage.setItem('ss_current_folder', id);
+}
+
+function createFolder() {
+    const name = prompt('Folder name:');
+    if (!name || !name.trim()) return;
+    const folders = _getFolders();
+    const newFolder = { id: 'f_' + Date.now(), name: name.trim() };
+    folders.push(newFolder);
+    _saveFolders(folders);
+    _setCurrentFolderId(newFolder.id);
+    renderFolderBar();
+    renderTrackedTradesTable();
+}
+
+function selectFolder(id) {
+    _setCurrentFolderId(id);
+    renderFolderBar();
+    renderTrackedTradesTable();
+}
+
+function deleteFolder(id, evt) {
+    if (evt) evt.stopPropagation();
+    const folders = _getFolders();
+    if (folders.length === 1) {
+        alert('Cannot delete the only folder.');
+        return;
+    }
+    const folder     = folders.find(f => f.id === id);
+    const fallback   = folders.find(f => f.id !== id);
+    if (!confirm(`Delete folder "${folder.name}"? Any trades inside it will be moved to "${fallback.name}".`)) return;
+
+    const reassign = list => list.map(t =>
+        (t.folderId || DEFAULT_FOLDER_ID) === id ? { ...t, folderId: fallback.id } : t
+    );
+    localStorage.setItem('ss_trades',
+        JSON.stringify(reassign(JSON.parse(localStorage.getItem('ss_trades') || '[]'))));
+    localStorage.setItem('ss_closed_trades',
+        JSON.stringify(reassign(JSON.parse(localStorage.getItem('ss_closed_trades') || '[]'))));
+
+    _saveFolders(folders.filter(f => f.id !== id));
+    if (_getCurrentFolderId() === id) _setCurrentFolderId(fallback.id);
+    renderFolderBar();
+    renderTrackedTradesTable();
+}
+
+function renameFolder(id, evt) {
+    if (evt) evt.stopPropagation();
+    const folders = _getFolders();
+    const folder  = folders.find(f => f.id === id);
+    if (!folder) return;
+    const name = prompt('Rename folder:', folder.name);
+    if (name == null) return;                  // user cancelled
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === folder.name) return;
+    folder.name = trimmed;
+    _saveFolders(folders);
+    renderFolderBar();
+}
+
+function renderFolderBar() {
+    const tabs = document.getElementById('ttFolderTabs');
+    if (!tabs) return;
+    const folders = _getFolders();
+    const current = _getCurrentFolderId();
+    tabs.innerHTML = folders.map(f => {
+        const isActive = f.id === current;
+        const editBtn  = `<span class="tt-folder-x" onclick="renameFolder('${f.id}', event)" title="Rename folder">✎</span>`;
+        const closeBtn = folders.length > 1
+            ? `<span class="tt-folder-x" onclick="deleteFolder('${f.id}', event)" title="Delete folder">×</span>`
+            : '';
+        return `
+            <button class="tt-folder-tab ${isActive ? 'active' : ''}" onclick="selectFolder('${f.id}')">
+                <span>📁 ${escHtml(f.name)}</span>
+                ${editBtn}
+                ${closeBtn}
+            </button>`;
+    }).join('');
+}
+
+// ── Folder picker modal (used when saving a new trade) ────────
+let _pendingTrade = null;
+
+function showFolderPicker() {
+    const list    = document.getElementById('folderPickerList');
+    const folders = _getFolders();
+    list.innerHTML = folders.map(f => `
+        <button class="modal-folder-item" onclick="confirmFolderPicker('${f.id}')">
+            📁 ${escHtml(f.name)}
+        </button>`).join('');
+    document.getElementById('folderPickerModal').classList.add('active');
+}
+
+function cancelFolderPicker() {
+    _pendingTrade = null;
+    document.getElementById('folderPickerModal').classList.remove('active');
+}
+
+function confirmFolderPicker(folderId) {
+    if (!_pendingTrade) {
+        document.getElementById('folderPickerModal').classList.remove('active');
+        return;
+    }
+    _pendingTrade.folderId = folderId;
+    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    trades.unshift(_pendingTrade);
+    localStorage.setItem('ss_trades', JSON.stringify(trades));
+    _pendingTrade = null;
+    document.getElementById('folderPickerModal').classList.remove('active');
+
+    // Clear the Notes textarea so the next trade starts fresh.
+    const notesEl = document.getElementById('vtNotes');
+    if (notesEl) notesEl.value = '';
+
+    _startAutoCheck();
+
+    const flash = document.getElementById('ttFlash');
+    if (flash) {
+        flash.classList.add('show');
+        setTimeout(() => flash.classList.remove('show'), 1800);
+    }
+}
+
+function createFolderFromPicker() {
+    const name = prompt('Folder name:');
+    if (!name || !name.trim()) return;
+    const folders = _getFolders();
+    const newFolder = { id: 'f_' + Date.now(), name: name.trim() };
+    folders.push(newFolder);
+    _saveFolders(folders);
+    confirmFolderPicker(newFolder.id);
+}
+
+async function _fetchLivePrices() {
+    const trades  = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const tickers = [...new Set(trades.map(t => t.ticker))];
+    await Promise.all(tickers.map(async ticker => {
+        try {
+            const q = await fi(`/api/quote/${ticker}`);
+            if (q?.c) _livePrices[ticker] = q.c;
+        } catch (_) {}
+    }));
+}
+
+// ── View Trade page ──────────────────────────────────────────
+let _vwChartInstance = null;
+
+function _findTradeById(id) {
+    const active = JSON.parse(localStorage.getItem('ss_trades')        || '[]');
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    return active.find(t => t.id === id) || closed.find(t => t.id === id) || null;
+}
+
+// Persist freeform notes onto a trade in either the active or closed list.
+// Returns true if the trade was found and updated.
+function _saveTradeNotes(id, notes) {
+    const updateInKey = (storageKey) => {
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        const idx  = list.findIndex(t => t.id === id);
+        if (idx === -1) return false;
+        list[idx].notes = notes;
+        localStorage.setItem(storageKey, JSON.stringify(list));
+        return true;
+    };
+    return updateInKey('ss_trades') || updateInKey('ss_closed_trades');
+}
+
+function _fmtMoney(n)   { return n != null ? '$' + Number(n).toFixed(2) : '—'; }
+function _fmtPct(n)     { return n != null ? Number(n).toFixed(2) + '%' : '—'; }
+function _fmtDateTime(s) {
+    if (!s) return '—';
+    const d = new Date(s);
+    const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    // Date-only ISO strings (saved when the trade-start handle was dragged) end
+    // in T00:00:00.000Z — skip the time portion so it doesn't show "12:00 AM".
+    if (typeof s === 'string' && /T00:00:00(\.\d+)?Z?$/.test(s)) return dateStr;
+    return dateStr + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+function _fmtDur(ms) {
+    if (!isFinite(ms) || ms < 0) return '—';
+    const mins  = Math.floor(ms / 60000);
+    const hours = Math.floor(mins / 60);
+    const days  = Math.floor(hours / 24);
+    if (days  > 0) return `${days}d ${hours % 24}h`;
+    if (hours > 0) return `${hours}h ${mins % 60}m`;
+    if (mins  > 0) return `${mins}m`;
+    return '<1m';
+}
+
+async function viewTrade(id) {
+    const trade = _findTradeById(id);
+    if (!trade) return;
+
+    // Populate info panel
+    document.getElementById('vwTitle').textContent = `${trade.ticker} — View Trade`;
+    document.getElementById('vwTpValue').textContent    = _fmtMoney(trade.tp);
+    document.getElementById('vwEntryValue').textContent = _fmtMoney(trade.entry);
+    document.getElementById('vwSlValue').textContent    = _fmtMoney(trade.sl);
+    document.getElementById('vwRewardValue').textContent = trade.reward != null ? '+' + _fmtPct(trade.reward) : '—';
+    document.getElementById('vwRiskValue').textContent   = trade.risk   != null ? '-' + _fmtPct(trade.risk)   : '—';
+    document.getElementById('vwRRValue').textContent     = trade.rr     != null ? '1:' + trade.rr.toFixed(2)  : '—';
+    document.getElementById('vwMaxRisk').textContent     = _fmtPct(trade.maxRisk);
+    document.getElementById('vwPortfolioPct').textContent= _fmtPct(trade.portfolioPct);
+
+    document.getElementById('vwBought').textContent   = _fmtDateTime(trade.savedAt);
+    const isClosed = !!trade.closedAt;
+    document.getElementById('vwSold').textContent     = isClosed ? _fmtDateTime(trade.closedAt) : 'Active';
+    const endTime = isClosed ? new Date(trade.closedAt) : new Date();
+    document.getElementById('vwDuration').textContent = _fmtDur(endTime - new Date(trade.savedAt));
+
+    // Performance section (closed only)
+    const pnlTitle = document.getElementById('vwPnlTitle');
+    const tpRow    = document.getElementById('vwTradePnlRow');
+    const acRow    = document.getElementById('vwAcctPnlRow');
+    const arRow    = document.getElementById('vwAutoCloseRow');
+    if (isClosed) {
+        const tradePnl = trade.closedPrice != null && trade.entry != null
+                       ? ((trade.closedPrice - trade.entry) / trade.entry) * 100 : null;
+        const acctPnl  = (tradePnl != null && trade.portfolioPct != null)
+                       ? (tradePnl * trade.portfolioPct) / 100 : null;
+        const fmtSigned = (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+        const tpEl = document.getElementById('vwTradePnl');
+        const acEl = document.getElementById('vwAcctPnl');
+        tpEl.textContent = fmtSigned(tradePnl);
+        acEl.textContent = fmtSigned(acctPnl);
+        tpEl.className = 'vw-info-value ' + (tradePnl == null ? '' : tradePnl >= 0 ? 'pos' : 'neg');
+        acEl.className = 'vw-info-value ' + (acctPnl  == null ? '' : acctPnl  >= 0 ? 'pos' : 'neg');
+        pnlTitle.style.display = '';
+        tpRow.style.display = '';
+        acRow.style.display = '';
+        if (trade.autoCloseReason) {
+            const arEl = document.getElementById('vwAutoClose');
+            arEl.textContent = trade.autoCloseReason === 'tp' ? 'Take Profit hit' : 'Stop Loss hit';
+            arEl.className   = 'vw-info-value ' + (trade.autoCloseReason === 'tp' ? 'pos' : 'neg');
+            arRow.style.display = '';
+        } else {
+            arRow.style.display = 'none';
+        }
+    } else {
+        pnlTitle.style.display = 'none';
+        tpRow.style.display = 'none';
+        acRow.style.display = 'none';
+        arRow.style.display = 'none';
+    }
+
+    // ── Notes: load existing, wire auto-save on input ──
+    const notesEl = document.getElementById('vwNotes');
+    const savedEl = document.getElementById('vwNotesSaved');
+    notesEl.value = trade.notes || '';
+    savedEl.classList.remove('show');
+    // Replace the listener each time the page is opened so it always closes
+    // over the current trade id.
+    let _notesTimer = null;
+    notesEl.oninput = () => {
+        clearTimeout(_notesTimer);
+        _notesTimer = setTimeout(() => {
+            _saveTradeNotes(trade.id, notesEl.value);
+            savedEl.classList.add('show');
+            setTimeout(() => savedEl.classList.remove('show'), 1500);
+        }, 350); // debounce — save after the user pauses typing
+    };
+
+    // Show page
+    document.getElementById('viewTradePage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+
+    // Fetch candles covering the trade window + 6 months preceding it.
+    // The candles API always ends at "now", so we need enough days to reach
+    // back from now to (savedAt - 6 months).
+    document.getElementById('vwStatus').textContent = 'Loading chart…';
+    const startMs       = new Date(trade.savedAt).getTime();
+    const daysSinceOpen = (Date.now() - startMs) / 86400000;
+    const PRE_TRADE_DAYS = 183;                              // ~6 months
+    const minDays        = daysSinceOpen + PRE_TRADE_DAYS;
+    const range   = minDays <= 30  ? '1mo'
+                  : minDays <= 90  ? '3mo'
+                  : minDays <= 183 ? '6mo'
+                  : minDays <= 365 ? '1y'
+                  : minDays <= 730 ? '2y' : '5y';
+
+    try {
+        const candles = await fi(`/api/candles/${trade.ticker}?range=${range}`);
+        if (!candles || candles.s === 'no_data' || !candles.c?.length) {
+            document.getElementById('vwStatus').textContent = 'No chart data available for this ticker.';
+            return;
+        }
+        document.getElementById('vwStatus').textContent = '';
+        _renderViewTradeChart(trade, candles);
+    } catch (e) {
+        document.getElementById('vwStatus').textContent = 'Failed to load chart data.';
+    }
+}
+
+function hideViewTrade() {
+    document.getElementById('viewTradePage').classList.remove('active');
+    document.body.style.overflow = '';
+    if (_vwChartInstance) { _vwChartInstance.remove(); _vwChartInstance = null; }
+}
+
+function _renderViewTradeChart(trade, candles) {
+    const { o: opens, h: highs, l: lows, c: closes, t: timestamps } = candles;
+    const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
+
+    let data = timestamps.map((t, i) => ({
+        time: toDate(t), open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+    })).filter(d => d.open != null && d.high != null && d.low != null && d.close != null);
+
+    // ── Trim data to exactly [savedAt − 6 months, closedAt (or now)] ──
+    // Yahoo's candles API only supports a fixed lookback ending at "now", so for
+    // a closed trade that ended weeks ago we'd otherwise be loading extra
+    // post-trade candles. Slice them off here so the chart shows only the
+    // trade window plus the 6-month preamble.
+    const DAY      = 86400;
+    const PRE_DAYS = 183;                                              // ~6 months
+    const startTs  = Math.floor(new Date(trade.savedAt).getTime() / 1000);
+    const endTs    = trade.closedAt
+        ? Math.floor(new Date(trade.closedAt).getTime() / 1000)
+        : Math.floor(Date.now() / 1000);
+    const fromDate   = toDate(startTs - PRE_DAYS * DAY);
+    const endDateStr = toDate(endTs);
+    data = data.filter(d => d.time >= fromDate && d.time <= endDateStr);
+
+    if (!data.length) {
+        document.getElementById('vwStatus').textContent = 'No valid candle data.';
+        return;
+    }
+
+    if (_vwChartInstance) { _vwChartInstance.remove(); _vwChartInstance = null; }
+
+    const container = document.getElementById('vwChart');
+    container.innerHTML = '';
+    container.style.position = 'relative';
+
+    const chart = LightweightCharts.createChart(container, {
+        width:  container.clientWidth,
+        height: container.clientHeight,
+        layout: { background: { color: '#0d1117' }, textColor: '#8b949e' },
+        grid: {
+            vertLines: { color: 'rgba(48,54,61,0.5)' },
+            horzLines: { color: 'rgba(48,54,61,0.5)' },
+        },
+        crosshair:        { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale:  { borderColor: '#30363d', autoScale: true },
+        timeScale:        { borderColor: '#30363d', timeVisible: false, fixRightEdge: true },
+        // ── Lock the rightmost in-trade candle to the right side. ──
+        //  • No horizontal panning, so the right edge can't drift left.
+        //  • Wheel/pinch still zoom (anchored — see subscribeVisibleLogicalRangeChange below).
+        handleScroll: {
+            mouseWheel:       false,
+            pressedMouseMove: false,
+            horzTouchDrag:    false,
+            vertTouchDrag:    false,
+        },
+        handleScale: {
+            mouseWheel:           true,
+            pinch:                true,
+            // Click + drag on the right price axis to stretch / squeeze candlesticks
+            // vertically. The time-axis drag stays OFF so the rightmost-candle anchor
+            // (see subscribeVisibleLogicalRangeChange below) isn't broken.
+            axisPressedMouseMove: { time: false, price: true },
+            axisDoubleClickReset: false,
+        },
+        kineticScroll: { touch: false, mouse: false },
+    });
+    _vwChartInstance = chart;
+
+    const series = chart.addCandlestickSeries({
+        upColor: '#3fb950', downColor: '#f85149',
+        borderUpColor: '#3fb950', borderDownColor: '#f85149',
+        wickUpColor: '#3fb950', wickDownColor: '#f85149',
+        // Closed trades: hide the floating "last price" axis label and dashed line —
+        // the relevant marker for a finished trade is the Closed price, not today's quote.
+        lastValueVisible: !trade.closedAt,
+        priceLineVisible: !trade.closedAt,
+    });
+    series.setData(data);
+
+    // Give the price scale a bit of breathing room top/bottom so the TP and SL
+    // reference lines don't sit flush against the chart edges.
+    chart.priceScale('right').applyOptions({
+        autoScale: true,
+        scaleMargins: { top: 0.08, bottom: 0.08 },
+    });
+
+    // Fixed (non-draggable) reference lines for TP / Entry / SL.
+    // For closed trades we also draw (or merge) a "Closed" label:
+    //   • If closedPrice == TP → prepend "Closed · " to the TP axis label
+    //     (same green line, so labels sit side-by-side instead of overlapping).
+    //   • If closedPrice == SL → same treatment on the SL line (red).
+    //   • Otherwise → a separate orange "Closed" price line.
+    const lineCfg = {
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+    };
+    const isClosed    = !!trade.closedAt;
+    const closedPrice = isClosed ? trade.closedPrice : null;
+    // Epsilon ≈ 0.1% of the trade's TP-SL range (or 1¢ fallback) — tolerates floating-point dust.
+    const eps = (trade.tp != null && trade.sl != null)
+        ? Math.max(Math.abs(trade.tp - trade.sl) * 0.001, 0.001)
+        : 0.01;
+    const closedAtTp = isClosed && closedPrice != null && trade.tp != null
+                     && Math.abs(closedPrice - trade.tp) <= eps;
+    const closedAtSl = isClosed && closedPrice != null && trade.sl != null
+                     && Math.abs(closedPrice - trade.sl) <= eps;
+
+    const tpTitle = closedAtTp ? 'Closed · Take Profit' : 'Take Profit';
+    const slTitle = closedAtSl ? 'Closed · Stop Loss'   : 'Stop Loss';
+
+    if (trade.tp    != null) series.createPriceLine({ price: trade.tp,    color: '#3fb950', title: tpTitle, ...lineCfg });
+    if (trade.entry != null) series.createPriceLine({ price: trade.entry, color: '#58a6ff', title: 'Entry', ...lineCfg });
+    if (trade.sl    != null) series.createPriceLine({ price: trade.sl,    color: '#f85149', title: slTitle, ...lineCfg });
+
+    if (isClosed && closedPrice != null && !closedAtTp && !closedAtSl) {
+        series.createPriceLine({
+            price: closedPrice,
+            color: '#f0883e',
+            title: 'Closed',
+            ...lineCfg,
+        });
+    }
+
+    // Overlay canvas for shaded TP↔Entry (green) and Entry↔SL (red) regions,
+    // CLIPPED to only the candles between savedAt and closedAt (or now).
+    const overlay = document.createElement('canvas');
+    overlay.style.position      = 'absolute';
+    overlay.style.inset         = '0';
+    overlay.style.pointerEvents = 'none';
+    overlay.style.zIndex        = '1';
+    container.appendChild(overlay);
+
+    const startDate = toDate(Math.floor(new Date(trade.savedAt).getTime() / 1000));
+    const endDate   = trade.closedAt
+        ? toDate(Math.floor(new Date(trade.closedAt).getTime() / 1000))
+        : data[data.length - 1].time;
+
+    // ── Find the candles inside the bought→sold window. ──
+    // Robust to:
+    //  • single-day trades  (bought == sold → exactly one candle covered)
+    //  • dates on non-trading days (weekend, holiday → snap to nearest)
+    //  • timezone drift where savedAt's UTC date is a day off from the trading day
+    let firstInTrade = data.find(d => d.time >= startDate);
+    if (!firstInTrade) {
+        // No candle on/after savedAt — fall back to the latest candle before it.
+        for (let i = data.length - 1; i >= 0; i--) {
+            if (data[i].time <= startDate) { firstInTrade = data[i]; break; }
+        }
+    }
+    let lastInTrade = null;
+    for (let i = data.length - 1; i >= 0; i--) {
+        if (data[i].time <= endDate) { lastInTrade = data[i]; break; }
+    }
+    if (!lastInTrade) {
+        // No candle on/before closedAt — fall back to the earliest after it.
+        lastInTrade = data.find(d => d.time >= endDate);
+    }
+    // Guarantee correct ordering (covers same-day trades where indices coincide).
+    if (firstInTrade && lastInTrade && firstInTrade.time > lastInTrade.time) {
+        [firstInTrade, lastInTrade] = [lastInTrade, firstInTrade];
+    }
+
+    const drawFills = () => {
+        const dpr = window.devicePixelRatio || 1;
+        const cw  = container.clientWidth;
+        const ch  = container.clientHeight;
+        if (!cw || !ch) return;
+        if (overlay.width !== cw * dpr || overlay.height !== ch * dpr) {
+            overlay.width  = cw * dpr;
+            overlay.height = ch * dpr;
+            overlay.style.width  = cw + 'px';
+            overlay.style.height = ch + 'px';
+        }
+        const ctx = overlay.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cw, ch);
+
+        if (!firstInTrade || !lastInTrade || trade.tp == null || trade.entry == null || trade.sl == null) return;
+
+        const tsScale  = chart.timeScale();
+        const firstX   = tsScale.timeToCoordinate(firstInTrade.time);
+        const lastX    = tsScale.timeToCoordinate(lastInTrade.time);
+        if (firstX == null || lastX == null) return;
+
+        const barW = tsScale.options().barSpacing || 6;
+        const left  = Math.max(0, firstX - barW / 2);
+        const right = Math.min(cw - chart.priceScale('right').width(), lastX + barW / 2);
+        const w     = Math.max(0, right - left);
+
+        const tpY    = series.priceToCoordinate(trade.tp);
+        const entryY = series.priceToCoordinate(trade.entry);
+        const slY    = series.priceToCoordinate(trade.sl);
+
+        if (tpY != null && entryY != null && entryY > tpY) {
+            ctx.fillStyle = 'rgba(63, 185, 80, 0.18)';
+            ctx.fillRect(left, tpY, w, entryY - tpY);
+        }
+        if (entryY != null && slY != null && slY > entryY) {
+            ctx.fillStyle = 'rgba(248, 81, 73, 0.18)';
+            ctx.fillRect(left, entryY, w, slY - entryY);
+        }
+    };
+
+    // ── Anchor the rightmost candle (= closedAt / now) to a fixed fraction of the chart. ──
+    //   • Data was already trimmed to [savedAt − 6mo, closedAt], so the last candle
+    //     IS the right anchor and the initial span covers the entire dataset.
+    //   • ANCHOR_X_FRACTION = 0.97 leaves a small gap before the price axis.
+    //   • On every zoom (wheel/pinch), recompute `from` from the new span and re-apply.
+    const ANCHOR_LOGICAL    = data.length - 0.5;
+    const ANCHOR_X_FRACTION = 0.97;
+    const INITIAL_SPAN      = Math.max(data.length, 5);
+    const MIN_SPAN          = 5;
+    const MAX_SPAN          = data.length;
+    let   _isReanchoring    = false;
+    let   currentSpan       = INITIAL_SPAN;
+
+    const applyAnchoredRange = (span) => {
+        const from = ANCHOR_LOGICAL - ANCHOR_X_FRACTION * span;
+        const to   = from + span;
+        _isReanchoring = true;
+        chart.timeScale().setVisibleLogicalRange({ from, to });
+        requestAnimationFrame(() => {
+            _isReanchoring = false;
+            drawFills();
+        });
+    };
+
+    // Re-pin on zoom: if the user wheels/pinches, lightweight-charts will mutate the
+    // range. We grab the new span and re-apply with the same anchor.
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (!range) return;
+        if (_isReanchoring) { drawFills(); return; }
+        const newSpan = range.to - range.from;
+        if (Math.abs(newSpan - currentSpan) < 0.001) {
+            // No zoom — must have been a pan attempt; snap back to anchor.
+            applyAnchoredRange(currentSpan);
+            return;
+        }
+        currentSpan = Math.max(MIN_SPAN, Math.min(MAX_SPAN, newSpan));
+        applyAnchoredRange(currentSpan);
+    });
+
+    applyAnchoredRange(INITIAL_SPAN);
+    requestAnimationFrame(() => { drawFills(); requestAnimationFrame(drawFills); });
+
+    // ── Zoom slider beneath the x-axis ──
+    // Maps a 0..1000 slider value to a log-scale span (MIN_SPAN..INITIAL_SPAN candles).
+    // Slider all the way right (1000) = fully zoomed out to the trade-window view.
+    const SLIDER_MAX = 1000;
+    const sliderToSpan = (val) => {
+        const t = val / SLIDER_MAX;
+        return Math.exp(Math.log(MIN_SPAN) + t * (Math.log(INITIAL_SPAN) - Math.log(MIN_SPAN)));
+    };
+    const zoomSlider = document.getElementById('vwZoomSlider');
+    if (zoomSlider) {
+        zoomSlider.value = SLIDER_MAX;
+        zoomSlider.oninput = () => {
+            const span = sliderToSpan(Number(zoomSlider.value));
+            currentSpan = span;
+            applyAnchoredRange(span);
+        };
+    }
+
+    // Auto button — restore automatic price-axis scaling after a vertical drag.
+    const autoBtn = document.getElementById('vwAutoBtn');
+    if (autoBtn) {
+        autoBtn.onclick = () => {
+            chart.priceScale('right').applyOptions({ autoScale: true });
+        };
+    }
+
+    // Resize handler
+    const ro = new ResizeObserver(() => {
+        const w = container.clientWidth, h = container.clientHeight;
+        if (w && h) {
+            chart.applyOptions({ width: w, height: h });
+            requestAnimationFrame(drawFills);
+        }
+    });
+    ro.observe(container);
+
+    // ── Keep the shaded fills in sync with a price-axis drag. ──
+    // lightweight-charts has no "price scale changed" event, so while the
+    // pointer is held down on the chart (the user is potentially dragging
+    // the right price axis) we repaint every animation frame. On pointer-up
+    // we cancel the loop and fire one final paint.
+    let _yDragRaf = null;
+    const startDragPaint = () => {
+        if (_yDragRaf) return;
+        const tick = () => { drawFills(); _yDragRaf = requestAnimationFrame(tick); };
+        _yDragRaf = requestAnimationFrame(tick);
+    };
+    const stopDragPaint = () => {
+        if (_yDragRaf) cancelAnimationFrame(_yDragRaf);
+        _yDragRaf = null;
+        drawFills();
+    };
+    container.addEventListener('pointerdown',  startDragPaint);
+    window.addEventListener('pointerup',       stopDragPaint);
+    window.addEventListener('pointercancel',   stopDragPaint);
+}
+
+function trackTrade() {
+    if (!_vtDragState) return;
+    const { tpPrice, entryPrice, slPrice, currentPrice } = _vtDragState;
+
+    const reward    = entryPrice > 0 ? ((tpPrice    - entryPrice) / entryPrice) * 100 : null;
+    const risk      = entryPrice > 0 ? ((entryPrice - slPrice)    / entryPrice) * 100 : null;
+    const rr        = risk > 0       ? reward / risk                                   : null;
+    const maxRisk   = parseFloat(document.getElementById('vtMaxRisk')?.value) || null;
+    const priceDiff = entryPrice - slPrice;
+    const portPct   = (maxRisk > 0 && entryPrice > 0 && priceDiff > 0)
+                      ? Math.min((maxRisk * entryPrice) / priceDiff, 100)
+                      : null;
+
+    // ── Resolve the bought timestamp. ──
+    // If the user dragged the trade-start handle to an earlier candle, use
+    // that candle's date (date-only, no time component). Otherwise default
+    // to the full "right now" timestamp.
+    let savedAt = new Date().toISOString();
+    const N      = _vtDragState.N;
+    const sl     = _vtDragState.startLogical;
+    const data   = window._vtData;
+    if (sl != null && N != null && sl < N - 1 && Array.isArray(data) && data.length) {
+        const idx = Math.max(0, Math.min(data.length - 1, Math.round(sl)));
+        const dateStr = data[idx] && data[idx].time;   // 'YYYY-MM-DD'
+        if (dateStr) savedAt = `${dateStr}T00:00:00.000Z`;
+    }
+
+    const notes = (document.getElementById('vtNotes')?.value || '').trim();
+
+    _pendingTrade = {
+        id:           Date.now(),
+        savedAt,
+        ticker:       _chartTicker,
+        tp:           tpPrice,
+        entry:        entryPrice,
+        sl:           slPrice,
+        currentPrice: currentPrice ?? null,
+        reward:       reward,
+        risk:         risk,
+        rr:           rr,
+        maxRisk:      maxRisk,
+        portfolioPct: portPct,
+        notes,
+        folderId:     null, // assigned by folder picker
+    };
+
+    showFolderPicker(); // user picks folder; confirmFolderPicker() finishes the save
+}
+
+function showTrackedTrades() {
+    renderFolderBar();
+    renderTrackedTradesTable();
+    document.getElementById('trackTradesPage').classList.add('active');
+    _fetchLivePrices().then(() => renderTrackedTradesTable());
+}
+
+function hideTrackedTrades() {
+    document.getElementById('trackTradesPage').classList.remove('active');
+}
+
+// Open a ticker's full research page from a Tracked Trades row. Closes the
+// Tracked Trades overlay, fills the topbar input, and kicks off a search.
+function searchTickerFromTrades(ticker) {
+    if (!ticker) return;
+    hideTrackedTrades();
+    const input = document.getElementById('tickerInput');
+    if (input) input.value = String(ticker).toUpperCase();
+    searchStock();
+}
+
+function renderTrackedTradesTable() {
+    const activeBody = document.getElementById('ttActiveBody');
+    const closedBody = document.getElementById('ttClosedBody');
+    if (!activeBody || !closedBody) return;
+
+    const fmt  = n  => n  != null ? '$' + Number(n).toFixed(2) : '—';
+    const fmtP = n  => n  != null ? n.toFixed(2) + '%'         : '—';
+    const fmtR = n  => n  != null ? '1:' + n.toFixed(2)        : '—';
+    const fmtDate = s => {
+        const d = new Date(s);
+        const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        // Date-only ISO strings (when the trade-start handle was dragged) end in
+        // T00:00:00.000Z — skip the time portion so we don't show "12:00 AM".
+        if (typeof s === 'string' && /T00:00:00(\.\d+)?Z?$/.test(s)) return dateStr;
+        return dateStr + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    };
+
+    const tradeBar = (t, markerPrice = undefined, markerLabel = 'Current', markerColor = '#58a6ff') => {
+        if (t.entry == null || t.tp == null || t.sl == null || t.tp === t.sl) {
+            return '<span style="color:var(--muted)">—</span>';
+        }
+        const range    = t.tp - t.sl;
+        const rawPct   = ((t.entry - t.sl) / range) * 100;
+        const entryPct = Math.min(Math.max(rawPct, 0), 100);
+        const labelPct = Math.min(Math.max(rawPct, 7), 93);
+
+        const currentP    = markerPrice !== undefined ? markerPrice : (_livePrices[t.ticker] ?? t.currentPrice);
+        const hasCurrent  = currentP != null;
+        const rawCurPct   = hasCurrent ? ((currentP - t.sl) / range) * 100 : null;
+        const curTickPct  = hasCurrent ? Math.min(Math.max(rawCurPct, 0), 100) : null;
+        const curLabelPct = hasCurrent ? Math.min(Math.max(rawCurPct, 7), 93)  : null;
+
+        const currentAboveBar = hasCurrent ? `
+            <div style="position:relative;height:32px;margin-bottom:4px;font-size:10px;font-weight:600">
+                <span style="position:absolute;left:${curLabelPct.toFixed(2)}%;bottom:0;transform:translateX(-50%);color:${markerColor};text-align:center;white-space:nowrap;line-height:1.4">
+                    ${markerLabel}<br><span style="font-size:11px">${fmt(currentP)}</span>
+                </span>
+            </div>` : '';
+
+        const currentTick = hasCurrent ? `
+            <div style="position:absolute;left:${curTickPct.toFixed(2)}%;top:-3px;width:2px;height:calc(100% + 6px);background:${markerColor};transform:translateX(-50%);z-index:2;border-radius:1px"></div>` : '';
+
+        return `
+            <div style="position:relative;min-width:200px">
+                ${currentAboveBar}
+                <div style="position:relative;height:8px;border-radius:4px">
+                    <div style="position:absolute;inset:0;border-radius:4px;overflow:hidden;display:flex">
+                        <div style="width:${entryPct.toFixed(2)}%;background:var(--red)"></div>
+                        <div style="flex:1;background:var(--green)"></div>
+                    </div>
+                    <div style="position:absolute;left:${entryPct.toFixed(2)}%;top:0;width:2px;height:100%;background:#ffffff;transform:translateX(-50%);z-index:1"></div>
+                    ${currentTick}
+                </div>
+                <div style="position:relative;height:36px;margin-top:5px;font-size:10px;font-weight:600">
+                    <span style="position:absolute;left:0;top:0;color:var(--red);line-height:1.4;white-space:nowrap">
+                        Stop Loss<br><span style="font-size:11px">${fmt(t.sl)}</span>
+                    </span>
+                    <span style="position:absolute;left:${labelPct.toFixed(2)}%;top:0;transform:translateX(-50%);color:var(--text);text-align:center;line-height:1.4;white-space:nowrap">
+                        Entry<br><span style="font-size:11px">${fmt(t.entry)}</span>
+                    </span>
+                    <span style="position:absolute;right:0;top:0;color:var(--green);text-align:right;line-height:1.4;white-space:nowrap">
+                        Take Profit<br><span style="font-size:11px">${fmt(t.tp)}</span>
+                    </span>
+                </div>
+            </div>`;
+    };
+
+    const currentFolderId = _getCurrentFolderId();
+    const inFolder = t => (t.folderId || DEFAULT_FOLDER_ID) === currentFolderId;
+
+    // ── Active trades pane ────────────────────────────────────
+    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]').filter(inFolder);
+    if (!trades.length) {
+        activeBody.innerHTML = '<div class="tt-empty">No trades tracked yet.<br>Use the Track Trade button inside Visualize Trade to save one.</div>';
+    } else {
+        const rows = trades.map(t => `
+            <tr>
+                <td>
+                    <div class="tt-ticker" onclick="searchTickerFromTrades('${t.ticker}')" title="View ${t.ticker} research page">${t.ticker}</div>
+                    <div class="tt-date">Bought ${fmtDate(t.savedAt)}</div>
+                </td>
+                <td style="min-width:220px;width:38%">${tradeBar(t)}</td>
+                <td class="tt-pos">${t.reward != null ? '+' + fmtP(t.reward) : '—'}</td>
+                <td class="tt-neg">${t.risk   != null ? '-' + fmtP(t.risk)   : '—'}</td>
+                <td class="${t.rr != null ? (t.rr >= 1 ? 'tt-pos' : 'tt-neg') : 'tt-neu'}">${fmtR(t.rr)}</td>
+                <td class="tt-neu">${fmtP(t.maxRisk)}</td>
+                <td class="tt-neu">${fmtP(t.portfolioPct)}</td>
+                <td>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                        <button class="tt-view"  onclick="viewTrade(${t.id})">View Trade</button>
+                        <button class="tt-close" onclick="closeTrade(${t.id})">Close Trade</button>
+                        <button class="tt-del"   onclick="deleteTrackedTrade(${t.id})">Remove</button>
+                    </div>
+                </td>
+            </tr>`).join('');
+        activeBody.innerHTML = `
+            <table class="tt-table">
+                <thead>
+                    <tr>
+                        <th>Ticker</th>
+                        <th>Trade Range</th>
+                        <th>Reward</th>
+                        <th>Risk</th>
+                        <th>Risk:Reward</th>
+                        <th>Max Risk</th>
+                        <th>Position Size</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>`;
+    }
+
+    // ── Closed trades pane ────────────────────────────────────
+    const fmtDuration = (start, end) => {
+        const ms = new Date(end) - new Date(start);
+        if (!isFinite(ms) || ms < 0) return '—';
+        const mins  = Math.floor(ms / 60000);
+        const hours = Math.floor(mins / 60);
+        const days  = Math.floor(hours / 24);
+        if (days  > 0) return `${days}d ${hours % 24}h`;
+        if (hours > 0) return `${hours}h ${mins % 60}m`;
+        if (mins  > 0) return `${mins}m`;
+        return '<1m';
+    };
+
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]').filter(inFolder);
+    if (!closed.length) {
+        closedBody.innerHTML = '<div class="tt-empty">No closed trades yet.<br>Close an active trade using the Close Trade button.</div>';
+    } else {
+        const closedRows = closed.map(t => {
+            const tradePnl   = t.closedPrice != null && t.entry != null
+                             ? ((t.closedPrice - t.entry) / t.entry) * 100 : null;
+            const tradeClass = tradePnl == null ? 'tt-neu' : tradePnl >= 0 ? 'tt-pos' : 'tt-neg';
+            const tradeStr   = tradePnl != null ? `${tradePnl >= 0 ? '+' : ''}${tradePnl.toFixed(2)}%` : '—';
+
+            // Account P&L = trade P&L (%) × position size (% of portfolio) / 100
+            const acctPnl   = (tradePnl != null && t.portfolioPct != null)
+                            ? (tradePnl * t.portfolioPct) / 100 : null;
+            const acctClass = acctPnl == null ? 'tt-neu' : acctPnl >= 0 ? 'tt-pos' : 'tt-neg';
+            const acctStr   = acctPnl != null ? `${acctPnl >= 0 ? '+' : ''}${acctPnl.toFixed(2)}%` : '—';
+
+            const reasonBadge = t.autoCloseReason === 'tp'
+                ? `<div class="tt-date" style="color:#3fb950">Auto-closed · TP hit</div>`
+                : t.autoCloseReason === 'sl'
+                ? `<div class="tt-date" style="color:#f85149">Auto-closed · SL hit</div>`
+                : '';
+            return `
+            <tr>
+                <td>
+                    <div class="tt-ticker" onclick="searchTickerFromTrades('${t.ticker}')" title="View ${t.ticker} research page">${t.ticker}</div>
+                    <div class="tt-date">Bought ${fmtDate(t.savedAt)}</div>
+                    <div class="tt-date">Sold ${fmtDate(t.closedAt)}</div>
+                    ${reasonBadge}
+                </td>
+                <td style="min-width:220px;width:38%">${tradeBar(t, t.closedPrice, 'Closed', '#a78bfa')}</td>
+                <td class="${tradeClass}" style="font-size:14px;font-weight:700">${tradeStr}</td>
+                <td class="tt-neu">${fmtP(t.maxRisk)}</td>
+                <td class="tt-neu">${fmtP(t.portfolioPct)}</td>
+                <td class="${acctClass}"  style="font-size:14px;font-weight:700">${acctStr}</td>
+                <td class="tt-neu">${fmtDuration(t.savedAt, t.closedAt)}</td>
+                <td>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                        <button class="tt-view" onclick="viewTrade(${t.id})">View Trade</button>
+                        <button class="tt-del"  onclick="deleteClosedTrade(${t.id})">Remove</button>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+        closedBody.innerHTML = `
+            <table class="tt-table">
+                <thead>
+                    <tr>
+                        <th>Ticker</th>
+                        <th>Trade Range</th>
+                        <th>Trade P&amp;L</th>
+                        <th>Max Risk</th>
+                        <th>Position Size</th>
+                        <th>Account P&amp;L</th>
+                        <th>Duration</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>${closedRows}</tbody>
+            </table>`;
+    }
+}
+
+// ── Close Trade modal ────────────────────────────────────────
+let _closeTradeId = null;
+
+// "YYYY-MM-DDTHH:MM" in local time, for the datetime-local input.
+function _fmtLocalDateTime(d) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+         + `T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function _onCloseTimeModeChange() {
+    const isCustom = document.getElementById('ctTimeCustom').checked;
+    const input    = document.getElementById('ctTimeInput');
+    input.disabled = !isCustom;
+    document.getElementById('ctTimeError').style.display = 'none';
+    if (isCustom) input.focus();
+}
+
+function closeTrade(id) {
+    const trade = _findTradeById(id);
+    if (!trade) return;
+    _closeTradeId = id;
+
+    // Datetime-local needs LOCAL strings, not UTC. min = savedAt, max = now.
+    const minStr = _fmtLocalDateTime(new Date(trade.savedAt));
+    const nowStr = _fmtLocalDateTime(new Date());
+    const input  = document.getElementById('ctTimeInput');
+    input.min      = minStr;
+    input.max      = nowStr;
+    input.value    = nowStr;
+    input.disabled = true;
+    document.getElementById('ctTimeNow').checked    = true;
+    document.getElementById('ctTimeCustom').checked = false;
+    document.getElementById('ctTimeError').style.display = 'none';
+
+    const btn = document.getElementById('ctConfirmBtn');
+    btn.disabled    = false;
+    btn.textContent = 'Close Trade';
+
+    document.getElementById('closeTradeModal').classList.add('active');
+}
+
+function cancelCloseTrade() {
+    _closeTradeId = null;
+    document.getElementById('closeTradeModal').classList.remove('active');
+}
+
+// Fetch the historical close price for `dateMs` from the daily-candle API.
+// Falls back to the last candle on/before that date (handles weekends/holidays).
+async function _fetchHistoricalClose(ticker, dateMs) {
+    const daysBack = Math.ceil((Date.now() - dateMs) / 86400000) + 5;
+    const range = daysBack <= 30  ? '1mo'
+                : daysBack <= 90  ? '3mo'
+                : daysBack <= 183 ? '6mo'
+                : daysBack <= 365 ? '1y'
+                : daysBack <= 730 ? '2y' : '5y';
+    try {
+        const candles = await fi(`/api/candles/${ticker}?range=${range}`);
+        if (!candles || candles.s === 'no_data' || !candles.c?.length) return null;
+        const target = new Date(dateMs).toISOString().split('T')[0];
+        let best = null;
+        for (let i = 0; i < candles.t.length; i++) {
+            const day = new Date(candles.t[i] * 1000).toISOString().split('T')[0];
+            if (day > target) break;
+            if (candles.c[i] != null) best = candles.c[i];
+        }
+        return best;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function confirmCloseTrade() {
+    const id = _closeTradeId;
+    if (id == null) return;
+    const trade = _findTradeById(id);
+    if (!trade) { cancelCloseTrade(); return; }
+
+    const errEl = document.getElementById('ctTimeError');
+    errEl.style.display = 'none';
+
+    // Resolve closedAtMs based on the chosen mode.
+    let closedAtMs;
+    const useCustom = document.getElementById('ctTimeCustom').checked;
+    if (useCustom) {
+        const val = document.getElementById('ctTimeInput').value;
+        if (!val) {
+            errEl.textContent = 'Pick a date and time.';
+            errEl.style.display = 'block';
+            return;
+        }
+        closedAtMs = new Date(val).getTime();   // datetime-local parses as local time
+        const minMs = new Date(trade.savedAt).getTime();
+        if (!isFinite(closedAtMs) || closedAtMs < minMs) {
+            errEl.textContent = 'Close date can\'t be earlier than the bought date.';
+            errEl.style.display = 'block';
+            return;
+        }
+        if (closedAtMs > Date.now()) {
+            errEl.textContent = 'Close date can\'t be in the future.';
+            errEl.style.display = 'block';
+            return;
+        }
+    } else {
+        closedAtMs = Date.now();
+    }
+
+    const btn = document.getElementById('ctConfirmBtn');
+    btn.disabled    = true;
+    btn.textContent = 'Closing…';
+
+    // Determine the close price: live quote for today, historical candle close otherwise.
+    let closedPrice;
+    const sameDay = new Date(closedAtMs).toDateString() === new Date().toDateString();
+    if (sameDay) {
+        closedPrice = _livePrices[trade.ticker] ?? trade.currentPrice ?? null;
+    } else {
+        closedPrice = await _fetchHistoricalClose(trade.ticker, closedAtMs);
+        if (closedPrice == null) {
+            closedPrice = _livePrices[trade.ticker] ?? trade.currentPrice ?? null;
+        }
+    }
+
+    // Move trade from active → closed.
+    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const idx    = trades.findIndex(t => t.id === id);
+    if (idx === -1) { cancelCloseTrade(); return; }
+    const closedTrade = {
+        ...trades[idx],
+        closedAt:    new Date(closedAtMs).toISOString(),
+        closedPrice,
+    };
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    closed.unshift(closedTrade);
+    localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+    trades.splice(idx, 1);
+    localStorage.setItem('ss_trades', JSON.stringify(trades));
+
+    btn.disabled    = false;
+    btn.textContent = 'Close Trade';
+    _closeTradeId   = null;
+    document.getElementById('closeTradeModal').classList.remove('active');
+    renderTrackedTradesTable();
+}
+
+function deleteTrackedTrade(id) {
+    if (!confirm('Remove this trade? This cannot be undone.')) return;
+    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]').filter(t => t.id !== id);
+    localStorage.setItem('ss_trades', JSON.stringify(trades));
+    renderTrackedTradesTable();
+}
+
+function deleteClosedTrade(id) {
+    if (!confirm('Remove this closed trade? This cannot be undone.')) return;
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]').filter(t => t.id !== id);
+    localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+    renderTrackedTradesTable();
+}
+
+
+
 // ── Search ───────────────────────────────────────────────────
+let _searchController = null;
+
 async function searchStock() {
     const input = document.getElementById('tickerInput');
     const ticker = input.value.trim().toUpperCase();
     if (!ticker) return;
     input.value = ticker;
+
+    if (_searchController) _searchController.abort();
+    _searchController = new AbortController();
+    const { signal } = _searchController;
 
     document.getElementById('main').innerHTML = `
         <div class="spinner-wrap">
@@ -948,22 +2593,26 @@ async function searchStock() {
         </div>`;
 
     try {
+        const abort = fallback => e => { if (e.name === 'AbortError') throw e; return fallback; };
+
         const [quote, profile, metrics, candles, news, recommendations, targets, estimates, institutional] = await Promise.all([
-            fi(`/api/quote/${ticker}`),
-            fi(`/api/profile/${ticker}`),
-            fi(`/api/metrics/${ticker}`),
-            fi(`/api/candles/${ticker}?range=1y`),
-            fi(`/api/news/${ticker}`),
-            fi(`/api/recommendations/${ticker}`).catch(() => []),
-            fi(`/api/targets/${ticker}`).catch(() => ({})),
-            fi(`/api/estimates/${ticker}`).catch(() => ({})),
-            fi(`/api/institutional/${ticker}`).catch(() => null),
+            fi(`/api/quote/${ticker}`, signal),
+            fi(`/api/profile/${ticker}`, signal),
+            fi(`/api/metrics/${ticker}`, signal),
+            fi(`/api/candles/${ticker}?range=6mo`, signal),
+            fi(`/api/news/${ticker}`, signal),
+            fi(`/api/recommendations/${ticker}`, signal).catch(abort([])),
+            fi(`/api/targets/${ticker}`, signal).catch(abort({})),
+            fi(`/api/estimates/${ticker}`, signal).catch(abort({})),
+            fi(`/api/institutional/${ticker}`, signal).catch(abort(null)),
         ]);
 
+        if (signal.aborted) return;
         if (!profile || !profile.name) throw new Error(`Ticker "${ticker}" not found`);
         saveRecentTicker(ticker);
         renderPage(ticker, quote, profile, metrics, candles, news, recommendations, targets, estimates, institutional);
     } catch (err) {
+        if (err.name === 'AbortError') return;
         console.error(err);
         const is401 = err.message.includes('401') || err.message.includes('403');
         if (is401) {
@@ -987,8 +2636,8 @@ async function searchStock() {
 }
 
 // ── Local server fetch ────────────────────────────────────────
-async function fi(path) {
-    const res = await fetch(path);
+async function fi(path, signal) {
+    const res = await fetch(path, signal ? { signal } : {});
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
 }
@@ -1415,15 +3064,32 @@ function attachVtInfoListeners() {
 function attachVtDragListeners() {
     const container = document.getElementById('vtChart');
     if (!container) return;
-    const HIT_PX = 6;                // pixels — how close cursor must be to grab a line
+    const HIT_PX   = 6;              // px — vertical proximity to grab a horizontal line
+    const HIT_PX_X = 8;              // px — horizontal proximity to grab the start handle
 
     const linePixelY = (price) => {
         if (!_vtDragState) return null;
         return _vtDragState.series.priceToCoordinate(price);
     };
 
-    const hitTest = (y) => {
+    // X-pixel of the trade-start handle, derived from the same interpolation used in drawFills.
+    const startHandleX = () => {
+        if (!_vtDragState || !_vtDragState.chart) return null;
+        const range = _vtDragState.chart.timeScale().getVisibleLogicalRange();
+        if (!range) return null;
+        const axisW = _vtDragState.chart.priceScale('right').width();
+        const plotW = Math.max(0, container.clientWidth - axisW);
+        const sl    = _vtDragState.startLogical ?? (_vtDragState.N - 1);
+        return Math.max(0, Math.min(plotW, ((sl - range.from) / (range.to - range.from)) * plotW));
+    };
+
+    const hitTest = (x, y) => {
         if (!_vtDragState) return null;
+        // Horizontal start-date handle takes priority — its grab area runs
+        // the entire chart height (so users don't need to hit the thin line precisely).
+        const sx = startHandleX();
+        if (sx != null && Math.abs(x - sx) < HIT_PX_X) return 'start';
+        // Horizontal price lines: vertical proximity check.
         const tpY    = linePixelY(_vtDragState.tpPrice);
         const entryY = linePixelY(_vtDragState.entryPrice);
         const slY    = linePixelY(_vtDragState.slPrice);
@@ -1436,7 +3102,7 @@ function attachVtDragListeners() {
     container.addEventListener('mousedown', (e) => {
         if (!_vtDragState) return;
         const rect = container.getBoundingClientRect();
-        const target = hitTest(e.clientY - rect.top);
+        const target = hitTest(e.clientX - rect.left, e.clientY - rect.top);
         if (!target) return;
         _vtDragState.dragTarget = target;
         e.preventDefault();
@@ -1446,37 +3112,54 @@ function attachVtDragListeners() {
     container.addEventListener('mousemove', (e) => {
         if (!_vtDragState) return;
         const rect = container.getBoundingClientRect();
+        const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
 
         if (_vtDragState.dragTarget) {
-            // Drag in progress: convert pixel y → price, clamp to non-crossing bounds
-            const { series, tpLine, entryLine, slLine, minGap, dragTarget } = _vtDragState;
-            const raw = series.coordinateToPrice(y);
-            if (raw == null) return;
-            let price = raw;
-            if (dragTarget === 'tp') {
-                const minP = _vtDragState.entryPrice + minGap;
-                if (price < minP) price = minP;
-                _vtDragState.tpPrice = price;
-                tpLine.applyOptions({ price });
-            } else if (dragTarget === 'entry') {
-                const minP = _vtDragState.slPrice + minGap;
-                const maxP = _vtDragState.tpPrice - minGap;
-                price = Math.max(minP, Math.min(maxP, price));
-                _vtDragState.entryPrice = price;
-                entryLine.applyOptions({ price });
-            } else if (dragTarget === 'sl') {
-                const maxP = _vtDragState.entryPrice - minGap;
-                if (price > maxP) price = maxP;
-                _vtDragState.slPrice = price;
-                slLine.applyOptions({ price });
+            const { series, tpLine, entryLine, slLine, minGap, dragTarget, chart, N } = _vtDragState;
+
+            if (dragTarget === 'start') {
+                // Horizontal drag: convert pixel x → logical index → clamp to data bounds.
+                const range = chart.timeScale().getVisibleLogicalRange();
+                const axisW = chart.priceScale('right').width();
+                const plotW = Math.max(0, container.clientWidth - axisW);
+                if (range && plotW > 0) {
+                    const logical = range.from + (x / plotW) * (range.to - range.from);
+                    _vtDragState.startLogical = Math.max(0, Math.min(N - 1, logical));
+                }
+                container.style.cursor = 'ew-resize';
+            } else {
+                // Drag in progress: convert pixel y → price, clamp to non-crossing bounds
+                const raw = series.coordinateToPrice(y);
+                if (raw == null) return;
+                let price = raw;
+                if (dragTarget === 'tp') {
+                    const minP = _vtDragState.entryPrice + minGap;
+                    if (price < minP) price = minP;
+                    _vtDragState.tpPrice = price;
+                    tpLine.applyOptions({ price });
+                } else if (dragTarget === 'entry') {
+                    const minP = _vtDragState.slPrice + minGap;
+                    const maxP = _vtDragState.tpPrice - minGap;
+                    price = Math.max(minP, Math.min(maxP, price));
+                    _vtDragState.entryPrice = price;
+                    entryLine.applyOptions({ price });
+                } else if (dragTarget === 'sl') {
+                    const maxP = _vtDragState.entryPrice - minGap;
+                    if (price > maxP) price = maxP;
+                    _vtDragState.slPrice = price;
+                    slLine.applyOptions({ price });
+                }
+                container.style.cursor = 'ns-resize';
             }
             if (_vtDragState.drawFills) _vtDragState.drawFills();
-            container.style.cursor = 'ns-resize';
             e.preventDefault();
         } else {
-            // Hover: change cursor when over a draggable line
-            container.style.cursor = hitTest(y) ? 'ns-resize' : '';
+            // Hover: change cursor when over a draggable element.
+            const hit = hitTest(x, y);
+            container.style.cursor = hit === 'start' ? 'ew-resize'
+                                   : hit            ? 'ns-resize'
+                                   : '';
         }
     });
 
@@ -1589,10 +3272,13 @@ function renderVisualizeTradeChart(candles) {
             vertTouchDrag:     false,     // no vertical touch-pan
         },
         handleScale: {
-            mouseWheel:            true,  // ← scroll wheel up/down → zoom in/out
-            pinch:                 true,  // ← pinch zoom on touch
-            axisPressedMouseMove:  false, // no axis drag (price OR time)
-            axisDoubleClickReset:  false, // no axis double-click reset
+            mouseWheel:           true,                              // wheel → time-axis zoom
+            pinch:                true,                              // pinch → time-axis zoom
+            // Allow the user to click-drag the right price axis to stretch / squeeze
+            // candlesticks vertically. The time-axis drag stays OFF so the rightmost
+            // candle anchor isn't broken.
+            axisPressedMouseMove: { time: false, price: true },
+            axisDoubleClickReset: false,
         },
         kineticScroll: { touch: false, mouse: false },
     });
@@ -1717,13 +3403,13 @@ function renderVisualizeTradeChart(candles) {
         const axisW  = chart.priceScale('right').width();
         const plotW  = Math.max(0, cw - axisW);   // drawable width (excludes price axis)
 
-        // Compute the x-pixel of the last candle's right edge (logical index N-0.5) by
-        // linearly interpolating from the current visible logical range.
-        // This is reliable at any point in the render cycle, unlike logicalToCoordinate
-        // which returns null until the chart has completed a layout pass.
+        // Compute the x-pixel of the trade-start handle by linearly interpolating
+        // from the current visible logical range. The handle defaults to the
+        // last candle (N-1) but the user can drag it left to earlier candles.
+        const startLogical = _vtDragState.startLogical ?? (N - 1);
         const range  = chart.timeScale().getVisibleLogicalRange();
         const startX = range
-            ? Math.max(0, Math.min(plotW, ((N - 1 - range.from) / (range.to - range.from)) * plotW))
+            ? Math.max(0, Math.min(plotW, ((startLogical - range.from) / (range.to - range.from)) * plotW))
             : ANCHOR_X_FRACTION * plotW;   // fallback: anchor fraction is always correct after init
         const fillW  = Math.max(0, plotW - startX);
 
@@ -1735,6 +3421,38 @@ function renderVisualizeTradeChart(candles) {
             ctx.fillStyle = 'rgba(248, 81, 73, 0.18)';   // red (SL region)
             ctx.fillRect(startX, entryY, fillW, slY - entryY);
         }
+
+        // ── Draggable trade-start handle ───────────────────────────
+        // Dashed vertical line + a "grip" at the top so the user knows it's
+        // grabbable. Clicking and dragging horizontally moves the start date.
+        ctx.save();
+        ctx.strokeStyle = 'rgba(230, 237, 243, 0.55)';
+        ctx.lineWidth   = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(startX + 0.5, 0);
+        ctx.lineTo(startX + 0.5, ch);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Grip handle at the top — a small filled rounded rect for affordance.
+        ctx.fillStyle   = '#e6edf3';
+        ctx.strokeStyle = '#0d1117';
+        ctx.lineWidth   = 1;
+        const gw = 10, gh = 14;
+        const gx = Math.round(startX - gw / 2);
+        const gy = 6;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(gx, gy, gw, gh, 3);
+        else               ctx.rect(gx, gy, gw, gh);
+        ctx.fill();
+        ctx.stroke();
+        // Two small horizontal lines inside to imply a drag grip.
+        ctx.strokeStyle = '#0d1117';
+        ctx.beginPath();
+        ctx.moveTo(gx + 3, gy + 5); ctx.lineTo(gx + gw - 3, gy + 5);
+        ctx.moveTo(gx + 3, gy + 9); ctx.lineTo(gx + gw - 3, gy + 9);
+        ctx.stroke();
+        ctx.restore();
 
         // Keep Trade Info panel labels in sync with current line prices.
         updateVtLabels();
@@ -1751,8 +3469,15 @@ function renderVisualizeTradeChart(candles) {
         tpPrice: dataHigh, entryPrice: dataMid, slPrice: dataLow,
         currentPrice: data[data.length - 1].close,
         minGap: MIN_GAP,
-        dragTarget: null,    // 'tp' | 'entry' | 'sl' | null
-        drawFills,           // listeners + zoom subscription call this to repaint
+        dragTarget: null,                // 'tp' | 'entry' | 'sl' | 'start' | null
+        // Logical-index position (0 = first candle, N-1 = last) at which the
+        // shaded TP/SL regions begin. Defaults to the last candle so the fills
+        // project forward from "now"; drag the handle left to extend the
+        // regions back over earlier candles.
+        startLogical: N - 1,
+        N,                               // exposed so the drag listener can clamp
+        chart,                           // exposed so the drag listener can read the visible logical range
+        drawFills,                       // listeners + zoom subscription call this to repaint
     };
     if (!_vtDragListenersAttached) {
         attachVtDragListeners();
@@ -1829,12 +3554,43 @@ function renderVisualizeTradeChart(candles) {
         });
     }
 
+    // Auto button — restore automatic price-axis scaling after the user has
+    // dragged the price axis to stretch / squeeze the candlesticks.
+    const autoBtn = document.getElementById('vtAutoBtn');
+    if (autoBtn) {
+        autoBtn.onclick = () => {
+            chart.priceScale('right').applyOptions({ autoScale: true });
+        };
+    }
+
     // Re-apply on container resize so the anchored layout survives window
     // resizes without losing the user's current zoom level.
     new ResizeObserver(() => {
         chart.resize(container.clientWidth, container.clientHeight);
         applyAnchoredRange(currentSpan);   // drawFills fired inside its rAF
     }).observe(container);
+
+    // ── Keep the shaded fills in sync with a price-axis drag. ──
+    // lightweight-charts has no "price scale changed" event, so while the
+    // pointer is held down on the chart (the user is potentially dragging
+    // the right price axis) we repaint every animation frame.
+    let _yDragRaf = null;
+    const startDragPaint = () => {
+        if (_yDragRaf) return;
+        const tick = () => {
+            if (_vtDragState && _vtDragState.drawFills) _vtDragState.drawFills();
+            _yDragRaf = requestAnimationFrame(tick);
+        };
+        _yDragRaf = requestAnimationFrame(tick);
+    };
+    const stopDragPaint = () => {
+        if (_yDragRaf) cancelAnimationFrame(_yDragRaf);
+        _yDragRaf = null;
+        if (_vtDragState && _vtDragState.drawFills) _vtDragState.drawFills();
+    };
+    container.addEventListener('pointerdown',  startDragPaint);
+    window.addEventListener('pointerup',       stopDragPaint);
+    window.addEventListener('pointercancel',   stopDragPaint);
 
     // Re-anchor on every visible-range change (the zoom event fires this).
     // Preserve the user's chosen span (zoom level) but force the rightmost
@@ -1843,8 +3599,12 @@ function renderVisualizeTradeChart(candles) {
     // to the 70%-of-chart-width position.
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
         if (!range || _isReanchoring) return;
-        const span = range.to - range.from;
-        if (span <= 0) return;
+        const rawSpan = range.to - range.from;
+        if (rawSpan <= 0) return;
+        // Clamp zoom-out so we can never show empty space to the left of the
+        // leftmost candle. INITIAL_SPAN = N / ANCHOR_X_FRACTION is exactly the
+        // span at which logical 0 (the first candle) sits at the chart's left edge.
+        const span = Math.min(INITIAL_SPAN, Math.max(MIN_SPAN, rawSpan));
         const expectedFrom = ANCHOR_LOGICAL - ANCHOR_X_FRACTION * span;
         const drift = Math.abs(range.from - expectedFrom);
         currentSpan = span;
@@ -1852,7 +3612,9 @@ function renderVisualizeTradeChart(candles) {
         if (zoomSlider && !_sliderDragging) {
             zoomSlider.value = spanToSlider(span);
         }
-        if (drift > 0.01) {
+        // If the chart wanted to zoom out past the clamp, snap it back. Otherwise
+        // only re-anchor when the drift exceeds a tiny epsilon.
+        if (span !== rawSpan || drift > 0.01) {
             applyAnchoredRange(span);   // drawFills fired inside its rAF
         } else {
             // No reanchoring needed, but the price scale may still be settling
@@ -2290,13 +4052,14 @@ function renderInstitutionalSection(data, ticker, companyName) {
     const insidePct = mhb.insidersPercentHeld?.raw ?? 0;
     const instCount = mhb.institutionsCount?.raw ?? null;
 
-    // Flow data from Nasdaq (aggregated across all 13F filers for latest quarter)
+    // Flow data from Nasdaq
     const nasdaqData  = data?.nasdaq?.data || {};
     const activeRows  = nasdaqData?.activePositions?.rows || [];
     const newSoldRows = nasdaqData?.newSoldOutPositions?.rows || [];
-    const historyRows = nasdaqData?.holdingsTransactions?.rows || [];
+    const holderRows  = nasdaqData?.holdingsTransactions?.table?.rows || [];
     const asOfDate    = nasdaqData?.activePositions?.asOfDate
                      || nasdaqData?.holdingsTransactions?.asOfDate
+                     || holderRows[0]?.date
                      || nasdaqData?.asOfDate || '';
 
     // Per-institution top buys / sells — built from Yahoo's institutionOwnership +
@@ -2331,20 +4094,30 @@ function renderInstitutionalSection(data, ticker, companyName) {
     const buyRows  = normalizedHolders.filter(r => r.chg > 0).sort((a, b) => b.chg - a.chg).slice(0, 10);
     const sellRows = normalizedHolders.filter(r => r.chg < 0).sort((a, b) => a.chg - b.chg).slice(0, 10);
 
-    const parseN  = s => parseInt(String(s || '').replace(/[,\s$]/g, ''), 10) || 0;
+    const parseN  = s => parseInt(String(s || '').replace(/[,\s$%]/g, ''), 10) || 0;
     const findRow = (rows, key) => {
         const r = rows.find(row => (row.positions || '').toLowerCase().includes(key));
         return r ? { holders: parseN(r.holders), shares: parseN(r.shares) } : { holders: 0, shares: 0 };
     };
-    const increased = findRow(activeRows,  'increased');
-    const decreased = findRow(activeRows,  'decreased');
-    const newPos    = findRow(newSoldRows, 'new');
-    const soldOut   = findRow(newSoldRows, 'sold out');
 
-    const buyShares  = increased.shares + newPos.shares;
-    const sellShares = decreased.shares + soldOut.shares;
-    const buyCount   = increased.holders + newPos.holders;
-    const sellCount  = decreased.holders + soldOut.holders;
+    let buyShares, sellShares, buyCount, sellCount;
+    if (activeRows.length || newSoldRows.length) {
+        const increased = findRow(activeRows,  'increased');
+        const decreased = findRow(activeRows,  'decreased');
+        const newPos    = findRow(newSoldRows, 'new');
+        const soldOut   = findRow(newSoldRows, 'sold out');
+        buyShares  = increased.shares + newPos.shares;
+        sellShares = decreased.shares + soldOut.shares;
+        buyCount   = increased.holders + newPos.holders;
+        sellCount  = decreased.holders + soldOut.holders;
+    } else {
+        buyShares = 0; sellShares = 0; buyCount = 0; sellCount = 0;
+        for (const row of holderRows) {
+            const chg = parseN(row.sharesChange);
+            if (chg > 0) { buyShares += chg; buyCount++; }
+            else if (chg < 0) { sellShares += Math.abs(chg); sellCount++; }
+        }
+    }
     const netShares  = buyShares - sellShares;
 
     const fmtSh = n => {
@@ -2483,7 +4256,24 @@ function renderChart(candles, earningsHistory = []) {
         },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: { borderColor: '#30363d' },
-        timeScale: { borderColor: '#30363d', timeVisible: false },
+        timeScale: {
+            borderColor: '#30363d',
+            timeVisible: false,
+            // Lock the visible range to the actual data — no empty padding
+            // can appear on either side. Combined with fitContent() below, the
+            // chart starts fully zoomed out with every candle on screen, and
+            // the user can zoom in but never out beyond the fit.
+            fixLeftEdge:  true,
+            fixRightEdge: true,
+        },
+        handleScale: {
+            mouseWheel:           true,
+            pinch:                true,
+            // Drag either axis to stretch / squeeze candlesticks. The price-axis
+            // drag is the headline feature; time-axis drag is a useful bonus.
+            axisPressedMouseMove: { time: true, price: true },
+            axisDoubleClickReset: true,
+        },
     });
 
     _chartInstance = chart;
@@ -2502,6 +4292,35 @@ function renderChart(candles, earningsHistory = []) {
     _chartSeries = series;
 
     chart.timeScale().fitContent();
+
+    // ── Zoom slider beneath the x-axis ──
+    // Adjusts barSpacing (px per candle) to zoom in/out without changing the
+    // chart's right edge. Slider right (1000) = default fit; slider left (0) =
+    // maximally zoomed in (one of a handful of candles visible).
+    const cpSlider = document.getElementById('cpZoomSlider');
+    const cpAuto   = document.getElementById('cpAutoBtn');
+    if (cpSlider) {
+        const N = data.length;
+        const containerW = container.clientWidth || 1;
+        const fitSpacing = Math.max(2, containerW / N);   // bar width when fitContent is active
+        const MIN_BAR  = Math.max(fitSpacing, 4);          // most zoomed-out (= fitContent baseline)
+        const MAX_BAR  = 60;                               // most zoomed-in (~60 px per candle)
+        const sliderToBar = (v) => {
+            // 1000 → MIN_BAR (fit), 0 → MAX_BAR. Linear is fine here.
+            const t = 1 - (v / 1000);
+            return MIN_BAR + t * (MAX_BAR - MIN_BAR);
+        };
+        cpSlider.value = 1000;
+        cpSlider.oninput = () => {
+            chart.timeScale().applyOptions({ barSpacing: sliderToBar(Number(cpSlider.value)) });
+            chart.timeScale().scrollToRealTime();   // keep rightmost candle in view
+        };
+    }
+    if (cpAuto) {
+        cpAuto.onclick = () => {
+            chart.priceScale('right').applyOptions({ autoScale: true });
+        };
+    }
 
     // ── Earnings lines (canvas overlay) ──────────────────────────
     // Snap earnings dates to nearest trading day, then draw a vertical line
@@ -2832,6 +4651,9 @@ function renderMarkdown(text) {
         escHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     }</p>`;
 }
+
+// ── Start auto-close watcher on page load (resumes after refresh) ──
+_startAutoCheck();
 </script>
 </body>
 </html>
