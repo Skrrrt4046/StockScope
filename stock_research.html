@@ -1331,6 +1331,23 @@
                           padding:8px 10px;font-size:13px;font-family:inherit;outline:none;margin-left:24px;
                           color-scheme:dark">
             <div id="ctTimeError" style="display:none;color:#f85149;font-size:12px;margin-left:24px;margin-top:-2px"></div>
+
+            <!-- Close-price reason: only shown when "specific date & time" is picked. -->
+            <div id="ctReasonBlock" style="display:none;margin-left:24px;margin-top:4px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--muted);margin-bottom:8px">Closed at</div>
+                <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;padding:3px 0">
+                    <input type="radio" name="ctReason" value="market" id="ctReasonMarket" checked>
+                    <span>Market price on that day</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:#3fb950;cursor:pointer;padding:3px 0">
+                    <input type="radio" name="ctReason" value="tp" id="ctReasonTp">
+                    <span>Take Profit price <span id="ctReasonTpPrice" style="color:var(--muted);font-weight:400">—</span></span>
+                </label>
+                <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:#f85149;cursor:pointer;padding:3px 0">
+                    <input type="radio" name="ctReason" value="sl" id="ctReasonSl">
+                    <span>Stop Loss price <span id="ctReasonSlPrice" style="color:var(--muted);font-weight:400">—</span></span>
+                </label>
+            </div>
         </div>
         <div class="modal-actions">
             <button class="btn-ghost" onclick="cancelCloseTrade()">Cancel</button>
@@ -2248,7 +2265,10 @@ function renderTrackedTradesTable() {
         const range    = t.tp - t.sl;
         const rawPct   = ((t.entry - t.sl) / range) * 100;
         const entryPct = Math.min(Math.max(rawPct, 0), 100);
-        const labelPct = Math.min(Math.max(rawPct, 7), 93);
+        // No JS percentage clamp here — we use CSS `clamp()` below so the Entry
+        // label can sit as close as 2px from the Stop Loss / Take Profit labels
+        // without ever overlapping them, regardless of bar width.
+        const labelPct = entryPct;
 
         const currentP    = markerPrice !== undefined ? markerPrice : (_livePrices[t.ticker] ?? t.currentPrice);
         const hasCurrent  = currentP != null;
@@ -2281,7 +2301,7 @@ function renderTrackedTradesTable() {
                     <span style="position:absolute;left:0;top:0;color:var(--red);line-height:1.4;white-space:nowrap">
                         Stop Loss<br><span style="font-size:11px">${fmt(t.sl)}</span>
                     </span>
-                    <span style="position:absolute;left:${labelPct.toFixed(2)}%;top:0;transform:translateX(-50%);color:var(--text);text-align:center;line-height:1.4;white-space:nowrap">
+                    <span style="position:absolute;left:clamp(68px,${labelPct.toFixed(2)}%,calc(100% - 78px));top:0;transform:translateX(-50%);color:var(--text);text-align:center;line-height:1.4;white-space:nowrap">
                         Entry<br><span style="font-size:11px">${fmt(t.entry)}</span>
                     </span>
                     <span style="position:absolute;right:0;top:0;color:var(--green);text-align:right;line-height:1.4;white-space:nowrap">
@@ -2427,6 +2447,7 @@ function _onCloseTimeModeChange() {
     const input    = document.getElementById('ctTimeInput');
     input.disabled = !isCustom;
     document.getElementById('ctTimeError').style.display = 'none';
+    document.getElementById('ctReasonBlock').style.display = isCustom ? '' : 'none';
     if (isCustom) input.focus();
 }
 
@@ -2446,6 +2467,14 @@ function closeTrade(id) {
     document.getElementById('ctTimeNow').checked    = true;
     document.getElementById('ctTimeCustom').checked = false;
     document.getElementById('ctTimeError').style.display = 'none';
+
+    // Pre-fill the TP/SL labels with the trade's own prices, then reset the reason
+    // selection back to "market" and hide the block (it only shows in custom mode).
+    const fmtP = (n) => n != null ? `($${Number(n).toFixed(2)})` : '';
+    document.getElementById('ctReasonTpPrice').textContent = fmtP(trade.tp);
+    document.getElementById('ctReasonSlPrice').textContent = fmtP(trade.sl);
+    document.getElementById('ctReasonMarket').checked = true;
+    document.getElementById('ctReasonBlock').style.display = 'none';
 
     const btn = document.getElementById('ctConfirmBtn');
     btn.disabled    = false;
@@ -2523,15 +2552,32 @@ async function confirmCloseTrade() {
     btn.disabled    = true;
     btn.textContent = 'Closing…';
 
-    // Determine the close price: live quote for today, historical candle close otherwise.
+    // Determine the close price.
+    //   • Custom + "Take Profit" / "Stop Loss" reason → use the trade's stored TP/SL.
+    //   • Custom + "Market" (or "Now" mode):
+    //       — same calendar day as today → live quote
+    //       — past day                   → historical candle close (with fallback)
     let closedPrice;
-    const sameDay = new Date(closedAtMs).toDateString() === new Date().toDateString();
-    if (sameDay) {
-        closedPrice = _livePrices[trade.ticker] ?? trade.currentPrice ?? null;
+    let autoCloseReason = null;
+    const reason = useCustom
+        ? (document.querySelector('input[name="ctReason"]:checked')?.value || 'market')
+        : 'market';
+
+    if (reason === 'tp' && trade.tp != null) {
+        closedPrice     = trade.tp;
+        autoCloseReason = 'tp';
+    } else if (reason === 'sl' && trade.sl != null) {
+        closedPrice     = trade.sl;
+        autoCloseReason = 'sl';
     } else {
-        closedPrice = await _fetchHistoricalClose(trade.ticker, closedAtMs);
-        if (closedPrice == null) {
+        const sameDay = new Date(closedAtMs).toDateString() === new Date().toDateString();
+        if (sameDay) {
             closedPrice = _livePrices[trade.ticker] ?? trade.currentPrice ?? null;
+        } else {
+            closedPrice = await _fetchHistoricalClose(trade.ticker, closedAtMs);
+            if (closedPrice == null) {
+                closedPrice = _livePrices[trade.ticker] ?? trade.currentPrice ?? null;
+            }
         }
     }
 
@@ -2543,6 +2589,7 @@ async function confirmCloseTrade() {
         ...trades[idx],
         closedAt:    new Date(closedAtMs).toISOString(),
         closedPrice,
+        ...(autoCloseReason ? { autoCloseReason } : {}),
     };
     const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
     closed.unshift(closedTrade);
