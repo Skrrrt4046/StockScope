@@ -790,9 +790,9 @@
             overflow-y: auto;
             padding: 16px 24px 24px;
         }
-        /* Closed Trades pane: suppress horizontal scrollbar — its table has
-           more columns than the active pane, but we'd rather have content clip
-           than show a horizontal scroll bar at the bottom. */
+        /* Both panes: suppress the horizontal scrollbar at the bottom — when
+           tables run wider than the pane we'd rather content clip than scroll. */
+        #ttActiveBody,
         #ttClosedBody { overflow-x: hidden; }
         .tt-vdivider {
             width: 1px;
@@ -819,12 +819,12 @@
             text-transform: uppercase;
             letter-spacing: 0.07em;
             color: var(--muted);
-            padding: 0 14px 10px 14px;
+            padding: 0 8px 10px 8px;
             border-bottom: 1px solid var(--border);
             white-space: nowrap;
         }
         .tt-table td {
-            padding: 12px 14px;
+            padding: 12px 8px;
             border-bottom: 1px solid var(--border);
             vertical-align: middle;
             white-space: nowrap;
@@ -1297,7 +1297,7 @@
     </div>
     <div class="tt-folderbar">
         <div class="tt-folder-tabs" id="ttFolderTabs"></div>
-        <button class="tt-folder-new" onclick="createFolder()">+ New Folder</button>
+        <button class="tt-folder-new" onclick="createFolder()">+ New Strategy</button>
     </div>
     <div class="tt-split">
         <div class="tt-pane">
@@ -2319,15 +2319,32 @@ function renderTrackedTradesTable() {
     if (!trades.length) {
         activeBody.innerHTML = '<div class="tt-empty">No trades tracked yet.<br>Use the Track Trade button inside Visualize Trade to save one.</div>';
     } else {
-        const rows = trades.map(t => `
+        const rows = trades.map(t => {
+            // Unrealized Trade P&L = (current price − entry) / entry · 100.
+            // Uses the live quote when available, otherwise the snapshot taken when
+            // the trade was saved (so it never reads "—" for old trades that pre-date
+            // currentPrice tracking but never had a fetched quote either).
+            const livePrice    = _livePrices[t.ticker] ?? t.currentPrice;
+            const unrealTrade  = (livePrice != null && t.entry != null && t.entry > 0)
+                               ? ((livePrice - t.entry) / t.entry) * 100 : null;
+            const unrealTradeCls = unrealTrade == null ? 'tt-neu' : unrealTrade >= 0 ? 'tt-pos' : 'tt-neg';
+            const unrealTradeStr = unrealTrade != null ? `${unrealTrade >= 0 ? '+' : ''}${unrealTrade.toFixed(2)}%` : '—';
+
+            // Unrealized Account P&L = Trade P&L · position size · 100⁻¹
+            // (mirrors the closed-trade Account P&L formula).
+            const unrealAcct = (unrealTrade != null && t.portfolioPct != null)
+                             ? (unrealTrade * t.portfolioPct) / 100 : null;
+            const unrealAcctCls = unrealAcct == null ? 'tt-neu' : unrealAcct >= 0 ? 'tt-pos' : 'tt-neg';
+            const unrealAcctStr = unrealAcct != null ? `${unrealAcct >= 0 ? '+' : ''}${unrealAcct.toFixed(2)}%` : '—';
+            return `
             <tr>
                 <td>
                     <div class="tt-ticker" onclick="searchTickerFromTrades('${t.ticker}')" title="View ${t.ticker} research page">${t.ticker}</div>
                     <div class="tt-date">Bought ${fmtDate(t.savedAt)}</div>
                 </td>
                 <td style="min-width:220px;width:38%">${tradeBar(t)}</td>
-                <td class="tt-pos">${t.reward != null ? '+' + fmtP(t.reward) : '—'}</td>
-                <td class="tt-neg">${t.risk   != null ? '-' + fmtP(t.risk)   : '—'}</td>
+                <td class="${unrealTradeCls}" style="font-size:14px;font-weight:700">${unrealTradeStr}</td>
+                <td class="${unrealAcctCls}"  style="font-size:14px;font-weight:700">${unrealAcctStr}</td>
                 <td class="${t.rr != null ? (t.rr >= 1 ? 'tt-pos' : 'tt-neg') : 'tt-neu'}">${fmtR(t.rr)}</td>
                 <td class="tt-neu">${fmtP(t.maxRisk)}</td>
                 <td class="tt-neu">${fmtP(t.portfolioPct)}</td>
@@ -2338,15 +2355,16 @@ function renderTrackedTradesTable() {
                         <button class="tt-del"   onclick="deleteTrackedTrade(${t.id})">Remove</button>
                     </div>
                 </td>
-            </tr>`).join('');
+            </tr>`;
+        }).join('');
         activeBody.innerHTML = `
             <table class="tt-table">
                 <thead>
                     <tr>
                         <th>Ticker</th>
                         <th>Trade Range</th>
-                        <th>Reward</th>
-                        <th>Risk</th>
+                        <th style="white-space:normal;line-height:1.3">Unrealized<br><span style="white-space:nowrap">Trade P&amp;L</span></th>
+                        <th style="white-space:normal;line-height:1.3">Unrealized<br><span style="white-space:nowrap">Account P&amp;L</span></th>
                         <th>Risk:Reward</th>
                         <th>Max Risk</th>
                         <th>Position Size</th>
@@ -2401,9 +2419,9 @@ function renderTrackedTradesTable() {
                 </td>
                 <td style="min-width:220px;width:38%">${tradeBar(t, t.closedPrice, 'Closed', '#a78bfa')}</td>
                 <td class="${tradeClass}" style="font-size:14px;font-weight:700">${tradeStr}</td>
+                <td class="${acctClass}"  style="font-size:14px;font-weight:700">${acctStr}</td>
                 <td class="tt-neu">${fmtP(t.maxRisk)}</td>
                 <td class="tt-neu">${fmtP(t.portfolioPct)}</td>
-                <td class="${acctClass}"  style="font-size:14px;font-weight:700">${acctStr}</td>
                 <td class="tt-neu">${fmtDuration(t.savedAt, t.closedAt)}</td>
                 <td>
                     <div style="display:flex;flex-direction:column;gap:6px">
@@ -2420,9 +2438,9 @@ function renderTrackedTradesTable() {
                         <th>Ticker</th>
                         <th>Trade Range</th>
                         <th>Trade P&amp;L</th>
+                        <th>Account P&amp;L</th>
                         <th>Max Risk</th>
                         <th>Position Size</th>
-                        <th>Account P&amp;L</th>
                         <th>Duration</th>
                         <th></th>
                     </tr>
