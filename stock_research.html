@@ -317,6 +317,211 @@
         /* View Trade is launched from inside Track Trades (z-index 200),
            so it needs to sit above it. */
         #viewTradePage { z-index: 300; }
+
+        /* ── Strategy Analysis page ── */
+        #analyzePage {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 350;
+            background: var(--bg);
+            flex-direction: column;
+        }
+        #analyzePage.active { display: flex; }
+        .an-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 24px 28px;
+            width: 100%;
+        }
+        /* Centers the report content while .an-body keeps its scrollbar at the
+           true right edge of the viewport — so there's only one scrollbar, not two. */
+        .an-body-inner {
+            max-width: 980px;
+            margin: 0 auto;
+        }
+        /* SVG performance-chart container */
+        .an-chart {
+            width: 100%;
+            height: auto;
+            display: block;
+            background: var(--bg);
+            border-radius: 6px;
+        }
+        .an-chart-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--muted);
+            margin-bottom: 8px;
+        }
+        .an-charts-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 18px;
+        }
+        .an-section {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 18px 20px;
+            margin-bottom: 16px;
+        }
+        .an-section-title {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.09em;
+            color: var(--muted);
+            margin-bottom: 12px;
+        }
+        .an-verdict-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 22px 26px;
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 24px;
+            flex-wrap: wrap;
+        }
+        .an-verdict-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.09em;
+            color: var(--muted);
+            margin-bottom: 6px;
+        }
+        .an-verdict-value {
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: 0.02em;
+        }
+        .an-verdict-value.likely-winning      { color: #3fb950; }
+        .an-verdict-value.promising-but-unproven { color: #d29922; }
+        .an-verdict-value.insufficient-evidence  { color: #db6d28; }
+        .an-verdict-value.likely-not-viable      { color: #f85149; }
+        .an-meta {
+            display: flex;
+            gap: 24px;
+            flex-wrap: wrap;
+            font-size: 12px;
+            color: var(--muted);
+        }
+        .an-meta strong { color: var(--text); font-weight: 700; }
+
+        .an-findings { display: flex; flex-direction: column; gap: 8px; }
+        .an-finding {
+            display: flex;
+            gap: 10px;
+            align-items: flex-start;
+            font-size: 13px;
+            line-height: 1.5;
+            padding: 8px 10px;
+            border-radius: 6px;
+            background: var(--bg);
+        }
+        .an-finding-mark {
+            flex: 0 0 auto;
+            font-size: 10px;
+            font-weight: 800;
+            padding: 2px 7px;
+            border-radius: 4px;
+            letter-spacing: 0.05em;
+            margin-top: 1px;
+        }
+        .an-finding-mark.ok   { background: rgba(63,185,80,0.15);  color: #3fb950; }
+        .an-finding-mark.warn { background: rgba(210,153,34,0.15); color: #d29922; }
+        .an-finding-mark.bad  { background: rgba(248,81,73,0.15);  color: #f85149; }
+
+        .an-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px 24px;
+        }
+        .an-grid > div {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(48,54,61,0.5);
+            font-size: 13px;
+        }
+        .an-grid > div:last-child,
+        .an-grid > div:nth-last-child(2):nth-child(odd) { border-bottom: none; }
+        .an-grid .lbl { color: var(--muted); }
+        .an-grid .val { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+        .an-grid .val.pos { color: #3fb950; }
+        .an-grid .val.neg { color: #f85149; }
+
+        .an-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .an-table th {
+            text-align: left;
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: var(--muted);
+            padding: 6px 8px;
+            border-bottom: 1px solid var(--border);
+            font-weight: 700;
+        }
+        .an-table td {
+            padding: 6px 8px;
+            border-bottom: 1px solid rgba(48,54,61,0.4);
+            font-variant-numeric: tabular-nums;
+        }
+        .an-table tr:last-child td { border-bottom: none; }
+
+        .an-ai {
+            background: var(--bg);
+            border-left: 3px solid #58a6ff;
+            border-radius: 6px;
+            padding: 14px 18px;
+            font-size: 13px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            color: var(--text);
+        }
+        .an-ai .vd-line { font-weight: 700; }
+        .an-status {
+            text-align: center;
+            color: var(--muted);
+            padding: 80px 20px;
+            font-size: 14px;
+        }
+        .an-error { color: #f85149; }
+
+        .an-conc-row {
+            display: grid;
+            grid-template-columns: 60px 1fr 90px;
+            gap: 10px;
+            align-items: center;
+            font-size: 12px;
+            padding: 4px 0;
+        }
+        .an-conc-bar { height: 10px; border-radius: 5px; background: var(--bg); overflow: hidden; position: relative; }
+        .an-conc-bar > div { height: 100%; transition: width 0.3s; }
+
+        /* Analyze button in the folder bar */
+        .tt-folder-analyze {
+            padding: 6px 12px;
+            border-radius: 6px;
+            background: rgba(88,166,255,0.08);
+            border: 1px solid #58a6ff;
+            color: #58a6ff;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            margin-left: 8px;
+        }
+        .tt-folder-analyze:hover { background: #58a6ff; color: #0d1117; }
+        .tt-folder-analyze:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
         #visualizeTradePage.active,
         #viewTradePage.active { display: flex; }
 
@@ -784,6 +989,47 @@
             color: var(--muted);
             border-bottom: 1px solid var(--border);
             flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .tt-pane-count {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0;
+            padding: 1px 7px;
+            border-radius: 10px;
+            min-width: 14px;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+        .tt-pane-pnl {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0;
+            padding: 1px 8px;
+            border-radius: 10px;
+            font-variant-numeric: tabular-nums;
+            cursor: pointer;
+            user-select: none;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .tt-pane-pnl:hover { background: rgba(88,166,255,0.08); border-color: #58a6ff; }
+        .tt-pane-pnl.pos   { color: #3fb950; border-color: rgba(63,185,80,0.4); }
+        .tt-pane-pnl.neg   { color: #f85149; border-color: rgba(248,81,73,0.4); }
+        .tt-pane-pnl-mode {
+            font-size: 9px;
+            font-weight: 700;
+            opacity: 0.55;
+            margin-left: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
         }
         .tt-pane-body {
             flex: 1;
@@ -1214,6 +1460,30 @@
     </div>
 </div>
 
+<!-- Strategy Analysis overlay (full statistical report on the current folder) -->
+<div id="analyzePage">
+    <div class="vt-topbar">
+        <button class="btn-ghost" onclick="hideAnalyzePage()">← Back</button>
+        <div class="vt-title" id="anTitle">Strategy Analysis</div>
+        <button class="btn" id="anAnalyzeBtn" style="margin-left:auto;display:none;border:1px solid transparent" onclick="analyzeFromHistoryView()">Analyze Strategy</button>
+        <button class="btn-ghost" id="anHistoryBtn" style="margin-left:auto;display:none" onclick="showCurrentFolderHistoryFromAnalysis()">Analysis History</button>
+    </div>
+    <div class="an-body" id="anBody">
+        <div class="an-status">Loading…</div>
+    </div>
+</div>
+
+<!-- Strategy picker modal — used by "Run Analysis" when there are multiple strategies -->
+<div id="analyzePickerModal" class="modal-overlay" onclick="if(event.target===this)cancelAnalyzePicker()">
+    <div class="modal-card">
+        <div class="modal-title">Analyze which strategy?</div>
+        <div class="modal-folder-list" id="analyzePickerList"></div>
+        <div class="modal-actions">
+            <button class="btn-ghost" onclick="cancelAnalyzePicker()">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <!-- View Trade overlay (read-only chart of a saved trade's lifetime) -->
 <div id="viewTradePage">
     <div class="vt-topbar">
@@ -1294,6 +1564,8 @@
     <div class="tt-topbar">
         <button class="btn-ghost" onclick="hideTrackedTrades()">← Back</button>
         <div class="tt-title">Tracked Trades</div>
+        <button class="btn" style="margin-left:auto;border:1px solid transparent" onclick="analyzeCurrentFolder()">Analyze Strategy</button>
+        <button class="btn" style="border:1px solid transparent"                  onclick="showCurrentFolderHistory()">Analysis History</button>
     </div>
     <div class="tt-folderbar">
         <div class="tt-folder-tabs" id="ttFolderTabs"></div>
@@ -1301,12 +1573,19 @@
     </div>
     <div class="tt-split">
         <div class="tt-pane">
-            <div class="tt-pane-header">Active Trades</div>
+            <div class="tt-pane-header">
+                Active Trades
+                <span class="tt-pane-count" id="ttActiveCount">0</span>
+            </div>
             <div class="tt-pane-body" id="ttActiveBody"></div>
         </div>
         <div class="tt-vdivider"></div>
         <div class="tt-pane">
-            <div class="tt-pane-header">Closed Trades</div>
+            <div class="tt-pane-header">
+                Closed Trades
+                <span class="tt-pane-count" id="ttClosedCount">0</span>
+                <span class="tt-pane-pnl"   id="ttClosedPnl" onclick="togglePnlMode()" title="Click to toggle additive / compounded">—</span>
+            </div>
             <div class="tt-pane-body" id="ttClosedBody"></div>
         </div>
     </div>
@@ -1869,6 +2148,661 @@ function hideViewTrade() {
     if (_vwChartInstance) { _vwChartInstance.remove(); _vwChartInstance = null; }
 }
 
+// ── Strategy Analysis page ───────────────────────────────────
+function hideAnalyzePage() {
+    document.getElementById('analyzePage').classList.remove('active');
+    document.body.style.overflow = '';
+}
+
+// Entry from the main topbar — opens the analyze overlay and shows history
+// first, so the user can browse past runs without triggering a new analysis.
+function openAnalyzePage() {
+    document.getElementById('anTitle').textContent = 'Strategy Analysis';
+    document.getElementById('analyzePage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+    showAnalyzeHistory();
+}
+
+// "Analysis History" button in Track Trades — opens the analyze overlay and
+// shows history filtered to the currently selected strategy folder.
+function showCurrentFolderHistory() {
+    const folderId   = _getCurrentFolderId();
+    const folder     = _getFolders().find(f => f.id === folderId);
+    const folderName = folder ? folder.name : 'All Trades';
+    document.getElementById('anTitle').textContent = `Analysis History — ${folderName}`;
+    document.getElementById('analyzePage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+    showAnalyzeHistory(folderName);
+}
+
+// In-page History button (only visible after an analysis renders) — flips the
+// analyze view from the just-rendered report to the history list for the
+// same strategy.
+let _anLastFolderName    = null;   // strategy of the most recent analysis run
+let _anHistoryFolderName = null;   // strategy whose history is currently being viewed
+function showCurrentFolderHistoryFromAnalysis() {
+    const name = _anLastFolderName;
+    document.getElementById('anTitle').textContent =
+        name ? `Analysis History — ${name}` : 'Analysis History';
+    showAnalyzeHistory(name);
+}
+
+// In-page Analyze Strategy button (only visible on the History view, when
+// scoped to a specific strategy) — runs a fresh analysis for that strategy.
+function analyzeFromHistoryView() {
+    const name = _anHistoryFolderName;
+    if (!name) return;
+    const folder = _getFolders().find(f => f.name === name);
+    if (!folder) return;
+    analyzeCurrentFolder(folder.id);
+}
+
+// "Run Analysis" button — picks a strategy (auto-skips picker if there's
+// only one) and runs the analysis.
+function promptRunAnalysis() {
+    const folders = _getFolders();
+    if (folders.length === 0) return;
+    if (folders.length === 1) {
+        analyzeFolderById(folders[0].id);
+        return;
+    }
+    const list   = document.getElementById('analyzePickerList');
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    list.innerHTML = folders.map(f => {
+        const count = closed.filter(t => (t.folderId || DEFAULT_FOLDER_ID) === f.id).length;
+        const note  = `<span style="color:var(--muted);font-weight:400;margin-left:auto">${count} closed trade${count === 1 ? '' : 's'}</span>`;
+        const safe  = escHtml(f.name).replace(/'/g, "\\'");
+        const disabled = count < 3;
+        return `<button class="modal-folder-item" ${disabled ? 'disabled style="opacity:0.5;cursor:not-allowed"' : `onclick="cancelAnalyzePicker(); analyzeFolderById('${f.id}')"`}>
+            📁 ${escHtml(f.name)}${note}
+        </button>`;
+    }).join('');
+    document.getElementById('analyzePickerModal').classList.add('active');
+}
+
+function cancelAnalyzePicker() {
+    document.getElementById('analyzePickerModal').classList.remove('active');
+}
+
+function analyzeFolderById(folderId) {
+    analyzeCurrentFolder(folderId);
+}
+
+async function analyzeCurrentFolder(folderId) {
+    folderId   = folderId || _getCurrentFolderId();
+    const folder = _getFolders().find(f => f.id === folderId);
+    const folderName = folder ? folder.name : 'All Trades';
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+        .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === folderId);
+
+    document.getElementById('anTitle').textContent = `Strategy Analysis — ${folderName}`;
+    document.getElementById('anBody').innerHTML =
+        '<div class="an-status">Running analysis… (Monte Carlo + Claude summary may take 10-30s)</div>';
+    document.getElementById('analyzePage').classList.add('active');
+    document.getElementById('anHistoryBtn').style.display = 'none';   // hidden until results render
+    document.getElementById('anAnalyzeBtn').style.display = 'none';   // only used on the History view
+    document.body.style.overflow = 'hidden';   // suppress the body's scrollbar — .an-body owns scroll now
+    _anLastFolderName = folderName;            // for the in-page History button
+
+    if (closed.length < 3) {
+        document.getElementById('anBody').innerHTML =
+            `<div class="an-status an-error">Need at least 3 closed trades in this strategy folder to analyze. You currently have ${closed.length}.</div>`;
+        return;
+    }
+
+    try {
+        const resp = await fetch('/api/analyze', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({
+                trades:     closed,
+                folderName: folderName,
+                benchmark:  'SPY',
+                numTrials:  1,
+            }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const metrics = await resp.json();
+        renderAnalysis(metrics);
+    } catch (e) {
+        document.getElementById('anBody').innerHTML =
+            `<div class="an-status an-error">Analysis failed: ${e.message}</div>`;
+    }
+}
+
+// ── SVG chart helpers for Strategy Analysis ──────────────────
+// Each function returns an inline SVG string sized via viewBox so it scales
+// responsively. Uses only data already in the /api/analyze response.
+
+function _svgEquityCurve(equity) {
+    if (!equity || equity.length < 2) return '';
+    const W = 700, H = 220, ML = 50, MR = 14, MT = 18, MB = 28;
+    const PW = W - ML - MR, PH = H - MT - MB;
+    const min = Math.min(...equity), max = Math.max(...equity);
+    const range = max - min || 1;
+    const xStep = PW / (equity.length - 1);
+    const peak = []; let running = -Infinity;
+    for (const v of equity) { running = Math.max(running, v); peak.push(running); }
+    const xy = (i, v) => [ML + i * xStep, MT + ((max - v) / range) * PH];
+    const path  = equity.map((v, i) => { const [x, y] = xy(i, v); return (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); }).join(' ');
+    const peakP = peak  .map((v, i) => { const [x, y] = xy(i, v); return (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); }).join(' ');
+    const yTicks = [max, (max + min) / 2, min];
+    const yTickHtml = yTicks.map(v => {
+        const [, y] = xy(0, v);
+        return `<line x1="${ML}" y1="${y.toFixed(1)}" x2="${W - MR}" y2="${y.toFixed(1)}" stroke="rgba(48,54,61,0.5)" stroke-width="1"/>
+                <text x="${ML - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">${v.toFixed(1)}</text>`;
+    }).join('');
+    const startX = ML, endX = ML + (equity.length - 1) * xStep;
+    return `
+        <svg class="an-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+            ${yTickHtml}
+            <path d="${peakP}" fill="none" stroke="#3fb950" stroke-width="1" stroke-dasharray="4 3" opacity="0.7"/>
+            <path d="${path}"  fill="none" stroke="#58a6ff" stroke-width="1.6"/>
+            <text x="${startX}" y="${H - 8}" fill="#8b949e" font-size="10" font-family="system-ui">Start</text>
+            <text x="${endX}"   y="${H - 8}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">Trade ${equity.length - 1}</text>
+        </svg>`;
+}
+
+function _svgDrawdown(equity) {
+    if (!equity || equity.length < 2) return '';
+    const W = 700, H = 140, ML = 50, MR = 14, MT = 12, MB = 24;
+    const PW = W - ML - MR, PH = H - MT - MB;
+    let peak = -Infinity;
+    const dd = equity.map(v => { peak = Math.max(peak, v); return (v - peak) / peak * 100; });
+    const minDd = Math.min(...dd);  // most negative
+    const range = Math.abs(minDd) || 1;
+    const xStep = PW / (equity.length - 1);
+    // 0% is at the top, minDd at the bottom
+    const xy = (i, v) => [ML + i * xStep, MT + (Math.abs(v) / range) * PH];
+    const top = `M ${ML.toFixed(1)},${MT.toFixed(1)}`;
+    const bottom = ` L ${(ML + PW).toFixed(1)},${MT.toFixed(1)}`;
+    const ddPath = dd.map((v, i) => { const [x, y] = xy(i, v); return (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); }).join(' ');
+    const fillPath = `${top} ` + dd.map((v, i) => { const [x, y] = xy(i, v); return 'L' + x.toFixed(1) + ',' + y.toFixed(1); }).join(' ') + bottom + ' Z';
+    return `
+        <svg class="an-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+            <line x1="${ML}" y1="${MT}" x2="${W - MR}" y2="${MT}" stroke="rgba(48,54,61,0.8)" stroke-width="1"/>
+            <line x1="${ML}" y1="${(MT + PH).toFixed(1)}" x2="${W - MR}" y2="${(MT + PH).toFixed(1)}" stroke="rgba(48,54,61,0.5)" stroke-width="1"/>
+            <text x="${ML - 6}" y="${(MT + 4).toFixed(1)}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">0%</text>
+            <text x="${ML - 6}" y="${(MT + PH + 4).toFixed(1)}" text-anchor="end" fill="#f85149" font-size="10" font-family="system-ui">${minDd.toFixed(1)}%</text>
+            <path d="${fillPath}" fill="rgba(248,81,73,0.35)" stroke="none"/>
+            <path d="${ddPath}" fill="none" stroke="#f85149" stroke-width="1.2"/>
+        </svg>`;
+}
+
+function _svgTradeBars(equity) {
+    if (!equity || equity.length < 2) return '';
+    const W = 700, H = 160, ML = 50, MR = 14, MT = 14, MB = 24;
+    const PW = W - ML - MR, PH = H - MT - MB;
+    const rets = [];
+    for (let i = 1; i < equity.length; i++) {
+        rets.push((equity[i] - equity[i - 1]) / equity[i - 1] * 100);
+    }
+    const minR = Math.min(0, ...rets);
+    const maxR = Math.max(0, ...rets);
+    const range = maxR - minR || 1;
+    const zeroY = MT + (maxR / range) * PH;
+    const barW = Math.max(1.2, PW / rets.length - 1);
+    const bars = rets.map((r, i) => {
+        const x = ML + i * (PW / rets.length) + 0.5;
+        const yTop = MT + ((maxR - Math.max(0, r)) / range) * PH;
+        const yBot = MT + ((maxR - Math.min(0, r)) / range) * PH;
+        const h = Math.max(0.5, yBot - yTop);
+        const color = r >= 0 ? '#3fb950' : '#f85149';
+        return `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${color}" opacity="0.85"/>`;
+    }).join('');
+    return `
+        <svg class="an-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+            <line x1="${ML}" y1="${MT}" x2="${W - MR}" y2="${MT}" stroke="rgba(48,54,61,0.5)" stroke-width="1"/>
+            <line x1="${ML}" y1="${(MT + PH).toFixed(1)}" x2="${W - MR}" y2="${(MT + PH).toFixed(1)}" stroke="rgba(48,54,61,0.5)" stroke-width="1"/>
+            <line x1="${ML}" y1="${zeroY.toFixed(1)}" x2="${W - MR}" y2="${zeroY.toFixed(1)}" stroke="rgba(230,237,243,0.4)" stroke-width="1"/>
+            <text x="${ML - 6}" y="${(MT + 4).toFixed(1)}" text-anchor="end" fill="#3fb950" font-size="10" font-family="system-ui">+${maxR.toFixed(2)}%</text>
+            <text x="${ML - 6}" y="${(zeroY + 4).toFixed(1)}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">0%</text>
+            <text x="${ML - 6}" y="${(MT + PH + 4).toFixed(1)}" text-anchor="end" fill="#f85149" font-size="10" font-family="system-ui">${minR.toFixed(2)}%</text>
+            ${bars}
+        </svg>`;
+}
+
+function _svgReturnHist(equity, binCount = 18) {
+    // Histogram of per-trade account returns — shape (skew/fat tails) is a useful
+    // sanity check the table-of-numbers can't convey.
+    if (!equity || equity.length < 2) return '';
+    const rets = [];
+    for (let i = 1; i < equity.length; i++) {
+        rets.push((equity[i] - equity[i - 1]) / equity[i - 1] * 100);
+    }
+    const W = 700, H = 160, ML = 50, MR = 14, MT = 14, MB = 30;
+    const PW = W - ML - MR, PH = H - MT - MB;
+    const minR = Math.min(...rets), maxR = Math.max(...rets);
+    const range = maxR - minR || 1;
+    const binW = range / binCount;
+    const bins = new Array(binCount).fill(0);
+    for (const r of rets) {
+        const idx = Math.min(binCount - 1, Math.max(0, Math.floor((r - minR) / binW)));
+        bins[idx]++;
+    }
+    const maxCount = Math.max(...bins) || 1;
+    const barPxW = PW / binCount - 1.5;
+    const bars = bins.map((c, i) => {
+        const x = ML + i * (PW / binCount) + 0.75;
+        const h = (c / maxCount) * PH;
+        const y = MT + (PH - h);
+        const binLo = minR + i * binW;
+        const color = binLo >= 0 ? '#3fb950' : (binLo + binW <= 0 ? '#f85149' : '#8b949e');
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barPxW.toFixed(1)}" height="${h.toFixed(1)}" fill="${color}" opacity="0.85"/>`;
+    }).join('');
+    // Zero line
+    const zeroFrac = (0 - minR) / range;
+    const zeroX = ML + zeroFrac * PW;
+    const zeroLine = (zeroFrac > 0 && zeroFrac < 1)
+        ? `<line x1="${zeroX.toFixed(1)}" y1="${MT}" x2="${zeroX.toFixed(1)}" y2="${(MT + PH).toFixed(1)}" stroke="rgba(230,237,243,0.5)" stroke-width="1" stroke-dasharray="3 3"/>`
+        : '';
+    return `
+        <svg class="an-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+            <line x1="${ML}" y1="${(MT + PH).toFixed(1)}" x2="${W - MR}" y2="${(MT + PH).toFixed(1)}" stroke="rgba(48,54,61,0.5)" stroke-width="1"/>
+            <text x="${ML - 6}" y="${(MT + 6).toFixed(1)}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">${maxCount}</text>
+            <text x="${ML - 6}" y="${(MT + PH + 4).toFixed(1)}" text-anchor="end" fill="#8b949e" font-size="10" font-family="system-ui">0</text>
+            <text x="${ML}" y="${H - 8}" fill="#f85149" font-size="10" font-family="system-ui">${minR.toFixed(2)}%</text>
+            <text x="${W - MR}" y="${H - 8}" text-anchor="end" fill="#3fb950" font-size="10" font-family="system-ui">${maxR.toFixed(2)}%</text>
+            ${zeroLine}
+            ${bars}
+        </svg>`;
+}
+
+function renderAnalysis(m) {
+    const body = document.getElementById('anBody');
+    const pct  = (x, d = 2) => x == null || !isFinite(x) ? '—' : `${(x * 100).toFixed(d)}%`;
+    const num  = (x, d = 2) => x == null || !isFinite(x) ? '—' : Number(x).toFixed(d);
+    const sgn  = (x, d = 2) => x == null || !isFinite(x) ? '—'
+                              : `${x >= 0 ? '+' : ''}${(x * 100).toFixed(d)}%`;
+    const cls  = (x) => x == null || !isFinite(x) ? '' : (x >= 0 ? 'pos' : 'neg');
+    const verdictClass = m.verdict.toLowerCase().replace(/ /g, '-');
+
+    const cs = m.core, em = m.equity, sig = m.significance, mc = m.monte_carlo;
+    const bench = m.benchmark, conc = m.concentration;
+    const dr = m.date_range || {};
+    const dateStr = (s) => s ? new Date(s).toLocaleDateString(undefined,
+        { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+
+    // ── Verdict + meta header ────────────────────────────────
+    const verdictHtml = `
+        <div class="an-verdict-card">
+            <div>
+                <div class="an-verdict-label">Overall Verdict</div>
+                <div class="an-verdict-value ${verdictClass}">${m.verdict}</div>
+            </div>
+            <div class="an-meta">
+                <div><strong>${cs.n}</strong> closed trades</div>
+                <div><strong>${num(m.cadence, 1)}</strong> trades/yr (auto-detected)</div>
+                <div>${dateStr(dr.first_trade)} → ${dateStr(dr.last_close)}</div>
+                <div>${m.heuristic.fails} concern${m.heuristic.fails === 1 ? '' : 's'} flagged</div>
+            </div>
+        </div>`;
+
+    // ── Findings ─────────────────────────────────────────────
+    const findingsHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Findings</div>
+            <div class="an-findings">
+                ${m.heuristic.findings.map(f => `
+                    <div class="an-finding">
+                        <span class="an-finding-mark ${f.mark.toLowerCase()}">${f.mark}</span>
+                        <span>${escHtml(f.text)}</span>
+                    </div>`).join('')}
+            </div>
+        </div>`;
+
+    // ── AI summary (if available) ───────────────────────────
+    const aiHtml = m.ai_summary ? `
+        <div class="an-section">
+            <div class="an-section-title">AI Summary (Claude)</div>
+            <div class="an-ai">${escHtml(m.ai_summary)
+                .replace(/^(VERDICT:.*)$/m, '<span class="vd-line">$1</span>')}</div>
+        </div>` : '';
+
+    // ── Core stats grid ─────────────────────────────────────
+    const coreHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Core Trade Statistics</div>
+            <div class="an-grid">
+                <div><span class="lbl">Win rate</span>             <span class="val">${pct(cs.win_rate)}</span></div>
+                <div><span class="lbl">SQN</span>                  <span class="val">${num(cs.sqn)}</span></div>
+                <div><span class="lbl">Avg win</span>              <span class="val pos">${pct(cs.avg_win)}</span></div>
+                <div><span class="lbl">Avg loss</span>             <span class="val neg">${pct(cs.avg_loss)}</span></div>
+                <div><span class="lbl">Payoff ratio</span>         <span class="val">${num(cs.payoff)}</span></div>
+                <div><span class="lbl">Profit factor</span>        <span class="val">${num(cs.profit_factor)}</span></div>
+                <div><span class="lbl">Expectancy / trade</span>   <span class="val ${cls(cs.expectancy)}">${sgn(cs.expectancy)}</span></div>
+                <div><span class="lbl">Std dev / trade</span>      <span class="val">${pct(cs.std)}</span></div>
+            </div>
+        </div>`;
+
+    // ── Equity / annualized metrics ─────────────────────────
+    const equityHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Equity &amp; Annualized Risk</div>
+            <div class="an-grid">
+                <div><span class="lbl">Final equity (from 100)</span><span class="val">${num(em.final_equity)}</span></div>
+                <div><span class="lbl">Total return</span>           <span class="val ${cls(em.total_return)}">${sgn(em.total_return)}</span></div>
+                <div><span class="lbl">CAGR</span>                   <span class="val ${cls(em.cagr)}">${sgn(em.cagr)}</span></div>
+                <div><span class="lbl">Max drawdown</span>           <span class="val neg">${pct(em.max_drawdown)}</span></div>
+                <div><span class="lbl">Calmar ratio</span>           <span class="val">${num(em.calmar)}</span></div>
+                <div><span class="lbl">Ulcer index</span>            <span class="val">${num(em.ulcer_index)}</span></div>
+                <div><span class="lbl">Sharpe (annual)</span>        <span class="val">${num(em.sharpe_ann)}</span></div>
+                <div><span class="lbl">Sortino (annual)</span>       <span class="val">${num(em.sortino_ann)}</span></div>
+                <div><span class="lbl">Annualized return</span>      <span class="val ${cls(em.ann_return)}">${sgn(em.ann_return)}</span></div>
+                <div><span class="lbl">Annualized volatility</span>  <span class="val">${pct(em.ann_vol)}</span></div>
+            </div>
+        </div>`;
+
+    // ── Edge significance ────────────────────────────────────
+    const ci95 = sig.boot_mean_ci ? sig.boot_mean_ci['0.95'] : null;
+    const sigHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Edge Significance</div>
+            <div class="an-grid">
+                <div><span class="lbl">Per-trade Sharpe</span>    <span class="val">${num(m.sr, 3)}</span></div>
+                <div><span class="lbl">t-statistic</span>         <span class="val">${num(sig.t_stat, 3)}</span></div>
+                <div><span class="lbl">One-sided p (t-test)</span><span class="val">${num(sig.p_one_sided_t, 4)}</span></div>
+                <div><span class="lbl">Bootstrap P(mean ≤ 0)</span><span class="val">${num(sig.boot_p_le_zero, 4)}</span></div>
+                <div><span class="lbl">PSR (P[SR &gt; 0])</span>    <span class="val">${num(m.psr, 3)}</span></div>
+                <div><span class="lbl">DSR (data-mining adj.)</span><span class="val">${num(m.dsr, 3)}</span></div>
+                ${ci95 ? `<div style="grid-column:span 2"><span class="lbl">95% bootstrap CI for mean return</span><span class="val">[${pct(ci95[0])}, ${pct(ci95[1])}]</span></div>` : ''}
+            </div>
+        </div>`;
+
+    // ── Drop-N robustness ───────────────────────────────────
+    const dropsRows = m.drops.map(r => `
+        <tr>
+            <td>${r.k}</td>
+            <td>${pct(r.mean_drop_best)}</td>
+            <td>${num(r.sharpe_drop_best, 3)}</td>
+            <td>${pct(r.mean_drop_worst)}</td>
+            <td>${num(r.sharpe_drop_worst, 3)}</td>
+        </tr>`).join('');
+    const dropsHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Robustness — Drop Best / Worst N</div>
+            <table class="an-table">
+                <thead><tr>
+                    <th>k</th><th>Mean (-best)</th><th>SR (-best)</th>
+                    <th>Mean (-worst)</th><th>SR (-worst)</th>
+                </tr></thead>
+                <tbody>${dropsRows}</tbody>
+            </table>
+        </div>`;
+
+    // ── Stability ───────────────────────────────────────────
+    const stab = m.stability;
+    const stabRows = (label, segs) => segs.map((s, i) => `
+        <tr>
+            <td>${label} ${i + 1}</td>
+            <td>${s.n}</td>
+            <td class="${s.mean >= 0 ? 'pos' : 'neg'}" style="color:${s.mean >= 0 ? '#3fb950' : '#f85149'}">${sgn(s.mean)}</td>
+            <td>${num(s.sharpe, 3)}</td>
+        </tr>`).join('');
+    const trendNote = stab.trend_slope != null && stab.trend_p != null
+        ? `Slope ${num(stab.trend_slope, 6)} (p = ${num(stab.trend_p, 4)}) — ${
+            stab.trend_slope < 0 && stab.trend_p < 0.05 ? '⚠ possible decay' : 'no significant trend'}`
+        : 'Insufficient data for trend test';
+    const stabHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Stability / Edge Decay</div>
+            <table class="an-table">
+                <thead><tr><th>Segment</th><th>n</th><th>Mean</th><th>Sharpe</th></tr></thead>
+                <tbody>
+                    ${stabRows('Half', stab.halves)}
+                    ${stabRows('Third', stab.thirds)}
+                </tbody>
+            </table>
+            <div style="margin-top:10px;font-size:12px;color:var(--muted)">
+                Return-vs-time trend: ${trendNote}
+            </div>
+        </div>`;
+
+    // ── Monte Carlo ─────────────────────────────────────────
+    const mcMethods = ['iid', 'block', 'stationary', 'shuffle'];
+    const mcLabels  = { iid: 'IID', block: 'Block', stationary: 'Stationary', shuffle: 'Shuffle' };
+    const mcRows = mcMethods.map(method => {
+        const d  = mc[method];
+        const fc = d.final_ci ? d.final_ci['0.95'] : null;
+        const dc = d.max_dd_ci ? d.max_dd_ci['0.95'] : null;
+        return `
+            <tr>
+                <td><strong>${mcLabels[method]}</strong></td>
+                <td>${fc ? `${num(fc[0])} – ${num(fc[1])}` : '—'}</td>
+                <td>${dc ? `${pct(dc[0])} – ${pct(dc[1])}` : '—'}</td>
+                <td>${pct(d.p_ruin_drawdown)}</td>
+                <td>${pct(d.p_ruin_capital)}</td>
+            </tr>`;
+    }).join('');
+    const mcHtml = `
+        <div class="an-section">
+            <div class="an-section-title">Monte Carlo (3000 iterations each)</div>
+            <table class="an-table">
+                <thead><tr>
+                    <th>Method</th><th>Final equity (95% CI)</th><th>Max DD (95% CI)</th>
+                    <th>P(DD ≤ -50%)</th><th>P(capital ≤ -50%)</th>
+                </tr></thead>
+                <tbody>${mcRows}</tbody>
+            </table>
+            <div style="margin-top:8px;font-size:11px;color:var(--muted)">
+                Shuffle = same trades, random order (final equity invariant — tests order risk only).
+                Block / Stationary preserve win/loss streaks; trust these for risk-of-ruin.
+            </div>
+        </div>`;
+
+    // ── Concentration ───────────────────────────────────────
+    let concHtml = '';
+    if (conc && conc.by_ticker && Object.keys(conc.by_ticker).length) {
+        const entries = Object.entries(conc.by_ticker)
+            .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+        const maxAbs = Math.max(...entries.map(([, v]) => Math.abs(v))) || 1;
+        const bars = entries.map(([t, v]) => {
+            const w = (Math.abs(v) / maxAbs) * 100;
+            const color = v >= 0 ? '#3fb950' : '#f85149';
+            return `
+                <div class="an-conc-row">
+                    <div style="font-weight:700">${escHtml(t)}</div>
+                    <div class="an-conc-bar"><div style="width:${w.toFixed(1)}%;background:${color}"></div></div>
+                    <div style="text-align:right;color:${color};font-weight:700">${sgn(v / 100)}</div>
+                </div>`;
+        }).join('');
+        const topShare = conc.top_ticker_share != null ? `${(conc.top_ticker_share * 100).toFixed(0)}%` : '—';
+        concHtml = `
+            <div class="an-section">
+                <div class="an-section-title">Per-Ticker Concentration</div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+                    Top contributor: <strong style="color:var(--text)">${escHtml(conc.top_ticker || '—')}</strong>
+                    accounts for <strong style="color:var(--text)">${topShare}</strong> of total |P&amp;L|.
+                </div>
+                ${bars}
+            </div>`;
+    }
+
+    // ── Benchmark ───────────────────────────────────────────
+    let benchHtml;
+    if (bench) {
+        benchHtml = `
+            <div class="an-section">
+                <div class="an-section-title">Benchmark vs ${escHtml(bench.ticker)} (Buy &amp; Hold over same window)</div>
+                <table class="an-table">
+                    <thead><tr><th></th><th>CAGR</th><th>Total Return</th><th>Sharpe (ann)</th><th>Max DD</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Strategy</strong></td>
+                            <td class="${cls(em.cagr)}" style="color:${em.cagr >= 0 ? '#3fb950' : '#f85149'}">${sgn(em.cagr)}</td>
+                            <td class="${cls(em.total_return)}" style="color:${em.total_return >= 0 ? '#3fb950' : '#f85149'}">${sgn(em.total_return)}</td>
+                            <td>${num(em.sharpe_ann)}</td>
+                            <td style="color:#f85149">${pct(em.max_drawdown)}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>${escHtml(bench.ticker)}</strong></td>
+                            <td style="color:${bench.cagr >= 0 ? '#3fb950' : '#f85149'}">${sgn(bench.cagr)}</td>
+                            <td style="color:${bench.total_return >= 0 ? '#3fb950' : '#f85149'}">${sgn(bench.total_return)}</td>
+                            <td>${num(bench.sharpe_ann)}</td>
+                            <td style="color:#f85149">${pct(bench.max_drawdown)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>`;
+    } else {
+        benchHtml = `
+            <div class="an-section">
+                <div class="an-section-title">Benchmark</div>
+                <div style="font-size:13px;color:var(--muted)">No benchmark comparison available (fetch failed or no overlap).</div>
+            </div>`;
+    }
+
+    // ── Performance charts (SVG) ────────────────────────────
+    const eq = em.equity;
+    const chartsHtml = eq && eq.length > 1 ? `
+        <div class="an-section">
+            <div class="an-section-title">Performance Charts</div>
+            <div class="an-charts-grid">
+                <div>
+                    <div class="an-chart-label">Equity Curve (account = 100 at start) — dashed green = running peak</div>
+                    ${_svgEquityCurve(eq)}
+                </div>
+                <div>
+                    <div class="an-chart-label">Underwater Drawdown (% below running peak)</div>
+                    ${_svgDrawdown(eq)}
+                </div>
+                <div>
+                    <div class="an-chart-label">Per-Trade Account P&amp;L (green = win, red = loss)</div>
+                    ${_svgTradeBars(eq)}
+                </div>
+                <div>
+                    <div class="an-chart-label">Distribution of Per-Trade Returns (shape, skew, fat tails)</div>
+                    ${_svgReturnHist(eq)}
+                </div>
+            </div>
+        </div>` : '';
+
+    // Wrap all sections in a centered max-width container so the .an-body's
+    // scrollbar sits at the true viewport edge (single scrollbar).
+    body.innerHTML = `<div class="an-body-inner">
+        ${verdictHtml}${findingsHtml}${aiHtml}${chartsHtml}${coreHtml}${equityHtml}
+        ${sigHtml}${dropsHtml}${stabHtml}${mcHtml}${concHtml}${benchHtml}
+    </div>`;
+
+    // Now that an analysis is on screen, expose the in-page History button.
+    const histBtn = document.getElementById('anHistoryBtn');
+    if (histBtn) histBtn.style.display = '';
+}
+
+// `filterFolderName` (optional) → only show snapshots whose folderName matches.
+// Used by the Track Trades "Analysis History" button to scope the view to the
+// currently selected strategy.
+async function showAnalyzeHistory(filterFolderName) {
+    const body = document.getElementById('anBody');
+    body.innerHTML = '<div class="an-status">Loading history…</div>';
+    // The History button is meaningless on the History page itself — hide it.
+    // The Analyze button only makes sense when scoped to a specific strategy.
+    const histBtn = document.getElementById('anHistoryBtn');
+    const anBtn   = document.getElementById('anAnalyzeBtn');
+    if (histBtn) histBtn.style.display = 'none';
+    if (anBtn)   anBtn.style.display   = filterFolderName ? '' : 'none';
+    _anHistoryFolderName = filterFolderName || null;
+    try {
+        const resp = await fetch('/api/analyze-history');
+        let hist = await resp.json();
+        if (filterFolderName) {
+            hist = hist.filter(s => s.folderName === filterFolderName);
+        }
+        const scopeNote = filterFolderName
+            ? ` — ${escHtml(filterFolderName)}`
+            : '';
+        if (!hist.length) {
+            body.innerHTML = `<div class="an-status">
+                ${filterFolderName
+                    ? `No previous analyses for <strong>${escHtml(filterFolderName)}</strong> yet.`
+                    : 'No previous analysis snapshots yet.'}<br><br>
+                Click <strong>${filterFolderName ? 'Analyze Strategy' : 'Run Analysis'}</strong> to evaluate this strategy.
+            </div>`;
+            return;
+        }
+        const pct = (x, d = 2) => x == null || !isFinite(x) ? '—' : `${(x * 100).toFixed(d)}%`;
+        const num = (x, d = 2) => x == null || !isFinite(x) ? '—' : Number(x).toFixed(d);
+        const rows = hist.map(s => `
+            <tr>
+                <td>${new Date(s.timestamp).toLocaleString()}</td>
+                <td>${escHtml(s.folderName)}</td>
+                <td>${s.n}</td>
+                <td>${pct(s.win_rate)}</td>
+                <td>${pct(s.expectancy)}</td>
+                <td>${num(s.profit_factor)}</td>
+                <td>${num(s.sharpe_ann)}</td>
+                <td>${num(s.psr, 3)}</td>
+                <td>${num(s.dsr, 3)}</td>
+                <td>${pct(s.p_ruin_block)}</td>
+                <td><strong>${escHtml(s.verdict)}</strong></td>
+                <td><button class="tt-del" onclick="deleteAnalysisEntry('${s.timestamp}')" title="Remove this snapshot">Remove</button></td>
+            </tr>`).join('');
+        body.innerHTML = `<div class="an-body-inner">
+            <div class="an-section">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+                    <div class="an-section-title" style="margin-bottom:0">Analysis History${scopeNote} — newest first</div>
+                    <button class="tt-del" style="width:auto;padding:4px 12px" onclick="clearAllAnalysisHistory()">Clear All</button>
+                </div>
+                <div style="overflow-x:auto">
+                <table class="an-table">
+                    <thead><tr>
+                        <th>When</th><th>Strategy</th><th>n</th><th>Win</th>
+                        <th>Exp.</th><th>PF</th><th>Sharpe</th>
+                        <th>PSR</th><th>DSR</th><th>P(ruin)</th><th>Verdict</th><th></th>
+                    </tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+                </div>
+                <div style="margin-top:10px;font-size:11px;color:var(--muted)">
+                    Each row = one /api/analyze run, auto-saved to analysis_history.json.
+                    Use this to track whether your edge holds up as your sample grows.
+                </div>
+            </div>
+        </div>`;
+    } catch (e) {
+        body.innerHTML = `<div class="an-status an-error">Failed to load history: ${e.message}</div>`;
+    }
+}
+
+async function deleteAnalysisEntry(timestamp) {
+    if (!confirm('Remove this analysis snapshot? This cannot be undone.')) return;
+    try {
+        const resp = await fetch('/api/analyze-history/delete', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ timestamp }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        showAnalyzeHistory();   // refresh
+    } catch (e) {
+        alert(`Failed to remove snapshot: ${e.message}`);
+    }
+}
+
+async function clearAllAnalysisHistory() {
+    if (!confirm('Remove ALL analysis history? This cannot be undone.')) return;
+    try {
+        const resp = await fetch('/api/analyze-history/delete', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ all: true }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        showAnalyzeHistory();   // refresh
+    } catch (e) {
+        alert(`Failed to clear history: ${e.message}`);
+    }
+}
+
 function _renderViewTradeChart(trade, candles) {
     const { o: opens, h: highs, l: lows, c: closes, t: timestamps } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
@@ -2241,6 +3175,12 @@ function searchTickerFromTrades(ticker) {
     searchStock();
 }
 
+function togglePnlMode() {
+    const current = localStorage.getItem('ss_pnl_mode') === 'compounded';
+    localStorage.setItem('ss_pnl_mode', current ? 'additive' : 'compounded');
+    renderTrackedTradesTable();
+}
+
 function renderTrackedTradesTable() {
     const activeBody = document.getElementById('ttActiveBody');
     const closedBody = document.getElementById('ttClosedBody');
@@ -2314,8 +3254,28 @@ function renderTrackedTradesTable() {
     const currentFolderId = _getCurrentFolderId();
     const inFolder = t => (t.folderId || DEFAULT_FOLDER_ID) === currentFolderId;
 
+    // Helper: paint a Total Account P&L pill with sign + color.
+    const compounded = localStorage.getItem('ss_pnl_mode') === 'compounded';
+    const modeTitle  = compounded
+        ? 'Compounded total — click to switch to additive'
+        : 'Additive total — click to switch to compounded';
+    const setPnlPill = (el, totalPct) => {
+        if (!el) return;
+        el.title = modeTitle;
+        if (totalPct == null || !isFinite(totalPct)) {
+            el.textContent = '—';
+            el.className   = 'tt-pane-pnl';
+            return;
+        }
+        el.textContent = `${totalPct >= 0 ? '+' : ''}${totalPct.toFixed(2)}%`;
+        el.className   = 'tt-pane-pnl ' + (totalPct >= 0 ? 'pos' : 'neg');
+    };
+
     // ── Active trades pane ────────────────────────────────────
     const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]').filter(inFolder);
+    const activeCountEl = document.getElementById('ttActiveCount');
+    if (activeCountEl) activeCountEl.textContent = trades.length;
+
     if (!trades.length) {
         activeBody.innerHTML = '<div class="tt-empty">No trades tracked yet.<br>Use the Track Trade button inside Visualize Trade to save one.</div>';
     } else {
@@ -2389,6 +3349,26 @@ function renderTrackedTradesTable() {
     };
 
     const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]').filter(inFolder);
+    const closedCountEl = document.getElementById('ttClosedCount');
+    if (closedCountEl) closedCountEl.textContent = closed.length;
+
+    // Total realized Account P&L for the closed pane.
+    // Two modes (user-togglable via the pill):
+    //   • additive    → simple sum of per-trade account P&L contributions
+    //   • compounded  → (Π (1 + p/100)) − 1) × 100  ← reflects real account growth
+    {
+        let total = 0, factor = 1, any = false;
+        for (const t of closed) {
+            if (t.closedPrice == null || t.entry == null || t.entry <= 0 || t.portfolioPct == null) continue;
+            const tradePnl = ((t.closedPrice - t.entry) / t.entry) * 100;
+            const acctPnl  = (tradePnl * t.portfolioPct) / 100;
+            total  += acctPnl;
+            factor *= 1 + acctPnl / 100;
+            any = true;
+        }
+        const final = compounded ? (factor - 1) * 100 : total;
+        setPnlPill(document.getElementById('ttClosedPnl'), any ? final : null);
+    }
     if (!closed.length) {
         closedBody.innerHTML = '<div class="tt-empty">No closed trades yet.<br>Close an active trade using the Close Trade button.</div>';
     } else {
