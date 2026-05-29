@@ -6,6 +6,7 @@ StockScope — Flask server
 from flask import Flask, request, redirect, make_response, Response, send_file, session
 from functools import wraps
 from datetime import datetime, timedelta
+import concurrent.futures
 import json, os, secrets, threading, math, requests
 import numpy as np
 from scipy import stats as scipy_stats
@@ -1222,33 +1223,76 @@ def _ai_analysis_summary(metrics, trades):
         return f"(AI summary unavailable: {e.__class__.__name__})"
 
 
-def _save_snapshot(folder_name, metrics):
-    """Append a compact snapshot of this run to analysis_history.json."""
+ANALYSIS_HISTORY_CAP_PER_FOLDER = 10
+
+# Request IDs the client has flagged as cancelled (user clicked Back during
+# analysis). Checked in _save_snapshot so a snapshot from an abandoned run
+# never lands in history. Cleared opportunistically to stay bounded.
+_CANCELLED_REQUESTS = set()
+_CANCEL_LOCK = threading.Lock()
+
+
+def _save_snapshot(folder_name, metrics, request_id=None):
+    """Save the FULL analysis to analysis_history.json (so the History view can
+    re-display any past run in full). Older entries beyond the 10-most-recent
+    per strategy folder are pruned to keep the file from growing without bound."""
+    # If the user already clicked Back, drop this snapshot on the floor.
+    if request_id:
+        with _CANCEL_LOCK:
+            if request_id in _CANCELLED_REQUESTS:
+                _CANCELLED_REQUESTS.discard(request_id)
+                return
+
     try:
         existing = []
         if os.path.exists(ANALYSIS_HISTORY_FILE):
             with open(ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
                 existing = json.load(f)
+
         snap = {
-            'timestamp':    datetime.utcnow().isoformat() + 'Z',
-            'folderName':   folder_name,
-            'n':            metrics['core']['n'],
-            'expectancy':   metrics['core']['expectancy'],
-            'win_rate':     metrics['core']['win_rate'],
-            'profit_factor':metrics['core']['profit_factor'],
-            'sharpe_ann':   metrics['equity']['sharpe_ann'],
-            'cagr':         metrics['equity']['cagr'],
-            'max_drawdown': metrics['equity']['max_drawdown'],
-            'psr':          metrics.get('psr'),
-            'dsr':          metrics.get('dsr'),
-            'p_ruin_block': metrics['monte_carlo'].get('block', {}).get('p_ruin_drawdown'),
-            'verdict':      metrics.get('verdict', ''),
+            'timestamp':  datetime.utcnow().isoformat() + 'Z',
+            'folderName': folder_name,
+            'requestId':  request_id,
+            **_json_safe(metrics),
         }
-        existing.append(_json_safe(snap))
+        existing.append(snap)
+
+        # Prune per-folder, keeping the most recent N.
+        by_folder = {}
+        for s in existing:
+            by_folder.setdefault(s.get('folderName', ''), []).append(s)
+        kept = []
+        for snaps in by_folder.values():
+            snaps.sort(key=lambda s: s.get('timestamp', ''), reverse=True)
+            kept.extend(snaps[:ANALYSIS_HISTORY_CAP_PER_FOLDER])
+        kept.sort(key=lambda s: s.get('timestamp', ''), reverse=True)
+
         with open(ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
-            json.dump(existing, f, indent=2)
+            json.dump(kept, f, indent=2)
     except Exception as e:
         print(f"  [snapshot save] {e}")
+
+
+def _compact_snapshot(s):
+    """Project a full saved analysis down to the fields the History list shows."""
+    core     = s.get('core')         or {}
+    equity   = s.get('equity')       or {}
+    mc_block = (s.get('monte_carlo') or {}).get('block', {}) or {}
+    return {
+        'timestamp':    s.get('timestamp'),
+        'folderName':   s.get('folderName'),
+        'n':            core.get('n'),
+        'expectancy':   core.get('expectancy'),
+        'win_rate':     core.get('win_rate'),
+        'profit_factor':core.get('profit_factor'),
+        'sharpe_ann':   equity.get('sharpe_ann'),
+        'cagr':         equity.get('cagr'),
+        'max_drawdown': equity.get('max_drawdown'),
+        'psr':          s.get('psr'),
+        'dsr':          s.get('dsr'),
+        'p_ruin_block': mc_block.get('p_ruin_drawdown'),
+        'verdict':      s.get('verdict', ''),
+    }
 
 
 # ── Analysis endpoints ────────────────────────────────────────
@@ -1260,6 +1304,7 @@ def api_analyze():
     folder_name = (body.get('folderName') or 'All Trades').strip()
     benchmark_ticker = (body.get('benchmark') or 'SPY').strip().upper()
     num_trials = max(1, int(body.get('numTrials') or 1))
+    request_id = (body.get('requestId') or '').strip() or None
 
     # Keep only fully-closed trades with the fields needed for account-level math.
     closed = [t for t in raw_trades
@@ -1327,7 +1372,7 @@ def api_analyze():
 
     metrics['ai_summary'] = _ai_analysis_summary(metrics, closed)
 
-    _save_snapshot(folder_name, metrics)
+    _save_snapshot(folder_name, metrics, request_id=request_id)
 
     return _json_ok(_json_safe(metrics))
 
@@ -1335,15 +1380,65 @@ def api_analyze():
 @app.route('/api/analyze-history')
 @requires_auth
 def api_analyze_history():
-    """Return all saved analysis snapshots (newest first)."""
+    """Compact snapshot list for the History view (newest first)."""
     try:
         if not os.path.exists(ANALYSIS_HISTORY_FILE):
             return _json_ok([])
         with open(ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
             data = json.load(f)
-        # newest first
         data = sorted(data, key=lambda s: s.get('timestamp', ''), reverse=True)
-        return _json_ok(data)
+        return _json_ok([_compact_snapshot(s) for s in data])
+    except Exception as e:
+        return _json_error(500, str(e))
+
+
+@app.route('/api/analyze/cancel', methods=['POST'])
+@requires_auth
+def api_analyze_cancel():
+    """User clicked Back during analysis. Mark the requestId as cancelled so
+    _save_snapshot drops it if it gets there later; also wipe any matching
+    snapshot already on disk in case the server beat the cancel signal."""
+    body = request.get_json(silent=True) or {}
+    rid  = (body.get('requestId') or '').strip()
+    if not rid:
+        return _json_ok({'cancelled': 0, 'removed': 0})
+
+    with _CANCEL_LOCK:
+        _CANCELLED_REQUESTS.add(rid)
+        if len(_CANCELLED_REQUESTS) > 200:                  # prevent unbounded growth
+            _CANCELLED_REQUESTS.clear()
+            _CANCELLED_REQUESTS.add(rid)
+
+    removed = 0
+    try:
+        if os.path.exists(ANALYSIS_HISTORY_FILE):
+            with open(ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            before = len(data)
+            data   = [s for s in data if s.get('requestId') != rid]
+            removed = before - len(data)
+            if removed:
+                with open(ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=2)
+    except Exception:
+        pass
+    return _json_ok({'cancelled': 1, 'removed': removed})
+
+
+@app.route('/api/analyze-history/entry/<string:timestamp>')
+@requires_auth
+def api_analyze_history_entry(timestamp):
+    """Full saved analysis for a single timestamp — used by the 'View' button
+    in the History table so the user can re-display any past run."""
+    try:
+        if not os.path.exists(ANALYSIS_HISTORY_FILE):
+            return _json_error(404, 'No history')
+        with open(ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        match = next((s for s in data if s.get('timestamp') == timestamp), None)
+        if not match:
+            return _json_error(404, 'Snapshot not found')
+        return _json_ok(match)
     except Exception as e:
         return _json_error(500, str(e))
 
@@ -1373,6 +1468,722 @@ def api_analyze_history_delete():
         return _json_ok({'removed': before - len(data)})
     except Exception as e:
         return _json_error(500, str(e))
+
+
+# ── AI Strategy Description + Setup Screener (Tier 1 + 2) ────
+# Tier 1: /api/strategy/describe  → Claude reads closed trades + notes, writes
+#         a structured plain-English description of the trader's pattern.
+# Tier 2: /api/strategy/find      → Fetches recent technicals for ~50 large-cap
+#         tickers in parallel, then Claude ranks the top matches against the
+#         description and proposes entry/SL/TP for each. Suggestions only —
+#         the trader still decides what to act on.
+
+# A small, well-known universe so a scan completes in seconds. Replaceable.
+STRATEGY_UNIVERSE = [
+    'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'LLY', 'V',
+    'UNH', 'XOM', 'JPM', 'JNJ', 'WMT', 'MA', 'PG', 'AVGO', 'HD', 'CVX',
+    'MRK', 'COST', 'ABBV', 'PEP', 'KO', 'ADBE', 'BAC', 'TMO', 'CRM', 'CSCO',
+    'MCD', 'NFLX', 'ACN', 'ABT', 'LIN', 'PFE', 'DHR', 'TXN', 'ORCL', 'VZ',
+    'INTC', 'DIS', 'AMD', 'WFC', 'PM', 'CMCSA', 'NEE', 'COP', 'INTU', 'NKE',
+    'AMAT', 'GS',
+]
+
+
+def _detect_chart_patterns(opens, highs, lows, closes, rsi14):
+    """Programmatic candlestick + price-action pattern detection on the most
+    recent candles. Returns a list of short string flags. Deterministic — no
+    LLM interpretation — so Claude gets a reliable signal rather than having
+    to infer patterns from raw numbers."""
+    flags = []
+    n = len(closes)
+    if n < 5:
+        return flags
+
+    o,  h,  l,  c  = opens[-1], highs[-1], lows[-1], closes[-1]
+    po, ph, pl, pc = opens[-2], highs[-2], lows[-2], closes[-2]
+    body  = abs(c - o)
+    pbody = abs(pc - po)
+    rng   = h - l
+
+    # Engulfing — current candle's body fully covers the previous body in the
+    # opposite direction. Classic reversal signal.
+    if pc < po and c > o and c >= po and o <= pc and body > pbody * 0.9:
+        flags.append('bullish_engulfing')
+    if pc > po and c < o and c <= po and o >= pc and body > pbody * 0.9:
+        flags.append('bearish_engulfing')
+
+    # Hammer / Shooting Star — small body at one end of a long range.
+    if rng > 0:
+        body_top    = max(c, o)
+        body_bottom = min(c, o)
+        body_top_pos    = (body_top    - l) / rng   # 1.0 = at the high
+        body_bottom_pos = (body_bottom - l) / rng   # 0.0 = at the low
+        if body < rng * 0.35 and body_bottom_pos > 0.6:
+            flags.append('hammer')                # bullish: rejection of lows
+        if body < rng * 0.35 and body_top_pos < 0.4:
+            flags.append('shooting_star')         # bearish: rejection of highs
+
+    # Inside / Outside Bar — last candle's range contained within / containing
+    # the prior candle's range. Volatility contraction vs expansion.
+    if h <= ph and l >= pl:
+        flags.append('inside_bar')
+    if h >= ph and l <= pl:
+        flags.append('outside_bar')
+
+    # 5-bar trend strength.
+    if n >= 5:
+        last5 = closes[-5:]
+        ups = sum(1 for i in range(1, 5) if last5[i] > last5[i-1])
+        if ups >= 4:
+            flags.append('strong_5d_uptrend')
+        elif ups <= 1:
+            flags.append('strong_5d_downtrend')
+
+    # 20-day breakout / breakdown — close at a new 20-day extreme.
+    if n >= 21:
+        prior_highs_20 = highs[-21:-1]
+        prior_lows_20  = lows[-21:-1]
+        if c > max(prior_highs_20):
+            flags.append('20d_breakout')
+        if c < min(prior_lows_20):
+            flags.append('20d_breakdown')
+
+    # RSI extremes — already in the snapshot numerically, but adding the flag
+    # makes it explicit so Claude doesn't have to remember the 70/30 thresholds.
+    if rsi14 is not None:
+        if   rsi14 >= 70: flags.append('RSI_overbought')
+        elif rsi14 <= 30: flags.append('RSI_oversold')
+
+    # Gap up / Gap down — today's open vs prior close.
+    if c > 0 and pc > 0:
+        gap_pct = (o / pc - 1) * 100
+        if   gap_pct >=  2: flags.append('gap_up')
+        elif gap_pct <= -2: flags.append('gap_down')
+
+    return flags
+
+
+def _compute_volume_metrics(volumes, closes):
+    """Beyond a single 'today vs 20-day avg' ratio, give Claude:
+       • recent trend in participation         (5d avg vs 20d avg)
+       • accumulation vs distribution          (up-day vs down-day volume)
+       • OBV slope direction                   (price-volume confirmation)"""
+    out = {'vol_trend_5_20': None, 'up_down_vol_ratio': None, 'obv_trend': None}
+    n = min(len(volumes), len(closes))
+    if n < 21:
+        return out
+
+    avg5  = sum(volumes[-5:])  / 5
+    avg20 = sum(volumes[-20:]) / 20
+    if avg20 > 0:
+        out['vol_trend_5_20'] = round(avg5 / avg20, 2)
+
+    up_vol, down_vol = 0.0, 0.0
+    for i in range(-20, 0):
+        if closes[i] > closes[i-1]:
+            up_vol += volumes[i]
+        elif closes[i] < closes[i-1]:
+            down_vol += volumes[i]
+    if down_vol > 0:
+        out['up_down_vol_ratio'] = round(up_vol / down_vol, 2)
+
+    # OBV (On-Balance Volume) — running signed-volume total.
+    obv = [0.0]
+    for i in range(1, n):
+        if   closes[i] > closes[i-1]: obv.append(obv[-1] + volumes[i])
+        elif closes[i] < closes[i-1]: obv.append(obv[-1] - volumes[i])
+        else:                         obv.append(obv[-1])
+    if len(obv) >= 20:
+        # Linear-regression slope over the last 20 OBV points, normalized by
+        # the 20-day avg volume so the threshold below isn't ticker-specific.
+        ys = obv[-20:]
+        xs = list(range(20))
+        mx = sum(xs) / 20
+        my = sum(ys) / 20
+        num = sum((xs[i] - mx) * (ys[i] - my) for i in range(20))
+        den = sum((xs[i] - mx) ** 2 for i in range(20))
+        slope = num / den if den > 0 else 0.0
+        rel   = (slope / avg20) if avg20 > 0 else 0.0
+        if   rel >  0.05: out['obv_trend'] = 'rising'
+        elif rel < -0.05: out['obv_trend'] = 'falling'
+        else:             out['obv_trend'] = 'flat'
+
+    return out
+
+
+def _fetch_ticker_snapshot(ticker):
+    """Recent OHLC for one ticker → derived technicals + chart patterns + volume
+    metrics for the Find Setups scanner. Single Yahoo Finance request; no auth.
+    Returns None on any failure."""
+    try:
+        now = datetime.utcnow()
+        # ~300 calendar days so SMA200 (200 trading days) has the data it needs.
+        p1, p2 = int((now - timedelta(days=300)).timestamp()), int(now.timestamp())
+        url = (f'https://query1.finance.yahoo.com/v8/finance/chart/{ticker}'
+               f'?interval=1d&period1={p1}&period2={p2}')
+        r   = HTTP.get(url, timeout=10)
+        res = ((r.json().get('chart') or {}).get('result') or [None])[0]
+        if not res:
+            return None
+        q = (res.get('indicators') or {}).get('quote', [{}])[0]
+        # Keep aligned arrays — drop any index where ANY field is null so all
+        # the per-bar lookups (engulfing, gap, etc.) can index by position safely.
+        ts      = res.get('timestamp') or []
+        zipped  = list(zip(
+            ts,
+            q.get('open')   or [],
+            q.get('high')   or [],
+            q.get('low')    or [],
+            q.get('close')  or [],
+            q.get('volume') or [],
+        ))
+        zipped  = [r for r in zipped if all(v is not None for v in r)]
+        if len(zipped) < 6:
+            return None
+        opens   = [r[1] for r in zipped]
+        highs   = [r[2] for r in zipped]
+        lows    = [r[3] for r in zipped]
+        closes  = [r[4] for r in zipped]
+        volumes = [r[5] for r in zipped]
+
+        current = closes[-1]
+        # Use only the last ~90 trading days for the "3 month" window — earlier
+        # bars are still kept for SMA200 + pattern lookbacks.
+        hi3mo   = max(highs[-90:])
+        lo3mo   = min(lows[-90:])
+        ret_5d  = (current / closes[-6]  - 1) * 100 if len(closes) >= 6  else None
+        ret_20d = (current / closes[-21] - 1) * 100 if len(closes) >= 21 else None
+        avg_vol = sum(volumes[-20:]) / max(1, len(volumes[-20:])) if volumes else None
+        last_vol = volumes[-1] if volumes else None
+
+        sma50           = sum(closes[-50:])  / 50  if len(closes) >= 50  else None
+        sma200          = sum(closes[-200:]) / 200 if len(closes) >= 200 else None
+        dist_sma50_pct  = round((current / sma50  - 1) * 100, 2) if sma50  else None
+        dist_sma200_pct = round((current / sma200 - 1) * 100, 2) if sma200 else None
+
+        try:
+            window_highs = highs[-90:]
+            days_since_3mo_high = len(window_highs) - 1 - max(
+                i for i, v in enumerate(window_highs) if v == hi3mo
+            )
+        except ValueError:
+            days_since_3mo_high = None
+
+        # RSI(14) — Wilder smoothing.
+        rsi14 = None
+        if len(closes) >= 15:
+            gains, losses = [], []
+            for i in range(1, len(closes)):
+                d = closes[i] - closes[i-1]
+                gains.append(max(d, 0))
+                losses.append(max(-d, 0))
+            avg_g = sum(gains[:14])  / 14
+            avg_l = sum(losses[:14]) / 14
+            for i in range(14, len(gains)):
+                avg_g = (avg_g * 13 + gains[i])  / 14
+                avg_l = (avg_l * 13 + losses[i]) / 14
+            rsi14 = 100.0 if avg_l == 0 else round(100 - 100 / (1 + avg_g / avg_l), 1)
+
+        # ATR(14) as % of price — volatility gauge for SL sizing.
+        atr14_pct = None
+        if len(closes) >= 15:
+            trs = []
+            for i in range(-14, 0):
+                h, l, pc = highs[i], lows[i], closes[i-1]
+                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+            atr14_pct = round(sum(trs) / 14 / current * 100, 2)
+
+        patterns      = _detect_chart_patterns(opens, highs, lows, closes, rsi14)
+        vol_metrics   = _compute_volume_metrics(volumes, closes)
+
+        return {
+            'ticker':              ticker,
+            'price':               round(current, 2),
+            '3mo_high':            round(hi3mo,    2),
+            '3mo_low':             round(lo3mo,    2),
+            'pct_from_3mo_high':   round((current / hi3mo - 1) * 100, 2),
+            'pct_from_3mo_low':    round((current / lo3mo - 1) * 100, 2),
+            'days_since_3mo_high': days_since_3mo_high,
+            '5d_return_pct':       round(ret_5d,  2) if ret_5d  is not None else None,
+            '20d_return_pct':      round(ret_20d, 2) if ret_20d is not None else None,
+            'sma50':               round(sma50,  2) if sma50  else None,
+            'sma200':              round(sma200, 2) if sma200 else None,
+            'dist_sma50_pct':      dist_sma50_pct,
+            'dist_sma200_pct':     dist_sma200_pct,
+            'rsi14':               rsi14,
+            'atr14_pct':           atr14_pct,
+            'avg_volume_20d':      int(avg_vol) if avg_vol else None,
+            'last_volume':         int(last_vol) if last_vol else None,
+            'volume_ratio':        round(last_vol / avg_vol, 2) if (avg_vol and last_vol) else None,
+            'vol_trend_5_20':      vol_metrics.get('vol_trend_5_20'),
+            'up_down_vol_ratio':   vol_metrics.get('up_down_vol_ratio'),
+            'obv_trend':           vol_metrics.get('obv_trend'),
+            'patterns':            patterns,
+        }
+    except Exception:
+        return None
+
+
+def _fetch_trade_chart_context(trade):
+    """Fetch daily candles around the trade window and derive chart context:
+    pre-trade trend, where entry sat in the recent range, and during the hold:
+    max favourable excursion (best paper gain), max adverse excursion (worst
+    drawdown), actual trading days held. Returns None on any failure (most
+    commonly: trade is older than Yahoo's free 5y window, or network error)."""
+    ticker   = trade.get('ticker')
+    saved_at = trade.get('savedAt')
+    entry    = trade.get('entry')
+    if not (ticker and saved_at and entry):
+        return None
+    try:
+        start_dt = datetime.fromisoformat(saved_at.replace('Z', '+00:00'))
+        if trade.get('closedAt'):
+            end_dt = datetime.fromisoformat(trade['closedAt'].replace('Z', '+00:00'))
+        else:
+            end_dt = datetime.utcnow().replace(tzinfo=start_dt.tzinfo)
+
+        now = datetime.utcnow().replace(tzinfo=start_dt.tzinfo)
+        fetch_start = start_dt - timedelta(days=90)   # 60 trading days of pre-trade context
+        fetch_end   = min(end_dt + timedelta(days=2), now)
+        if (now - fetch_start).days > 1800:           # older than ~5y → Yahoo free tier won't cover it
+            return None
+
+        url = (f'https://query1.finance.yahoo.com/v8/finance/chart/{ticker}'
+               f'?interval=1d&period1={int(fetch_start.timestamp())}'
+               f'&period2={int(fetch_end.timestamp())}')
+        r   = HTTP.get(url, timeout=8)
+        res = ((r.json().get('chart') or {}).get('result') or [None])[0]
+        if not res:
+            return None
+        ts      = res.get('timestamp') or []
+        q       = (res.get('indicators') or {}).get('quote', [{}])[0]
+        opens   = q.get('open')  or []
+        highs   = q.get('high')  or []
+        lows    = q.get('low')   or []
+        closes  = q.get('close') or []
+
+        start_ts, end_ts = start_dt.timestamp(), end_dt.timestamp()
+        pre_bars = []   # before entry
+        in_bars  = []   # during the hold
+        for i, t in enumerate(ts):
+            if i >= len(closes) or closes[i] is None:
+                continue
+            bar = {'ts': t, 'h': highs[i], 'l': lows[i], 'c': closes[i]}
+            if t < start_ts:
+                pre_bars.append(bar)
+            elif t <= end_ts:
+                in_bars.append(bar)
+
+        ctx = {}
+        if len(pre_bars) >= 5:
+            anchor = pre_bars[-min(21, len(pre_bars))]['c']
+            last   = pre_bars[-1]['c']
+            if anchor > 0:
+                ctx['pre_trend_20d_pct'] = round((last / anchor - 1) * 100, 1)
+            recent = pre_bars[-60:]
+            lo = min(b['l'] for b in recent if b['l'] is not None)
+            hi = max(b['h'] for b in recent if b['h'] is not None)
+            if hi > lo:
+                ctx['entry_in_60d_range_pct'] = round((entry - lo) / (hi - lo) * 100, 0)
+                ctx['pre_60d_high'] = round(hi, 2)
+                ctx['pre_60d_low']  = round(lo, 2)
+        if in_bars:
+            mhi = max(b['h'] for b in in_bars if b['h'] is not None)
+            mlo = min(b['l'] for b in in_bars if b['l'] is not None)
+            ctx['mfe_pct']           = round((mhi - entry) / entry * 100, 1)
+            ctx['mae_pct']           = round((mlo - entry) / entry * 100, 1)
+            ctx['days_held_trading'] = len(in_bars)
+        return ctx if ctx else None
+    except Exception:
+        return None
+
+
+def _build_trades_summary_for_claude(trades, chart_contexts=None):
+    """Plain-text dump of trades (closed AND active, in chronological order) for
+    the describe prompt. Active trades are marked [OPEN] so Claude can use them
+    as evidence of the trader's *current* thinking even though the outcome is
+    unknown — useful when the closed-trade sample is thin."""
+    items = []
+    for t in trades:
+        entry, sl, tp = t.get('entry'), t.get('sl'), t.get('tp')
+        if entry in (None, 0):
+            continue
+        bought = (t.get('savedAt') or '')[:10]
+        rr     = f"R:R 1:{t['rr']:.2f}" if t.get('rr') else 'R:R n/a'
+        size   = f"{t.get('portfolioPct', 0):.1f}% of portfolio" if t.get('portfolioPct') else 'size n/a'
+        sl_str = f"${sl:.2f}" if sl is not None else 'n/a'
+        tp_str = f"${tp:.2f}" if tp is not None else 'n/a'
+
+        if t.get('closedAt') and t.get('closedPrice') is not None:
+            cp      = t['closedPrice']
+            pnl_pct = ((cp - entry) / entry) * 100
+            outcome = 'WIN' if pnl_pct > 0 else ('LOSS' if pnl_pct < 0 else 'FLAT')
+            sold    = (t.get('closedAt') or '')[:10]
+            line = (f"- {t.get('ticker', '?')} CLOSED ({bought} → {sold}): "
+                    f"entry ${entry:.2f}, SL {sl_str}, TP {tp_str}, "
+                    f"closed ${cp:.2f} → {outcome} {pnl_pct:+.2f}%; {rr}; {size}")
+            if t.get('autoCloseReason') == 'tp':
+                line += " [auto-closed at TP]"
+            elif t.get('autoCloseReason') == 'sl':
+                line += " [auto-closed at SL]"
+            sort_key = t.get('closedAt') or ''
+        else:
+            line = (f"- {t.get('ticker', '?')} [OPEN since {bought}]: "
+                    f"entry ${entry:.2f}, SL {sl_str}, TP {tp_str}; {rr}; {size}")
+            sort_key = t.get('savedAt') or ''
+
+        # Splice in chart-derived context (pre-trade trend, MFE/MAE during hold,
+        # where entry sat in the recent range) if we managed to fetch it.
+        ctx = (chart_contexts or {}).get(id(t)) if chart_contexts else None
+        if ctx:
+            bits = []
+            if ctx.get('pre_trend_20d_pct') is not None:
+                bits.append(f"pre-trend {ctx['pre_trend_20d_pct']:+.1f}% (20d)")
+            if ctx.get('entry_in_60d_range_pct') is not None:
+                bits.append(f"entry @ {ctx['entry_in_60d_range_pct']:.0f}% of 60d range "
+                            f"(${ctx.get('pre_60d_low','?')}–${ctx.get('pre_60d_high','?')})")
+            if ctx.get('mfe_pct') is not None:
+                bits.append(f"MFE {ctx['mfe_pct']:+.1f}%")
+            if ctx.get('mae_pct') is not None:
+                bits.append(f"MAE {ctx['mae_pct']:+.1f}%")
+            if ctx.get('days_held_trading'):
+                bits.append(f"{ctx['days_held_trading']} trading days held")
+            if bits:
+                line += f"\n    chart: {'; '.join(bits)}"
+
+        if t.get('notes'):
+            line += f"\n    notes: {str(t['notes'])[:300]}"
+        items.append((sort_key, line))
+
+    items.sort(key=lambda x: x[0])
+    return "\n".join(line for _, line in items)
+
+
+@app.route('/api/strategy/describe', methods=['POST'])
+@requires_auth
+def api_strategy_describe():
+    """Tier 1 — Claude reads CLOSED + ACTIVE trades + notes and writes the strategy.
+    Active trades are included as evidence of the trader's current thinking,
+    marked [OPEN] so Claude doesn't treat unknown outcomes as wins/losses."""
+    if not ANTHROPIC_KEY:
+        return _json_error(503, 'Set ANTHROPIC_KEY to enable AI features')
+    body = request.get_json(silent=True) or {}
+    trades = body.get('trades') or []
+    closed_count = sum(1 for t in trades if t.get('closedAt'))
+    active_count = sum(1 for t in trades if not t.get('closedAt') and t.get('entry') not in (None, 0))
+    total = closed_count + active_count
+    if total < 3:
+        return _json_error(400,
+            f'Need at least 3 trades total (open + closed); got {total} '
+            f'({closed_count} closed, {active_count} open).')
+
+    # Fetch chart context for every trade in parallel (skipped silently for
+    # trades that fail — Yahoo's free chart endpoint only covers ~5y back).
+    # Each trade dict is keyed by id() so the summary builder can splice the
+    # context into the right line.
+    chart_contexts = {}
+    valid_trades   = [t for t in trades if t.get('entry') not in (None, 0)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        for t, ctx in zip(valid_trades, ex.map(_fetch_trade_chart_context, valid_trades)):
+            if ctx:
+                chart_contexts[id(t)] = ctx
+
+    trades_text = _build_trades_summary_for_claude(trades, chart_contexts)
+    folder_name = (body.get('folderName') or 'Untitled strategy').strip()
+
+    system = (
+        "You are an expert trading coach analyzing a trader's actual trades to "
+        "identify their strategy. The trades include both CLOSED (with known "
+        "outcomes) and OPEN trades (entry/SL/TP only — outcome not yet known). "
+        "For each trade you also have CHART CONTEXT derived from the actual "
+        "daily candles around that trade: the 20-day price trend BEFORE entry, "
+        "where the entry sat in the 60-day pre-trade range (0% = at the low, "
+        "100% = at the high), the maximum favourable excursion (MFE — the best "
+        "paper gain during the hold), the maximum adverse excursion (MAE — the "
+        "worst drawdown during the hold), and the number of trading days held. "
+        "Use this chart context to identify WHAT TYPE of setup the trader looks "
+        "for: e.g. 'enters near the high of a recent uptrend after a small pullback' "
+        "vs 'buys oversold bounces near 60-day lows'.\n\n"
+        "You must INFER the pattern from the data and the user's own notes — not "
+        "invent one. Use closed trades for outcome-based reasoning (win/loss "
+        "patterns, holding periods). Use open trades as evidence of the trader's "
+        "CURRENT thinking — what setups they're considering right now — but do "
+        "NOT assume their outcomes. Be honest about ambiguity: if the trades "
+        "don't reveal a clear pattern, say so.\n\n"
+        "Output PLAIN TEXT in this exact structure (use these headers verbatim):\n\n"
+        "## Strategy Thesis\n"
+        "One paragraph: the core idea / setup the trader appears to look for.\n\n"
+        "## Entry Criteria\n"
+        "Bulleted (- ) list of specific conditions for entering a trade.\n\n"
+        "## Stop Loss Logic\n"
+        "How the trader sets SL relative to entry / chart structure.\n\n"
+        "## Take Profit Logic\n"
+        "How the trader sets TP.\n\n"
+        "## Position Sizing\n"
+        "Typical % of portfolio per trade (with range observed).\n\n"
+        "## Holding Period\n"
+        "Typical days held (with range, closed trades only).\n\n"
+        "## Universe / Filters\n"
+        "Sectors, market caps, or ticker types the trader favours, based on the "
+        "actual tickers in the sample.\n\n"
+        "## Honest Caveats\n"
+        "What you CANNOT tell from the data alone, where your inference is "
+        "weakest, and how the open trades agree or disagree with the closed-trade pattern.\n\n"
+        "Keep the whole document under 400 words. No markdown headers other than the "
+        "## ones listed above. No emoji."
+    )
+
+    chart_covered = len(chart_contexts)
+    user = (f"Strategy folder: {folder_name}\n"
+            f"Closed trades: {closed_count}   Open trades: {active_count}   "
+            f"Chart context available for: {chart_covered}\n\n"
+            f"Trades (chronological, oldest first; [OPEN] = still in progress; "
+            f"'chart:' line shows pre-trade trend + MFE/MAE during hold):\n"
+            f"{trades_text}")
+
+    try:
+        cr = HTTP.post(
+            'https://api.anthropic.com/v1/messages',
+            headers={
+                'x-api-key':         ANTHROPIC_KEY,
+                'anthropic-version': '2023-06-01',
+                'content-type':      'application/json',
+            },
+            json={
+                'model':      'claude-haiku-4-5-20251001',
+                'max_tokens': 1500,
+                'system':     system,
+                'messages':   [{'role': 'user', 'content': user}],
+            },
+            timeout=60,
+        )
+        if cr.status_code != 200:
+            return _json_error(502, f'Claude API error {cr.status_code}: {cr.text[:200]}')
+        text = cr.json()['content'][0]['text'].strip()
+        return _json_ok({
+            'description':  text,
+            'closed_count': closed_count,
+            'active_count': active_count,
+            'trade_count':  total,
+        })
+    except Exception as e:
+        return _json_error(502, str(e))
+
+
+import re
+_TICKER_RE = re.compile(r'^[A-Z][A-Z0-9.\-]{0,9}$')
+
+
+@app.route('/api/strategy/find', methods=['POST'])
+@requires_auth
+def api_strategy_find():
+    """Tier 2 — User supplies a watchlist; Claude triages each ticker into
+    BUY_NOW / SETTING_UP / NOT_WORTH against the strategy description."""
+    if not ANTHROPIC_KEY:
+        return _json_error(503, 'Set ANTHROPIC_KEY to enable AI features')
+    body = request.get_json(silent=True) or {}
+    description = (body.get('description') or '').strip()
+    if len(description) < 50:
+        return _json_error(400, 'Provide a strategy description (run /api/strategy/describe first).')
+
+    # Normalise + validate the user's ticker list.
+    raw_tickers = body.get('tickers') or []
+    if isinstance(raw_tickers, str):
+        raw_tickers = re.split(r'[\s,;]+', raw_tickers)
+    tickers = []
+    seen = set()
+    for t in raw_tickers:
+        t = (t or '').strip().upper()
+        if not t or t in seen:
+            continue
+        if not _TICKER_RE.match(t):
+            continue
+        seen.add(t)
+        tickers.append(t)
+    if not tickers:
+        return _json_error(400, 'Provide a list of tickers (e.g. ["AAPL","MSFT"] or "AAPL,MSFT,GOOGL").')
+    if len(tickers) > 80:
+        return _json_error(400, f'Watchlist too large ({len(tickers)} tickers). Limit is 80.')
+
+    # Parallel snapshot fetch.
+    snapshots = []
+    failed    = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        for ticker, snap in zip(tickers, ex.map(_fetch_ticker_snapshot, tickers)):
+            if snap and snap.get('price'):
+                snapshots.append(snap)
+            else:
+                failed.append(ticker)
+    if not snapshots:
+        return _json_error(502, 'Failed to fetch market data for any ticker in the list.')
+
+    def _fmt(v, suffix='', d=2, sign=False):
+        if v is None: return 'n/a'
+        return (f"{v:+.{d}f}" if sign else f"{v:.{d}f}") + suffix
+
+    snap_lines = []
+    for s in snapshots:
+        days_hi   = s.get('days_since_3mo_high')
+        dist_50   = s.get('dist_sma50_pct')
+        dist_200  = s.get('dist_sma200_pct')
+        sma_str   = f"vs SMA50 {_fmt(dist_50, '%', 1, True)}"
+        if dist_200 is not None:
+            sma_str += f"/SMA200 {_fmt(dist_200, '%', 1, True)}"
+
+        # Volume cluster: today's spike + 5d/20d trend + accumulation/distribution + OBV.
+        vol_bits = [f"vol {_fmt(s.get('volume_ratio'), 'x avg', 2)}"]
+        if s.get('vol_trend_5_20') is not None:
+            vol_bits.append(f"5d/20d {s['vol_trend_5_20']:.2f}x")
+        if s.get('up_down_vol_ratio') is not None:
+            vol_bits.append(f"up:down {s['up_down_vol_ratio']:.2f}")
+        if s.get('obv_trend'):
+            vol_bits.append(f"OBV {s['obv_trend']}")
+        vol_str = ', '.join(vol_bits)
+
+        patt_str = (f"; patterns: {','.join(s['patterns'])}"
+                    if s.get('patterns') else "")
+
+        snap_lines.append(
+            f"- {s['ticker']}: ${s['price']:.2f}; "
+            f"3mo range ${s['3mo_low']:.2f}-${s['3mo_high']:.2f} "
+            f"({s['pct_from_3mo_high']:+.1f}% from 3mo high"
+            + (f", high was {days_hi}d ago" if days_hi is not None else '') + "); "
+            f"5d {_fmt(s.get('5d_return_pct'), '%', 2, True)}, "
+            f"20d {_fmt(s.get('20d_return_pct'), '%', 2, True)}; "
+            f"{sma_str}; "
+            f"RSI14 {_fmt(s.get('rsi14'), '', 1)}; "
+            f"ATR14 {_fmt(s.get('atr14_pct'), '%', 2)}; "
+            f"{vol_str}"
+            f"{patt_str}"
+        )
+
+    system = (
+        "You are an expert trader triaging a USER-PROVIDED watchlist against a specific "
+        "trading strategy. For EACH ticker you have a chart-derived snapshot. The fields are:\n"
+        "  • price, 3mo high/low + days since the 3mo high — recency of strength\n"
+        "  • 5d / 20d returns — short-term momentum\n"
+        "  • vs SMA50 and vs SMA200 — trend bias and bull/bear regime\n"
+        "    (price above both = healthy uptrend; below both = downtrend; mixed = transition)\n"
+        "  • RSI14 — overbought >70 / oversold <30; standard mean-reversion gauge\n"
+        "  • ATR14 % — recent volatility, use it to size SL distance sensibly\n"
+        "  • vol (today vs 20d avg) — single-day participation spike\n"
+        "  • 5d/20d — volume trend: >1 means rising participation, <1 fading\n"
+        "  • up:down — accumulation / distribution ratio over 20d (>1 = buyers dominate)\n"
+        "  • OBV rising/falling/flat — does cumulative volume confirm the price action?\n"
+        "  • patterns: COMMA-SEPARATED programmatically-detected flags. Possible values:\n"
+        "      bullish_engulfing, bearish_engulfing, hammer, shooting_star,\n"
+        "      inside_bar, outside_bar, strong_5d_uptrend, strong_5d_downtrend,\n"
+        "      20d_breakout, 20d_breakdown, RSI_overbought, RSI_oversold,\n"
+        "      gap_up, gap_down\n"
+        "    These are detected from real candles — trust them as facts, not hints.\n\n"
+        "USE ALL OF THIS DATA. Match the strategy's actual logic to the actual numbers AND "
+        "patterns. Examples of good reasoning:\n"
+        "  - Breakout strategy → look for '20d_breakout' or recent days_since_high, "
+        "rising vol_trend, OBV rising, up:down > 1.\n"
+        "  - Pullback-in-uptrend strategy → price above SMA50 + SMA200, RSI 35-50 (cooled "
+        "off but not crashing), 'hammer' or 'bullish_engulfing' is a bonus trigger.\n"
+        "  - Mean-reversion strategy → RSI_oversold AND price well below SMA50, OBV not "
+        "collapsing, ideally 'hammer' or 'bullish_engulfing' marking a turn.\n"
+        "  - Breakdown/short strategy → mirror of breakout (uses 20d_breakdown, OBV falling, etc.).\n\n"
+        "For EACH ticker in the snapshots, classify it into exactly one of three buckets RIGHT NOW:\n\n"
+        "  BUY_NOW       — Setup is fully formed today. All key entry criteria are met "
+        "                  (or very nearly met). The trader could enter today or tomorrow. "
+        "                  Must propose concrete entry, SL, and TP prices.\n"
+        "  SETTING_UP    — Approaching the setup but not there yet. Could trigger in the "
+        "                  next few days/weeks if conditions evolve as expected. Worth "
+        "                  watching. Must describe what to watch for that would trigger.\n"
+        "  NOT_WORTH     — Doesn't match the strategy currently. Wrong direction, wrong "
+        "                  technicals, or no setup forming. Brief reason only.\n\n"
+        "Be honest and conservative. For most strategies, the majority of any random "
+        "watchlist will be NOT_WORTH. DO NOT invent matches. DO NOT put a ticker in "
+        "BUY_NOW just because it looks 'interesting' — the setup must specifically "
+        "match the strategy's entry criteria.\n\n"
+        "EVERY ticker from the snapshots must appear in exactly one bucket. The three "
+        "bucket arrays together must contain all and only the tickers given.\n\n"
+        "Output ONLY a JSON object — no markdown, no code fences, no commentary. Schema:\n"
+        "{\n"
+        '  "buy_now": [\n'
+        '    {"ticker": str, "match_score": int 60-100, "reasoning": str (1-2 sentences, max 220 chars),\n'
+        '     "suggested_entry": num, "suggested_sl": num, "suggested_tp": num,\n'
+        '     "rr": num (= (tp-entry)/(entry-sl)),\n'
+        '     "warning": str or null}\n'
+        '  ],\n'
+        '  "setting_up": [\n'
+        '    {"ticker": str, "reasoning": str (1 sentence, max 180 chars),\n'
+        '     "what_to_watch": str (1 sentence describing the trigger, max 180 chars),\n'
+        '     "estimated_trigger_price": num or null}\n'
+        '  ],\n'
+        '  "not_worth": [\n'
+        '    {"ticker": str, "reasoning": str (1 short sentence, max 120 chars)}\n'
+        '  ]\n'
+        "}"
+    )
+
+    user = (f"STRATEGY:\n{description}\n\n"
+            f"USER'S WATCHLIST — CURRENT SNAPSHOTS ({len(snapshots)} tickers):\n"
+            + "\n".join(snap_lines)
+            + "\n\nTriage every ticker into the three buckets now. Return the JSON object.")
+
+    try:
+        cr = HTTP.post(
+            'https://api.anthropic.com/v1/messages',
+            headers={
+                'x-api-key':         ANTHROPIC_KEY,
+                'anthropic-version': '2023-06-01',
+                'content-type':      'application/json',
+            },
+            json={
+                'model':       'claude-haiku-4-5-20251001',
+                'max_tokens':  3000,
+                'temperature': 0,
+                'system':      system,
+                'messages':    [{'role': 'user', 'content': user}],
+            },
+            timeout=90,
+        )
+        if cr.status_code != 200:
+            return _json_error(502, f'Claude API error {cr.status_code}: {cr.text[:200]}')
+        raw = cr.json()['content'][0]['text'].strip()
+        if raw.startswith('```'):
+            raw = raw.split('\n', 1)[-1].rsplit('```', 1)[0].strip()
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as je:
+            return _json_error(502, f'Claude returned invalid JSON: {je}; raw: {raw[:300]}')
+        if not isinstance(result, dict):
+            return _json_error(502, 'Claude response was not a JSON object.')
+
+        # Attach the live snapshot to every classified ticker so the UI can show it.
+        snap_by_ticker = {s['ticker']: s for s in snapshots}
+        classified = set()
+        for bucket in ('buy_now', 'setting_up', 'not_worth'):
+            arr = result.get(bucket) or []
+            if not isinstance(arr, list):
+                arr = []
+                result[bucket] = arr
+            for item in arr:
+                if isinstance(item, dict) and item.get('ticker') in snap_by_ticker:
+                    item['snapshot'] = snap_by_ticker[item['ticker']]
+                    classified.add(item['ticker'])
+        # Anything Claude dropped → quietly add to not_worth so the user sees it.
+        for s in snapshots:
+            if s['ticker'] not in classified:
+                result.setdefault('not_worth', []).append({
+                    'ticker':    s['ticker'],
+                    'reasoning': '(model did not classify; treated as no setup)',
+                    'snapshot':  s,
+                })
+
+        return _json_ok({
+            'buy_now':       result.get('buy_now',    []),
+            'setting_up':    result.get('setting_up', []),
+            'not_worth':     result.get('not_worth',  []),
+            'scanned_count': len(snapshots),
+            'requested':     len(tickers),
+            'failed':        failed,
+        })
+    except Exception as e:
+        return _json_error(502, str(e))
 
 
 # ── Run ───────────────────────────────────────────────────────

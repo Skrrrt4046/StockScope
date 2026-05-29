@@ -504,6 +504,337 @@
         .an-conc-bar { height: 10px; border-radius: 5px; background: var(--bg); overflow: hidden; position: relative; }
         .an-conc-bar > div { height: 100%; transition: width 0.3s; }
 
+        /* ── AI Suggestions page ── */
+        #aiSuggestPage {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 350;
+            background: var(--bg);
+            flex-direction: column;
+        }
+        #aiSuggestPage.active { display: flex; }
+        .ai-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 24px 28px;
+            width: 100%;
+        }
+        .ai-body-inner { max-width: 980px; margin: 0 auto; }
+        .ai-section {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 18px 20px;
+            margin-bottom: 16px;
+        }
+        .ai-section-title {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.09em;
+            color: var(--muted);
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .ai-desc {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 14px 16px;
+            font-size: 13px;
+            line-height: 1.65;
+            color: var(--text);
+            white-space: pre-wrap;
+            font-family: inherit;
+            width: 100%;
+            min-height: 220px;
+            resize: vertical;
+            outline: none;
+            box-sizing: border-box;
+        }
+        .ai-desc:focus { border-color: #58a6ff; }
+        .ai-desc-rendered h2 {
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: #58a6ff;
+            margin: 14px 0 6px;
+        }
+        .ai-desc-rendered h2:first-child { margin-top: 0; }
+        .ai-desc-rendered p { margin: 0 0 8px; }
+        .ai-desc-rendered ul { margin: 0 0 8px 22px; }
+        .ai-desc-rendered li { margin-bottom: 3px; }
+
+        /* Watchlist single-ticker input + chips */
+        .ai-ticker-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .ai-ticker-input {
+            flex: 1;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            padding: 8px 12px;
+            font-size: 14px;
+            font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            outline: none;
+            box-sizing: border-box;
+        }
+        .ai-ticker-input:focus { border-color: #58a6ff; }
+        .ai-ticker-input::placeholder {
+            color: var(--muted);
+            font-family: inherit;
+            text-transform: none;
+            letter-spacing: 0;
+        }
+        .ai-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            min-height: 32px;
+            padding: 8px;
+            background: var(--bg);
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+            margin-bottom: 8px;
+            align-content: flex-start;
+        }
+        .ai-chips:empty::before {
+            content: 'No tickers yet — type one above and press Enter.';
+            color: var(--muted);
+            font-size: 12px;
+            font-style: italic;
+            align-self: center;
+            margin: 0 auto;
+        }
+        .ai-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 4px 4px 10px;
+            background: rgba(88,166,255,0.12);
+            border: 1px solid rgba(88,166,255,0.4);
+            border-radius: 14px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #58a6ff;
+            font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+            letter-spacing: 0.04em;
+        }
+        .ai-chip-x {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: rgba(88,166,255,0.2);
+            color: #58a6ff;
+            cursor: pointer;
+            font-size: 13px;
+            line-height: 1;
+            border: none;
+            padding: 0;
+        }
+        .ai-chip-x:hover { background: #f85149; color: #fff; }
+        .ai-ticker-error {
+            font-size: 11px;
+            color: #f85149;
+            margin-top: -4px;
+            margin-bottom: 8px;
+            min-height: 14px;
+        }
+
+        /* Bucket headers above each result section */
+        .ai-bucket {
+            margin-bottom: 18px;
+        }
+        .ai-bucket-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 10px;
+            padding: 6px 0;
+        }
+        .ai-bucket-pill {
+            font-size: 10px;
+            font-weight: 800;
+            padding: 4px 10px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+        }
+        .ai-bucket-pill.buy-now    { background: rgba(63,185,80,0.18);  color: #3fb950; border: 1px solid rgba(63,185,80,0.4); }
+        .ai-bucket-pill.setting-up { background: rgba(210,153,34,0.18); color: #d29922; border: 1px solid rgba(210,153,34,0.4); }
+        .ai-bucket-pill.not-worth  { background: rgba(139,148,158,0.15); color: #8b949e; border: 1px solid rgba(139,148,158,0.4); }
+        .ai-bucket-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text);
+        }
+        .ai-bucket-count {
+            font-size: 11px;
+            color: var(--muted);
+            margin-left: auto;
+        }
+        .ai-bucket-toggle {
+            background: none;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            cursor: pointer;
+        }
+        .ai-bucket-toggle:hover { color: var(--text); border-color: var(--text); }
+        .ai-bucket-body { display: flex; flex-direction: column; gap: 8px; }
+        .ai-bucket-body.collapsed { display: none; }
+
+        .ai-candidate {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 0;
+        }
+        .ai-candidate.buy-now    { border-left: 3px solid #3fb950; }
+        .ai-candidate.setting-up { border-left: 3px solid #d29922; }
+        .ai-candidate.not-worth  { border-left: 3px solid #8b949e; opacity: 0.85; padding: 10px 14px; }
+        .ai-cand-watch {
+            font-size: 12px;
+            color: #d29922;
+            margin-top: 6px;
+            padding: 6px 10px;
+            background: rgba(210,153,34,0.08);
+            border-left: 2px solid #d29922;
+            border-radius: 4px;
+        }
+        .ai-cand-actions {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 10px;
+        }
+        .ai-view-setup-btn {
+            background: rgba(88,166,255,0.12);
+            border: 1px solid #58a6ff;
+            color: #58a6ff;
+            padding: 6px 14px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.15s, color 0.15s;
+        }
+        .ai-view-setup-btn:hover { background: #58a6ff; color: #0d1117; }
+        .ai-cand-head {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 8px;
+            flex-wrap: wrap;
+        }
+        .ai-cand-ticker {
+            font-size: 17px;
+            font-weight: 800;
+            color: #58a6ff;
+            cursor: pointer;
+        }
+        .ai-cand-ticker:hover { text-decoration: underline; }
+        .ai-cand-score {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 10px;
+            background: var(--surface);
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+        .ai-cand-score.high { background: rgba(63,185,80,0.18);  color: #3fb950; }
+        .ai-cand-score.mid  { background: rgba(210,153,34,0.18); color: #d29922; }
+        .ai-cand-score.low  { background: rgba(248,81,73,0.18);  color: #f85149; }
+        .ai-cand-price {
+            font-size: 12px;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+            margin-left: auto;
+        }
+        .ai-cand-reason {
+            font-size: 13px;
+            line-height: 1.5;
+            color: var(--text);
+            margin: 6px 0 10px;
+        }
+        .ai-cand-prices {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+        .ai-cand-prices > div {
+            background: var(--surface);
+            border-radius: 6px;
+            padding: 6px 10px;
+            border-left: 3px solid transparent;
+        }
+        .ai-cand-prices > div.tp    { border-left-color: #3fb950; }
+        .ai-cand-prices > div.entry { border-left-color: #58a6ff; }
+        .ai-cand-prices > div.sl    { border-left-color: #f85149; }
+        .ai-cand-prices > div.rr    { border-left-color: #8b949e; }
+        .ai-cand-prices .lbl {
+            display: block;
+            font-size: 9px;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--muted);
+            font-weight: 700;
+        }
+        .ai-cand-prices .val {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+        .ai-cand-warn {
+            font-size: 12px;
+            color: #d29922;
+            padding: 6px 10px;
+            background: rgba(210,153,34,0.08);
+            border-left: 2px solid #d29922;
+            border-radius: 4px;
+        }
+        .ai-status {
+            text-align: center;
+            color: var(--muted);
+            padding: 60px 20px;
+            font-size: 14px;
+        }
+        .ai-empty {
+            text-align: center;
+            color: var(--muted);
+            font-size: 13px;
+            padding: 24px;
+        }
+        .ai-disclaimer {
+            font-size: 11px;
+            color: var(--muted);
+            font-style: italic;
+            line-height: 1.5;
+            padding: 12px 14px;
+            border-left: 2px solid var(--border);
+            margin: 10px 0;
+        }
+
         /* Analyze button in the folder bar */
         .tt-folder-analyze {
             padding: 6px 12px;
@@ -911,6 +1242,70 @@
             margin-left: 4px;
         }
         .tt-folder-new:hover { color: var(--text); border-color: var(--text); }
+
+        /* ── Auto-close summary popup ── */
+        .ac-summary {
+            font-size: 13px;
+            color: var(--text);
+            margin-bottom: 14px;
+            line-height: 1.5;
+        }
+        .ac-stat {
+            display: inline-block;
+            font-size: 10px;
+            font-weight: 800;
+            padding: 2px 8px;
+            border-radius: 10px;
+            margin-left: 6px;
+            letter-spacing: 0.05em;
+        }
+        .ac-stat.pos { background: rgba(63,185,80,0.18);  color: #3fb950; }
+        .ac-stat.neg { background: rgba(248,81,73,0.18);  color: #f85149; }
+        .ac-list {
+            max-height: 320px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .ac-row {
+            display: grid;
+            grid-template-columns: auto 1fr auto;
+            gap: 12px;
+            align-items: center;
+            padding: 10px 12px;
+            background: var(--bg);
+            border-radius: 8px;
+            border-left: 3px solid var(--border);
+        }
+        .ac-row.tp { border-left-color: #3fb950; }
+        .ac-row.sl { border-left-color: #f85149; }
+        .ac-ticker {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--blue);
+            font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+        }
+        .ac-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .ac-reason {
+            font-size: 12px;
+            font-weight: 700;
+        }
+        .ac-reason.pos { color: #3fb950; }
+        .ac-reason.neg { color: #f85149; }
+        .ac-date {
+            font-size: 11px;
+            color: var(--muted);
+        }
+        .ac-pnl {
+            font-size: 15px;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+        .ac-pnl.pos { color: #3fb950; }
+        .ac-pnl.neg { color: #f85149; }
 
         /* ── Modal overlay (folder picker) ── */
         .modal-overlay {
@@ -1473,6 +1868,17 @@
     </div>
 </div>
 
+<!-- AI Suggestions overlay (Tier 1 + 2): describe strategy + scan for setups -->
+<div id="aiSuggestPage">
+    <div class="vt-topbar">
+        <button class="btn-ghost" onclick="hideAISuggestions()">← Back</button>
+        <div class="vt-title" id="aiTitle">AI Suggestions</div>
+    </div>
+    <div class="ai-body" id="aiBody">
+        <div class="ai-status">Loading…</div>
+    </div>
+</div>
+
 <!-- Strategy picker modal — used by "Run Analysis" when there are multiple strategies -->
 <div id="analyzePickerModal" class="modal-overlay" onclick="if(event.target===this)cancelAnalyzePicker()">
     <div class="modal-card">
@@ -1566,6 +1972,7 @@
         <div class="tt-title">Tracked Trades</div>
         <button class="btn" style="margin-left:auto;border:1px solid transparent" onclick="analyzeCurrentFolder()">Analyze Strategy</button>
         <button class="btn" style="border:1px solid transparent"                  onclick="showCurrentFolderHistory()">Analysis History</button>
+        <button class="btn" style="border:1px solid transparent"                  onclick="openAISuggestions()">AI Suggestions</button>
     </div>
     <div class="tt-folderbar">
         <div class="tt-folder-tabs" id="ttFolderTabs"></div>
@@ -1591,21 +1998,33 @@
     </div>
 </div>
 
+<!-- Auto-close summary popup — fires when re-opening a folder that had trades
+     auto-close at TP/SL since the last visit. -->
+<div id="autoCloseSummaryModal" class="modal-overlay" onclick="if(event.target===this)hideAutoCloseSummary()">
+    <div class="modal-card">
+        <div class="modal-title" id="autoCloseSummaryTitle">Updates Since Last Visit</div>
+        <div id="autoCloseSummaryContent"></div>
+        <div class="modal-actions">
+            <button class="btn" style="border:1px solid transparent" onclick="hideAutoCloseSummary()">Got it</button>
+        </div>
+    </div>
+</div>
+
 <!-- Close Trade modal (lets the user pick "now" or a custom past date/time) -->
 <div id="closeTradeModal" class="modal-overlay" onclick="if(event.target===this)cancelCloseTrade()">
     <div class="modal-card">
         <div class="modal-title">Close Trade</div>
-        <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px">When did you close this trade?</div>
+        <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px">When did you close this trade?<br><span style="font-size:11px;opacity:0.85">(Date only — we no longer track wall-clock time.)</span></div>
         <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
             <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer">
                 <input type="radio" name="ctTime" value="now" id="ctTimeNow" checked onchange="_onCloseTimeModeChange()">
-                <span>Right now</span>
+                <span>Today</span>
             </label>
             <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer">
                 <input type="radio" name="ctTime" value="custom" id="ctTimeCustom" onchange="_onCloseTimeModeChange()">
-                <span>At a specific date &amp; time</span>
+                <span>On a specific date</span>
             </label>
-            <input type="datetime-local" id="ctTimeInput" disabled
+            <input type="date" id="ctTimeInput" disabled
                    style="background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);
                           padding:8px 10px;font-size:13px;font-family:inherit;outline:none;margin-left:24px;
                           color-scheme:dark">
@@ -1794,7 +2213,7 @@ async function _autoCheckTrades() {
         if (reason) {
             closed.unshift({
                 ...t,
-                closedAt:        new Date().toISOString(),
+                closedAt:        _toDateOnlyISO(new Date()),
                 closedPrice:     price,
                 autoCloseReason: reason,
             });
@@ -1868,6 +2287,8 @@ function selectFolder(id) {
     _setCurrentFolderId(id);
     renderFolderBar();
     renderTrackedTradesTable();
+    // Show the "what you missed" popup for the newly-selected strategy too.
+    _checkAndShowAutoCloseSummary(id);
 }
 
 function deleteFolder(id, evt) {
@@ -2018,14 +2439,31 @@ function _saveTradeNotes(id, notes) {
 
 function _fmtMoney(n)   { return n != null ? '$' + Number(n).toFixed(2) : '—'; }
 function _fmtPct(n)     { return n != null ? Number(n).toFixed(2) + '%' : '—'; }
+// Convert a Date (or unix-ms number) to a "YYYY-MM-DDT00:00:00.000Z" string
+// using the user's LOCAL date components — so "May 15 here" doesn't become
+// "May 14" after a UTC round-trip. This is the canonical save format for
+// trade bought/sold dates (we track date only, never wall-clock time).
+function _toDateOnlyISO(input) {
+    const d = (input instanceof Date) ? input
+            : (typeof input === 'number') ? new Date(input)
+            : new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00:00.000Z`;
+}
+
 function _fmtDateTime(s) {
     if (!s) return '—';
-    const d = new Date(s);
-    const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    // Date-only ISO strings (saved when the trade-start handle was dragged) end
-    // in T00:00:00.000Z — skip the time portion so it doesn't show "12:00 AM".
-    if (typeof s === 'string' && /T00:00:00(\.\d+)?Z?$/.test(s)) return dateStr;
-    return dateStr + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    // Trades are stored as date-only ISO ("YYYY-MM-DDT00:00:00.000Z").
+    // Older trades may have full timestamps; we still display only the date.
+    if (typeof s === 'string') {
+        const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) {
+            // Parse components manually — avoids tz shift in a non-UTC locale.
+            const local = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+            return local.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+    }
+    return new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 function _fmtDur(ms) {
     if (!isFinite(ms) || ms < 0) return '—';
@@ -2150,6 +2588,29 @@ function hideViewTrade() {
 
 // ── Strategy Analysis page ───────────────────────────────────
 function hideAnalyzePage() {
+    // Cancel any in-flight analysis so the client stops waiting on it AND
+    // the server discards the snapshot it would otherwise save.
+    if (_analyzeAbortController) {
+        _analyzeAbortController.abort();
+        _analyzeAbortController = null;
+        if (_analyzeRequestId) {
+            const rid = _analyzeRequestId;
+            _analyzeRequestId = null;
+            // Fire-and-forget — we don't need to wait for the server's response.
+            fetch('/api/analyze/cancel', {
+                method:  'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body:    JSON.stringify({ requestId: rid }),
+                keepalive: true,   // survives the page state change
+            }).catch(() => {});
+        }
+    }
+    // Wipe whatever was half-rendered in the body so reopening via Analysis
+    // History (or anywhere else) doesn't briefly flash a stale spinner.
+    const body = document.getElementById('anBody');
+    if (body) body.innerHTML = '';
+    document.getElementById('anHistoryBtn').style.display = 'none';
+    document.getElementById('anAnalyzeBtn').style.display = 'none';
     document.getElementById('analyzePage').classList.remove('active');
     document.body.style.overflow = '';
 }
@@ -2197,6 +2658,530 @@ function analyzeFromHistoryView() {
     analyzeCurrentFolder(folder.id);
 }
 
+// ── AI Suggestions page (Tier 1: describe, Tier 2: scan) ────
+// Persists per-folder strategy descriptions under `ss_strategy_<folderId>`
+// so the user can edit + reuse instead of regenerating each time.
+
+let _aiCurrentFolderId   = null;
+let _aiCurrentFolderName = '';
+
+function _strategyStorageKey(folderId)  { return `ss_strategy_${folderId}`; }
+function _watchlistStorageKey(folderId) { return `ss_watchlist_${folderId}`; }
+function _setupsStorageKey(folderId)    { return `ss_setups_${folderId}`; }
+
+// "YYYY-MM-DD" in the user's local time zone — used to detect day rollover.
+function _localTodayKey() {
+    const d   = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function _loadSavedSetups(folderId) {
+    try {
+        const raw = localStorage.getItem(_setupsStorageKey(folderId));
+        if (!raw) return null;
+        const obj = JSON.parse(raw);
+        if (!obj || !obj.data) return null;
+        // Day rolled over → purge and treat as none.
+        if (obj.localDate !== _localTodayKey()) {
+            localStorage.removeItem(_setupsStorageKey(folderId));
+            return null;
+        }
+        return obj;
+    } catch (_) {
+        return null;
+    }
+}
+
+function _saveSetups(folderId, data) {
+    try {
+        localStorage.setItem(_setupsStorageKey(folderId), JSON.stringify({
+            data:      data,
+            savedAt:   new Date().toISOString(),
+            localDate: _localTodayKey(),
+        }));
+    } catch (_) {
+        // Quota errors etc. — silently skip; cache is a nicety, not critical.
+    }
+}
+
+function openAISuggestions() {
+    _aiCurrentFolderId   = _getCurrentFolderId();
+    const folder         = _getFolders().find(f => f.id === _aiCurrentFolderId);
+    _aiCurrentFolderName = folder ? folder.name : 'Untitled strategy';
+    document.getElementById('aiTitle').textContent = `AI Suggestions — ${_aiCurrentFolderName}`;
+    document.getElementById('aiSuggestPage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+    _renderAISuggestionsHome();
+}
+
+function hideAISuggestions() {
+    document.getElementById('aiSuggestPage').classList.remove('active');
+    document.body.style.overflow = '';
+}
+
+function _renderAISuggestionsHome() {
+    const body = document.getElementById('aiBody');
+    const saved = localStorage.getItem(_strategyStorageKey(_aiCurrentFolderId)) || '';
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+        .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
+    const active = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+        .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
+    const total = closed.length + active.length;
+
+    const countLabel = `${closed.length} closed + ${active.length} open = ${total} trade${total === 1 ? '' : 's'}`;
+    const describeBtnLabel = saved
+        ? 'Regenerate from trades'
+        : `Generate from ${countLabel}`;
+    const canDescribe = total >= 3;
+
+    const descHtml = saved
+        ? `<div class="ai-desc-rendered">${_renderStrategyDescription(saved)}</div>
+           <details style="margin-top:14px"><summary style="cursor:pointer;font-size:11px;color:var(--muted)">Edit raw text</summary>
+             <textarea class="ai-desc" id="aiDescEditor" style="margin-top:8px">${escHtml(saved)}</textarea>
+             <button class="btn-ghost" style="margin-top:8px" onclick="saveStrategyDescriptionFromEditor()">Save edits</button>
+           </details>`
+        : `<div class="ai-empty">
+             No strategy description yet for <strong>${escHtml(_aiCurrentFolderName)}</strong>.<br><br>
+             ${canDescribe
+                ? `Click <strong>Generate from trades</strong> below to have Claude analyse your ${countLabel} (open trades marked [OPEN]) and write one.`
+                : `You need at least 3 trades total in this strategy to generate a description. You currently have ${countLabel}.`}
+           </div>`;
+
+    body.innerHTML = `<div class="ai-body-inner">
+        <div class="ai-disclaimer">
+            <strong>Suggestions only.</strong> The AI infers your strategy from past trades and
+            proposes setups — it does NOT execute trades. Always do your own review before
+            acting on any suggestion. Past performance doesn't guarantee anything.
+        </div>
+
+        <div class="ai-section">
+            <div class="ai-section-title">
+                <span>Strategy Description (Tier 1)</span>
+                <div style="display:flex;gap:8px">
+                    <button class="btn-ghost" ${canDescribe ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="generateStrategyDescription()">${describeBtnLabel}</button>
+                </div>
+            </div>
+            ${descHtml}
+        </div>
+
+        <div class="ai-section">
+            <div class="ai-section-title">
+                <span>Find Setups (Tier 2) — Your Watchlist</span>
+                <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="findSetupsForCurrentStrategy()">Analyze List</button>
+            </div>
+            ${saved ? `
+                <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+                    Type a ticker symbol and press <strong>Enter</strong> (or click Add) to build a watchlist. The AI will triage each one against your strategy.
+                </div>
+                <div class="ai-ticker-row">
+                    <input type="text" class="ai-ticker-input" id="aiTickerInput"
+                        placeholder="e.g. AAPL"
+                        maxlength="10" autocomplete="off" spellcheck="false"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();addTickerFromInput();}">
+                    <button class="btn-ghost" onclick="addTickerFromInput()">Add</button>
+                </div>
+                <div class="ai-ticker-error" id="aiTickerError"></div>
+                <div class="ai-chips" id="aiChips"></div>
+                <div style="display:flex;gap:8px;align-items:center">
+                    <button class="btn-ghost" onclick="clearWatchlist()">Clear all</button>
+                    <span style="font-size:11px;color:var(--muted);margin-left:auto" id="aiWatchlistCount">—</span>
+                </div>
+            ` : ''}
+            <div id="aiCandidatesContainer" style="margin-top:14px">
+                ${saved
+                    ? '<div class="ai-empty">Add some tickers above and click <strong>Analyze List</strong> to triage each one against your strategy.</div>'
+                    : '<div class="ai-empty">Generate a strategy description above first, then come back here to analyze a watchlist.</div>'}
+            </div>
+        </div>
+    </div>`;
+
+    // Load saved watchlist into memory and render chips.
+    if (saved) {
+        _aiWatchlist = _parseTickerInput(localStorage.getItem(_watchlistStorageKey(_aiCurrentFolderId)) || '');
+        _renderWatchlistChips();
+        const inputEl = document.getElementById('aiTickerInput');
+        if (inputEl) inputEl.focus();
+
+        // Restore today's Find Setups results (if any) so closing/reopening
+        // the page doesn't wipe them. The cache is keyed by the local calendar
+        // day, so a new day automatically shows the empty placeholder again.
+        const cached = _loadSavedSetups(_aiCurrentFolderId);
+        if (cached) {
+            _renderCandidates(cached.data, cached.savedAt);
+        }
+    }
+}
+
+// In-memory watchlist for the currently open AI Suggestions session.
+// Mirrored to localStorage[_watchlistStorageKey(folderId)] (comma-separated)
+// every time it changes, so it persists across reloads.
+let _aiWatchlist = [];
+const _TICKER_REGEX = /^[A-Z][A-Z0-9.\-]{0,9}$/;
+
+function _parseTickerInput(text) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of String(text || '').split(/[\s,;]+/)) {
+        const t = raw.trim().toUpperCase();
+        if (!t || seen.has(t)) continue;
+        if (!_TICKER_REGEX.test(t)) continue;
+        seen.add(t);
+        out.push(t);
+    }
+    return out;
+}
+
+function _persistWatchlist() {
+    localStorage.setItem(_watchlistStorageKey(_aiCurrentFolderId), _aiWatchlist.join(','));
+    _renderWatchlistChips();
+}
+
+function _renderWatchlistChips() {
+    const chips = document.getElementById('aiChips');
+    if (!chips) return;
+    chips.innerHTML = _aiWatchlist.map(t =>
+        `<span class="ai-chip">${escHtml(t)}<button class="ai-chip-x" onclick="removeTickerFromWatchlist('${escHtml(t)}')" title="Remove ${escHtml(t)}">×</button></span>`
+    ).join('');
+    const countEl = document.getElementById('aiWatchlistCount');
+    if (countEl) countEl.textContent = `${_aiWatchlist.length} ticker${_aiWatchlist.length === 1 ? '' : 's'}`;
+}
+
+function _showTickerError(msg) {
+    const el = document.getElementById('aiTickerError');
+    if (!el) return;
+    el.textContent = msg || '';
+    if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 2500);
+}
+
+function addTickerFromInput() {
+    const input = document.getElementById('aiTickerInput');
+    if (!input) return;
+    const raw = (input.value || '').trim().toUpperCase();
+    if (!raw) return;
+    if (!_TICKER_REGEX.test(raw)) {
+        _showTickerError(`"${raw}" doesn't look like a valid ticker symbol.`);
+        return;
+    }
+    if (_aiWatchlist.includes(raw)) {
+        _showTickerError(`${raw} is already in the list.`);
+        input.value = '';
+        return;
+    }
+    if (_aiWatchlist.length >= 80) {
+        _showTickerError('Watchlist limit reached (80 tickers).');
+        return;
+    }
+    _aiWatchlist.push(raw);
+    _persistWatchlist();
+    input.value = '';
+    _showTickerError('');
+    input.focus();
+}
+
+function removeTickerFromWatchlist(ticker) {
+    _aiWatchlist = _aiWatchlist.filter(t => t !== ticker);
+    _persistWatchlist();
+}
+
+function clearWatchlist() {
+    if (!_aiWatchlist.length) return;
+    if (!confirm(`Clear all ${_aiWatchlist.length} ticker${_aiWatchlist.length === 1 ? '' : 's'} from the watchlist?`)) return;
+    _aiWatchlist = [];
+    _persistWatchlist();
+}
+
+function _renderStrategyDescription(text) {
+    // Convert the "## Header\n..." structure Claude returns into HTML.
+    const html = escHtml(text)
+        .replace(/^##\s+(.+)$/gm, '<h2>$1</h2>')
+        .replace(/^-\s+(.+)$/gm, '<li>$1</li>');
+    // Wrap consecutive <li> into <ul>
+    return html.replace(/(<li>[\s\S]*?<\/li>(?:\s*<li>[\s\S]*?<\/li>)*)/g, '<ul>$1</ul>')
+               .split(/\n\n+/)
+               .map(block => block.trim().startsWith('<') ? block : `<p>${block}</p>`)
+               .join('');
+}
+
+async function generateStrategyDescription() {
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+        .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
+    const active = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+        .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
+    const allTrades = [...closed, ...active];
+    if (allTrades.length < 3) return;
+    const body = document.getElementById('aiBody');
+    body.innerHTML = `<div class="ai-status">Claude is reading your ${closed.length} closed + ${active.length} open trades and writing the strategy description… (10-25s)</div>`;
+    try {
+        const resp = await fetch('/api/strategy/describe', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ trades: allTrades, folderName: _aiCurrentFolderName }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        localStorage.setItem(_strategyStorageKey(_aiCurrentFolderId), data.description);
+        _renderAISuggestionsHome();
+    } catch (e) {
+        body.innerHTML = `<div class="ai-status" style="color:#f85149">Failed: ${e.message}<br><br>
+            <button class="btn-ghost" onclick="_renderAISuggestionsHome()">← Back</button></div>`;
+    }
+}
+
+function saveStrategyDescriptionFromEditor() {
+    const editor = document.getElementById('aiDescEditor');
+    if (!editor) return;
+    const text = (editor.value || '').trim();
+    if (text.length < 20) return alert('Description is too short.');
+    localStorage.setItem(_strategyStorageKey(_aiCurrentFolderId), text);
+    _renderAISuggestionsHome();
+}
+
+async function findSetupsForCurrentStrategy() {
+    const description = localStorage.getItem(_strategyStorageKey(_aiCurrentFolderId));
+    if (!description) return;
+    const tickers = [..._aiWatchlist];   // copy for safety
+    if (!tickers.length) {
+        _showTickerError('Add at least one ticker before analyzing.');
+        const input = document.getElementById('aiTickerInput');
+        if (input) input.focus();
+        return;
+    }
+    if (tickers.length > 80) {
+        _showTickerError(`Watchlist too large (${tickers.length} tickers). Limit is 80.`);
+        return;
+    }
+
+    const container = document.getElementById('aiCandidatesContainer');
+    container.innerHTML = `<div class="ai-status">
+        Fetching technicals for ${tickers.length} ticker${tickers.length === 1 ? '' : 's'} +
+        Claude triage… (${Math.max(10, Math.round(tickers.length * 0.6))}-${Math.max(40, Math.round(tickers.length * 1.5))}s)
+    </div>`;
+
+    try {
+        const resp = await fetch('/api/strategy/find', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ description, tickers }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        // Persist for the rest of the day so closing/reopening AI Suggestions
+        // doesn't wipe the results. A fresh scan or a new calendar day clears them.
+        _saveSetups(_aiCurrentFolderId, data);
+        _renderCandidates(data);
+    } catch (e) {
+        container.innerHTML = `<div class="ai-status" style="color:#f85149">Triage failed: ${e.message}</div>`;
+    }
+}
+
+function _toggleBucket(id) {
+    const el  = document.getElementById(id);
+    const btn = document.getElementById(id + '-toggle');
+    if (!el) return;
+    const isCollapsed = el.classList.toggle('collapsed');
+    if (btn) btn.textContent = isCollapsed ? 'Show' : 'Hide';
+}
+
+function _renderCandidates(data, savedAt = null) {
+    const container  = document.getElementById('aiCandidatesContainer');
+    const buyNow     = data.buy_now    || [];
+    const settingUp  = data.setting_up || [];
+    const notWorth   = data.not_worth  || [];
+    const fmt        = (n) => n == null ? '—' : `$${Number(n).toFixed(2)}`;
+    const num        = (n, d = 2) => n == null ? '—' : Number(n).toFixed(d);
+
+    // When results were loaded from the daily cache (user reopened AI Suggestions
+    // later in the day), show a small amber notice so they know they're not fresh.
+    const staleBanner = savedAt ? `
+        <div style="font-size:11px;color:#d29922;background:rgba(210,153,34,0.08);
+                    border-left:2px solid #d29922;border-radius:4px;
+                    padding:8px 12px;margin-bottom:10px">
+            ⏱ Showing scan from earlier today
+            (${new Date(savedAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}).
+            Click <strong>Analyze List</strong> for a fresh scan; otherwise these results
+            persist until the day ends.
+        </div>` : '';
+
+    const meta = `<div style="font-size:11px;color:var(--muted);margin-bottom:12px">
+        Triaged ${data.scanned_count || 0} of ${data.requested || 0} requested ticker${data.requested === 1 ? '' : 's'}
+        ${data.failed && data.failed.length
+            ? ` · ${data.failed.length} failed to fetch: ${data.failed.slice(0, 8).map(escHtml).join(', ')}${data.failed.length > 8 ? '…' : ''}`
+            : ''}
+    </div>`;
+
+    if (!buyNow.length && !settingUp.length && !notWorth.length) {
+        container.innerHTML = meta + `<div class="ai-empty">
+            No tickers triaged. Check that the symbols are valid and listed on US/CA exchanges.
+        </div>`;
+        return;
+    }
+
+    // ── Buy Now bucket ──────────────────────────────────────
+    const buyNowCards = buyNow.map(c => {
+        const snap   = c.snapshot;
+        const livePx = snap ? `Live: ${fmt(snap.price)} (${snap.pct_from_3mo_high >= 0 ? '+' : ''}${num(snap.pct_from_3mo_high, 1)}% from 3mo high)` : '';
+        const scoreClass = (c.match_score || 0) >= 80 ? 'high' : 'mid';
+        return `
+        <div class="ai-candidate buy-now">
+            <div class="ai-cand-head">
+                <div class="ai-cand-ticker" onclick="searchTickerFromAI('${escHtml(c.ticker)}')" title="Open ${escHtml(c.ticker)} research page">${escHtml(c.ticker)}</div>
+                <div class="ai-cand-score ${scoreClass}">${c.match_score || 0}/100 match</div>
+                <div class="ai-cand-price">${livePx}</div>
+            </div>
+            <div class="ai-cand-reason">${escHtml(c.reasoning || '')}</div>
+            <div class="ai-cand-prices">
+                <div class="entry"><span class="lbl">Entry</span><span class="val">${fmt(c.suggested_entry)}</span></div>
+                <div class="tp"><span class="lbl">Take Profit</span><span class="val">${fmt(c.suggested_tp)}</span></div>
+                <div class="sl"><span class="lbl">Stop Loss</span><span class="val">${fmt(c.suggested_sl)}</span></div>
+                <div class="rr"><span class="lbl">R:R</span><span class="val">1:${num(c.rr)}</span></div>
+            </div>
+            ${c.warning ? `<div class="ai-cand-warn">⚠ ${escHtml(c.warning)}</div>` : ''}
+            <div class="ai-cand-actions">
+                <button class="ai-view-setup-btn"
+                    onclick="viewSetupFromAI('${escHtml(c.ticker)}', ${c.suggested_entry ?? 'null'}, ${c.suggested_sl ?? 'null'}, ${c.suggested_tp ?? 'null'})">View Setup →</button>
+            </div>
+        </div>`;
+    }).join('');
+
+    const buyNowSection = `
+        <div class="ai-bucket">
+            <div class="ai-bucket-header">
+                <span class="ai-bucket-pill buy-now">Buy Now</span>
+                <span class="ai-bucket-title">Setups fully formed today</span>
+                <span class="ai-bucket-count">${buyNow.length} ticker${buyNow.length === 1 ? '' : 's'}</span>
+            </div>
+            <div class="ai-bucket-body" id="bucket-buyNow">
+                ${buyNow.length ? buyNowCards : '<div class="ai-empty" style="padding:14px">No tickers match the strategy today.</div>'}
+            </div>
+        </div>`;
+
+    // ── Setting Up bucket ───────────────────────────────────
+    const settingUpCards = settingUp.map(c => {
+        const snap   = c.snapshot;
+        const livePx = snap ? `Live: ${fmt(snap.price)} (${snap.pct_from_3mo_high >= 0 ? '+' : ''}${num(snap.pct_from_3mo_high, 1)}% from 3mo high)` : '';
+        const trig = c.estimated_trigger_price != null
+            ? ` <span style="color:var(--muted)">· trigger ≈ ${fmt(c.estimated_trigger_price)}</span>`
+            : '';
+        return `
+        <div class="ai-candidate setting-up">
+            <div class="ai-cand-head">
+                <div class="ai-cand-ticker" onclick="searchTickerFromAI('${escHtml(c.ticker)}')" title="Open ${escHtml(c.ticker)} research page">${escHtml(c.ticker)}</div>
+                <div class="ai-cand-price">${livePx}${trig}</div>
+            </div>
+            <div class="ai-cand-reason">${escHtml(c.reasoning || '')}</div>
+            ${c.what_to_watch ? `<div class="ai-cand-watch">👀 <strong>Watch for:</strong> ${escHtml(c.what_to_watch)}</div>` : ''}
+            <div class="ai-cand-actions">
+                <button class="ai-view-setup-btn"
+                    onclick="viewSetupFromAI('${escHtml(c.ticker)}', ${c.estimated_trigger_price ?? 'null'}, null, null)">View Setup →</button>
+            </div>
+        </div>`;
+    }).join('');
+
+    const settingUpSection = `
+        <div class="ai-bucket">
+            <div class="ai-bucket-header">
+                <span class="ai-bucket-pill setting-up">Setting Up</span>
+                <span class="ai-bucket-title">Approaching the setup — watch closely</span>
+                <span class="ai-bucket-count">${settingUp.length} ticker${settingUp.length === 1 ? '' : 's'}</span>
+            </div>
+            <div class="ai-bucket-body" id="bucket-settingUp">
+                ${settingUp.length ? settingUpCards : '<div class="ai-empty" style="padding:14px">Nothing actively setting up.</div>'}
+            </div>
+        </div>`;
+
+    // ── Not Worth bucket (collapsed by default) ─────────────
+    const notWorthCards = notWorth.map(c => {
+        const snap   = c.snapshot;
+        const livePx = snap ? `${fmt(snap.price)}` : '';
+        return `
+        <div class="ai-candidate not-worth">
+            <div class="ai-cand-head">
+                <div class="ai-cand-ticker" onclick="searchTickerFromAI('${escHtml(c.ticker)}')" title="Open ${escHtml(c.ticker)} research page" style="font-size:14px;color:#8b949e">${escHtml(c.ticker)}</div>
+                <div class="ai-cand-price">${livePx}</div>
+            </div>
+            <div class="ai-cand-reason" style="font-size:12px;color:var(--muted);margin:2px 0 0">${escHtml(c.reasoning || '')}</div>
+        </div>`;
+    }).join('');
+
+    const notWorthSection = `
+        <div class="ai-bucket">
+            <div class="ai-bucket-header">
+                <span class="ai-bucket-pill not-worth">Skip For Now</span>
+                <span class="ai-bucket-title">No setup matching the strategy right now</span>
+                <span class="ai-bucket-count">${notWorth.length} ticker${notWorth.length === 1 ? '' : 's'}</span>
+                <button class="ai-bucket-toggle" id="bucket-notWorth-toggle" onclick="_toggleBucket('bucket-notWorth')">Show</button>
+            </div>
+            <div class="ai-bucket-body collapsed" id="bucket-notWorth">
+                ${notWorth.length ? notWorthCards : '<div class="ai-empty" style="padding:14px">—</div>'}
+            </div>
+        </div>`;
+
+    container.innerHTML = staleBanner + meta + buyNowSection + settingUpSection + notWorthSection;
+}
+
+function searchTickerFromAI(ticker) {
+    hideAISuggestions();
+    hideTrackedTrades();
+    const input = document.getElementById('tickerInput');
+    if (input) input.value = String(ticker).toUpperCase();
+    searchStock();
+}
+
+// When Visualize Trade is opened from an AI suggestion, remember where to
+// return to so the back button restores the AI Suggestions page intact.
+let _visualizeReturnTo = null;   // null | 'aiSuggestions'
+
+// Preset price lines to use on the next Visualize Trade open. Consumed (set
+// back to null) by renderVisualizeTradeChart so subsequent organic opens
+// fall back to the data-derived defaults.
+let _vtPresetPrices = null;      // null | { entry, sl, tp }
+
+// Jump straight from an AI suggestion card into the Visualize Trade overlay
+// for that ticker, pre-setting the three price lines to what the AI proposed.
+// `entry`, `sl`, `tp` may be null (Setting Up cards only know an entry).
+function viewSetupFromAI(ticker, entry, sl, tp) {
+    const tk = String(ticker || '').toUpperCase();
+    if (!tk) return;
+
+    // Hide AI Suggestions / Track Trades VISUALLY but keep their DOM intact
+    // so we can pop them back on return without re-rendering or refetching.
+    document.getElementById('aiSuggestPage').classList.remove('active');
+    document.getElementById('trackTradesPage').classList.remove('active');
+    _visualizeReturnTo = 'aiSuggestions';
+
+    // Stash the AI-recommended prices for the chart renderer to pick up.
+    _vtPresetPrices = {
+        entry: (entry != null && isFinite(entry)) ? Number(entry) : null,
+        sl:    (sl    != null && isFinite(sl))    ? Number(sl)    : null,
+        tp:    (tp    != null && isFinite(tp))    ? Number(tp)    : null,
+    };
+
+    // Update the topbar input so the user can see the active ticker.
+    const input = document.getElementById('tickerInput');
+    if (input) input.value = tk;
+
+    // Tear down the previous Visualize Trade chart so showVisualizeTrade()
+    // re-fetches candles for the new ticker (its built-in cache key is just
+    // "do we already have a chart?", not "for this ticker").
+    try {
+        if (typeof _vtChartInstance !== 'undefined' && _vtChartInstance) {
+            _vtChartInstance.remove();
+        }
+    } catch (_) {}
+    _vtChartInstance = null;
+    _vtDragState     = null;
+    _chartTicker     = tk;
+
+    showVisualizeTrade();
+}
+
 // "Run Analysis" button — picks a strategy (auto-skips picker if there's
 // only one) and runs the analysis.
 function promptRunAnalysis() {
@@ -2228,6 +3213,14 @@ function analyzeFolderById(folderId) {
     analyzeCurrentFolder(folderId);
 }
 
+// AbortController for the in-flight analysis. Lets the back button cancel
+// the fetch so the client doesn't process / render results from an analysis
+// the user already abandoned. The matching `_analyzeRequestId` is sent with
+// the analyze POST and, on cancel, posted back to /api/analyze/cancel so the
+// server discards any snapshot it had already saved for that run.
+let _analyzeAbortController = null;
+let _analyzeRequestId       = null;
+
 async function analyzeCurrentFolder(folderId) {
     folderId   = folderId || _getCurrentFolderId();
     const folder = _getFolders().find(f => f.id === folderId);
@@ -2250,6 +3243,15 @@ async function analyzeCurrentFolder(folderId) {
         return;
     }
 
+    // Abort any prior in-flight analysis (e.g., from a rapid double-click) and
+    // arm a new AbortController so hideAnalyzePage() can cancel this one too.
+    if (_analyzeAbortController) _analyzeAbortController.abort();
+    _analyzeAbortController = new AbortController();
+    _analyzeRequestId       = (crypto.randomUUID ? crypto.randomUUID()
+                              : ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2)));
+    const controller = _analyzeAbortController;
+    const requestId  = _analyzeRequestId;
+
     try {
         const resp = await fetch('/api/analyze', {
             method:  'POST',
@@ -2259,17 +3261,26 @@ async function analyzeCurrentFolder(folderId) {
                 folderName: folderName,
                 benchmark:  'SPY',
                 numTrials:  1,
+                requestId:  requestId,
             }),
+            signal: controller.signal,
         });
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const metrics = await resp.json();
+        if (controller.signal.aborted) return;   // user navigated away mid-flight
         renderAnalysis(metrics);
     } catch (e) {
+        if (e.name === 'AbortError') return;     // user cancelled — silent
         document.getElementById('anBody').innerHTML =
             `<div class="an-status an-error">Analysis failed: ${e.message}</div>`;
+    } finally {
+        // Only clear the slot if this controller is still the active one
+        // (a newer analysis call would have replaced it).
+        if (_analyzeAbortController === controller) _analyzeAbortController = null;
+        if (_analyzeRequestId       === requestId)  _analyzeRequestId       = null;
     }
 }
 
@@ -2738,7 +3749,10 @@ async function showAnalyzeHistory(filterFolderName) {
                 <td>${num(s.dsr, 3)}</td>
                 <td>${pct(s.p_ruin_block)}</td>
                 <td><strong>${escHtml(s.verdict)}</strong></td>
-                <td><button class="tt-del" onclick="deleteAnalysisEntry('${s.timestamp}')" title="Remove this snapshot">Remove</button></td>
+                <td style="white-space:nowrap">
+                    <button class="tt-view" style="width:auto;padding:4px 10px" onclick="viewSavedAnalysis('${s.timestamp}')" title="Re-display this analysis">View</button>
+                    <button class="tt-del"  style="width:auto;padding:4px 10px;margin-left:4px" onclick="deleteAnalysisEntry('${s.timestamp}')" title="Remove this snapshot">Remove</button>
+                </td>
             </tr>`).join('');
         body.innerHTML = `<div class="an-body-inner">
             <div class="an-section">
@@ -2751,7 +3765,8 @@ async function showAnalyzeHistory(filterFolderName) {
                     <thead><tr>
                         <th>When</th><th>Strategy</th><th>n</th><th>Win</th>
                         <th>Exp.</th><th>PF</th><th>Sharpe</th>
-                        <th>PSR</th><th>DSR</th><th>P(ruin)</th><th>Verdict</th><th></th>
+                        <th>PSR</th><th>DSR</th><th>P(ruin)</th><th>Verdict</th>
+                        <th>Actions</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
                 </table>
@@ -2764,6 +3779,32 @@ async function showAnalyzeHistory(filterFolderName) {
         </div>`;
     } catch (e) {
         body.innerHTML = `<div class="an-status an-error">Failed to load history: ${e.message}</div>`;
+    }
+}
+
+// Fetch a previously-saved full analysis and re-display it using the same
+// renderer that draws fresh runs — so charts, AI summary, findings, and
+// every section look identical to the day it was generated.
+async function viewSavedAnalysis(timestamp) {
+    const body = document.getElementById('anBody');
+    body.innerHTML = '<div class="an-status">Loading saved analysis…</div>';
+    document.getElementById('anHistoryBtn').style.display = 'none';
+    document.getElementById('anAnalyzeBtn').style.display = 'none';
+    try {
+        const resp = await fetch(`/api/analyze-history/entry/${encodeURIComponent(timestamp)}`);
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        const folderName = data.folderName || 'Strategy';
+        const when      = new Date(data.timestamp).toLocaleString();
+        document.getElementById('anTitle').textContent =
+            `Saved Analysis — ${folderName} · ${when}`;
+        _anLastFolderName = folderName;            // wire up the in-page History button
+        renderAnalysis(data);                      // reuses fresh-analysis renderer
+    } catch (e) {
+        body.innerHTML = `<div class="an-status an-error">Failed to load snapshot: ${e.message}</div>`;
     }
 }
 
@@ -2804,11 +3845,13 @@ async function clearAllAnalysisHistory() {
 }
 
 function _renderViewTradeChart(trade, candles) {
-    const { o: opens, h: highs, l: lows, c: closes, t: timestamps } = candles;
+    const { o: opens, h: highs, l: lows, c: closes, t: timestamps, v: volumes } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
 
     let data = timestamps.map((t, i) => ({
-        time: toDate(t), open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        time: toDate(t),
+        open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        volume: (volumes && volumes[i] != null) ? volumes[i] : null,
     })).filter(d => d.open != null && d.high != null && d.low != null && d.close != null);
 
     // ── Trim data to exactly [savedAt − 6 months, closedAt (or now)] ──
@@ -2881,11 +3924,91 @@ function _renderViewTradeChart(trade, candles) {
     });
     series.setData(data);
 
-    // Give the price scale a bit of breathing room top/bottom so the TP and SL
-    // reference lines don't sit flush against the chart edges.
+    // Push the candles into the upper ~75% of the chart so the volume histogram
+    // (added below) has the bottom 22% to itself, with a bit of breathing room
+    // top so TP/SL reference lines aren't flush against the chart edge.
     chart.priceScale('right').applyOptions({
         autoScale: true,
-        scaleMargins: { top: 0.08, bottom: 0.08 },
+        scaleMargins: { top: 0.05, bottom: 0.25 },
+    });
+
+    // ── Volume histogram beneath the candles ──
+    // Bottom ~22% of the chart, separate anonymous price scale so dragging
+    // the right price axis to stretch the candles doesn't affect volume.
+    const volumeSeries = chart.addHistogramSeries({
+        priceFormat:      { type: 'volume' },
+        priceScaleId:     '',
+        color:            '#3fb950',
+        priceLineVisible: false,
+        lastValueVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.78, bottom: 0 },
+    });
+    volumeSeries.setData(
+        data.filter(d => d.volume != null).map(d => ({
+            time:  d.time,
+            value: d.volume,
+            color: d.close >= d.open ? 'rgba(63,185,80,0.55)' : 'rgba(248,81,73,0.55)',
+        }))
+    );
+
+    // ── OHLC + Volume hover bar ─────────────────────────────
+    // Bottom-right of the chart, just above the time axis. Hidden until the
+    // user moves the crosshair over a bar.
+    const ohlcBar = document.createElement('div');
+    ohlcBar.style.cssText = [
+        'position:absolute', 'bottom:26px', 'right:10px',
+        'display:none', 'align-items:center', 'gap:14px',
+        'background:rgba(13,17,23,0.45)',
+        'backdrop-filter:blur(4px)',
+        '-webkit-backdrop-filter:blur(4px)',
+        'border:1px solid rgba(48,54,61,0.8)',
+        'border-radius:6px', 'padding:4px 10px',
+        'pointer-events:none', 'z-index:10',
+        'font-size:12px', 'font-variant-numeric:tabular-nums',
+        'white-space:nowrap',
+    ].join(';');
+    container.appendChild(ohlcBar);
+
+    const fmt2   = (v) => v == null ? '—' : Number(v).toFixed(2);
+    const fmtVol = (v) => {
+        if (v == null) return '—';
+        const n = Number(v);
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+        return String(Math.round(n));
+    };
+    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
+    chart.subscribeCrosshairMove((param) => {
+        if (!param || !param.time || !param.seriesData) {
+            ohlcBar.style.display = 'none';
+            return;
+        }
+        const bar = param.seriesData.get(series);
+        if (!bar) { ohlcBar.style.display = 'none'; return; }
+        const up         = bar.close >= bar.open;
+        const closeColor = up ? '#3fb950' : '#f85149';
+        const idx        = timeToIdx.get(param.time);
+        const prevClose  = (idx != null && idx > 0) ? data[idx - 1].close : null;
+        const volume     = (idx != null) ? data[idx].volume : null;
+        let pctHtml = '';
+        if (prevClose != null && prevClose !== 0) {
+            const pct    = (bar.close - prevClose) / prevClose * 100;
+            const sign   = pct >= 0 ? '+' : '';
+            const pctCol = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
+            pctHtml = `<span style="color:${pctCol};margin-left:2px">${sign}${pct.toFixed(2)}%</span>`;
+        }
+        const volColor = up ? '#3fb950' : '#f85149';
+        ohlcBar.innerHTML =
+            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt2(bar.open)}</span>` +
+            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt2(bar.high)}</span>` +
+            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt2(bar.low)}</span>` +
+            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt2(bar.close)}</span>` +
+            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
+            pctHtml;
+        ohlcBar.style.display = 'flex';
     });
 
     // Fixed (non-draggable) reference lines for TP / Entry / SL.
@@ -3118,11 +4241,10 @@ function trackTrade() {
                       ? Math.min((maxRisk * entryPrice) / priceDiff, 100)
                       : null;
 
-    // ── Resolve the bought timestamp. ──
+    // ── Resolve the bought DATE (we track date only, never time). ──
     // If the user dragged the trade-start handle to an earlier candle, use
-    // that candle's date (date-only, no time component). Otherwise default
-    // to the full "right now" timestamp.
-    let savedAt = new Date().toISOString();
+    // that candle's date. Otherwise default to today's local date.
+    let savedAt = _toDateOnlyISO(new Date());
     const N      = _vtDragState.N;
     const sl     = _vtDragState.startLogical;
     const data   = window._vtData;
@@ -3159,9 +4281,100 @@ function showTrackedTrades() {
     renderTrackedTradesTable();
     document.getElementById('trackTradesPage').classList.add('active');
     _fetchLivePrices().then(() => renderTrackedTradesTable());
+    // After the page is up, surface anything that auto-closed in the current
+    // strategy folder since the last time the user viewed it.
+    _checkAndShowAutoCloseSummary(_getCurrentFolderId());
+}
+
+// ── "What you missed" auto-close summary ───────────────────
+// Stored per folder: ISO timestamp of the last time the user viewed it.
+function _lastViewedKey(folderId) { return `ss_last_viewed_${folderId}`; }
+
+function _checkAndShowAutoCloseSummary(folderId) {
+    if (!folderId) return;
+    const lastViewedISO = localStorage.getItem(_lastViewedKey(folderId));
+    const nowISO = new Date().toISOString();
+
+    // First visit ever → no popup, just record the timestamp.
+    if (!lastViewedISO) {
+        localStorage.setItem(_lastViewedKey(folderId), nowISO);
+        return;
+    }
+
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const newAutoCloses = closed.filter(t =>
+        (t.folderId || DEFAULT_FOLDER_ID) === folderId
+        && t.autoCloseReason            // only TP/SL auto-closes, not manual closes
+        && t.closedAt
+        && t.closedAt > lastViewedISO
+    );
+
+    // Always advance the timestamp so the same trades don't pop up twice.
+    localStorage.setItem(_lastViewedKey(folderId), nowISO);
+
+    if (!newAutoCloses.length) return;
+
+    const folder = _getFolders().find(f => f.id === folderId);
+    const folderName = folder ? folder.name : 'Strategy';
+    _showAutoCloseSummary(newAutoCloses, folderName);
+}
+
+function _showAutoCloseSummary(trades, folderName) {
+    // Newest first, so the most recent change is at the top of the list.
+    trades = trades.slice().sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || ''));
+
+    const tpHits = trades.filter(t => t.autoCloseReason === 'tp').length;
+    const slHits = trades.filter(t => t.autoCloseReason === 'sl').length;
+
+    const rows = trades.map(t => {
+        const pnl = (t.entry && t.closedPrice)
+            ? ((t.closedPrice - t.entry) / t.entry) * 100
+            : null;
+        const isTp     = t.autoCloseReason === 'tp';
+        const icon     = isTp ? '🎯' : '🛑';
+        const reasonCls= isTp ? 'pos' : 'neg';
+        const rowCls   = isTp ? 'tp'  : 'sl';
+        const label    = isTp ? 'Take Profit hit' : 'Stop Loss hit';
+        const pnlStr   = pnl == null ? '—' : `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%`;
+        const pnlCls   = pnl == null || pnl >= 0 ? 'pos' : 'neg';
+        const when     = new Date(t.closedAt).toLocaleString(undefined, {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+        });
+        return `<div class="ac-row ${rowCls}">
+            <div class="ac-ticker">${escHtml(t.ticker)}</div>
+            <div class="ac-info">
+                <div class="ac-reason ${reasonCls}">${icon} ${label}</div>
+                <div class="ac-date">${when}</div>
+            </div>
+            <div class="ac-pnl ${pnlCls}">${pnlStr}</div>
+        </div>`;
+    }).join('');
+
+    const stats = (tpHits ? `<span class="ac-stat pos">${tpHits} TP</span>` : '')
+                + (slHits ? `<span class="ac-stat neg">${slHits} SL</span>` : '');
+
+    document.getElementById('autoCloseSummaryTitle').textContent =
+        `${trades.length} auto-close${trades.length === 1 ? '' : 's'} in ${folderName}`;
+    document.getElementById('autoCloseSummaryContent').innerHTML = `
+        <div class="ac-summary">
+            ${trades.length} trade${trades.length === 1 ? '' : 's'} auto-closed since your last visit to <strong>${escHtml(folderName)}</strong>.
+            ${stats}
+        </div>
+        <div class="ac-list">${rows}</div>`;
+    document.getElementById('autoCloseSummaryModal').classList.add('active');
+}
+
+function hideAutoCloseSummary() {
+    document.getElementById('autoCloseSummaryModal').classList.remove('active');
 }
 
 function hideTrackedTrades() {
+    // Stamp the current folder as "viewed up to now" so anything that happened
+    // while the page was open isn't re-popped next time it re-opens.
+    const folderId = _getCurrentFolderId();
+    if (folderId) {
+        localStorage.setItem(_lastViewedKey(folderId), new Date().toISOString());
+    }
     document.getElementById('trackTradesPage').classList.remove('active');
 }
 
@@ -3190,12 +4403,18 @@ function renderTrackedTradesTable() {
     const fmtP = n  => n  != null ? n.toFixed(2) + '%'         : '—';
     const fmtR = n  => n  != null ? '1:' + n.toFixed(2)        : '—';
     const fmtDate = s => {
-        const d = new Date(s);
-        const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-        // Date-only ISO strings (when the trade-start handle was dragged) end in
-        // T00:00:00.000Z — skip the time portion so we don't show "12:00 AM".
-        if (typeof s === 'string' && /T00:00:00(\.\d+)?Z?$/.test(s)) return dateStr;
-        return dateStr + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+        // Trades store dates as date-only ISO strings ("YYYY-MM-DDT00:00:00.000Z")
+        // — we never track wall-clock time. Older trades with full timestamps
+        // still display correctly (we drop the time portion either way).
+        if (typeof s === 'string') {
+            const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (m) {
+                // Parse components manually so a non-UTC local tz can't shift the day.
+                const local = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+                return local.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+            }
+        }
+        return new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     };
 
     const tradeBar = (t, markerPrice = undefined, markerLabel = 'Current', markerColor = '#58a6ff') => {
@@ -3272,7 +4491,12 @@ function renderTrackedTradesTable() {
     };
 
     // ── Active trades pane ────────────────────────────────────
-    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]').filter(inFolder);
+    // Sort by bought date, newest first. Falls back to id (timestamp at save)
+    // for trades missing savedAt, so the order is always deterministic.
+    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+        .filter(inFolder)
+        .sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || '')
+                     || (b.id || 0) - (a.id || 0));
     const activeCountEl = document.getElementById('ttActiveCount');
     if (activeCountEl) activeCountEl.textContent = trades.length;
 
@@ -3348,7 +4572,13 @@ function renderTrackedTradesTable() {
         return '<1m';
     };
 
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]').filter(inFolder);
+    // Sort by close date, newest first. Falls back to savedAt then id so a
+    // trade missing closedAt (shouldn't happen but…) stays deterministic.
+    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+        .filter(inFolder)
+        .sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || '')
+                     || (b.savedAt  || '').localeCompare(a.savedAt  || '')
+                     || (b.id || 0) - (a.id || 0));
     const closedCountEl = document.getElementById('ttClosedCount');
     if (closedCountEl) closedCountEl.textContent = closed.length;
 
@@ -3454,13 +4684,20 @@ function closeTrade(id) {
     if (!trade) return;
     _closeTradeId = id;
 
-    // Datetime-local needs LOCAL strings, not UTC. min = savedAt, max = now.
-    const minStr = _fmtLocalDateTime(new Date(trade.savedAt));
-    const nowStr = _fmtLocalDateTime(new Date());
+    // Date input wants "YYYY-MM-DD" in LOCAL time. min = bought date, max = today.
+    const toLocalYMD = (d) => {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+    // trade.savedAt is stored as a date-only ISO; extract the YMD directly to
+    // avoid any new-Date timezone shift back to the previous calendar day.
+    const savedMatch = String(trade.savedAt || '').match(/^(\d{4}-\d{2}-\d{2})/);
+    const minStr = savedMatch ? savedMatch[1] : toLocalYMD(new Date(trade.savedAt));
+    const todayStr = toLocalYMD(new Date());
     const input  = document.getElementById('ctTimeInput');
     input.min      = minStr;
-    input.max      = nowStr;
-    input.value    = nowStr;
+    input.max      = todayStr;
+    input.value    = todayStr;
     input.disabled = true;
     document.getElementById('ctTimeNow').checked    = true;
     document.getElementById('ctTimeCustom').checked = false;
@@ -3524,20 +4761,35 @@ async function confirmCloseTrade() {
     let closedAtMs;
     const useCustom = document.getElementById('ctTimeCustom').checked;
     if (useCustom) {
-        const val = document.getElementById('ctTimeInput').value;
+        const val = document.getElementById('ctTimeInput').value;   // "YYYY-MM-DD"
         if (!val) {
-            errEl.textContent = 'Pick a date and time.';
+            errEl.textContent = 'Pick a date.';
             errEl.style.display = 'block';
             return;
         }
-        closedAtMs = new Date(val).getTime();   // datetime-local parses as local time
-        const minMs = new Date(trade.savedAt).getTime();
+        // Parse as local-midnight so comparisons stay in the user's tz.
+        const ym = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!ym) {
+            errEl.textContent = 'Invalid date.';
+            errEl.style.display = 'block';
+            return;
+        }
+        closedAtMs = new Date(Number(ym[1]), Number(ym[2]) - 1, Number(ym[3])).getTime();
+        // Compare on calendar date (midnight-local of savedAt vs midnight-local of pick).
+        const savedYMD = String(trade.savedAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        const minMs = savedYMD
+            ? new Date(Number(savedYMD[1]), Number(savedYMD[2]) - 1, Number(savedYMD[3])).getTime()
+            : new Date(trade.savedAt).getTime();
         if (!isFinite(closedAtMs) || closedAtMs < minMs) {
             errEl.textContent = 'Close date can\'t be earlier than the bought date.';
             errEl.style.display = 'block';
             return;
         }
-        if (closedAtMs > Date.now()) {
+        const todayMidnight = (() => {
+            const d = new Date();
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        })();
+        if (closedAtMs > todayMidnight) {
             errEl.textContent = 'Close date can\'t be in the future.';
             errEl.style.display = 'block';
             return;
@@ -3585,7 +4837,7 @@ async function confirmCloseTrade() {
     if (idx === -1) { cancelCloseTrade(); return; }
     const closedTrade = {
         ...trades[idx],
-        closedAt:    new Date(closedAtMs).toISOString(),
+        closedAt:    _toDateOnlyISO(closedAtMs),   // date only — no time tracked
         closedPrice,
         ...(autoCloseReason ? { autoCloseReason } : {}),
     };
@@ -4265,15 +5517,29 @@ async function showVisualizeTrade() {
 
 function hideVisualizeTrade() {
     document.getElementById('visualizeTradePage').classList.remove('active');
+
+    // If we came from an AI Suggestion card, pop the user back into the
+    // Tracked Trades + AI Suggestions overlays with their existing state
+    // (description, watchlist chips, triaged buy_now / setting_up / not_worth)
+    // still rendered — we only hid them, never tore them down.
+    if (_visualizeReturnTo === 'aiSuggestions') {
+        _visualizeReturnTo = null;
+        document.getElementById('trackTradesPage').classList.add('active');
+        document.getElementById('aiSuggestPage').classList.add('active');
+        document.body.style.overflow = 'hidden';   // overlays still own scroll
+        return;
+    }
     document.body.style.overflow = '';
 }
 
 function renderVisualizeTradeChart(candles) {
-    const { o: opens, h: highs, l: lows, c: closes, t: timestamps } = candles;
+    const { o: opens, h: highs, l: lows, c: closes, t: timestamps, v: volumes } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
 
     const data = timestamps.map((t, i) => ({
-        time: toDate(t), open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        time: toDate(t),
+        open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        volume: (volumes && volumes[i] != null) ? volumes[i] : null,
     })).filter(d => d.open != null && d.high != null && d.low != null && d.close != null);
 
     if (!data.length) {
@@ -4339,10 +5605,39 @@ function renderVisualizeTradeChart(candles) {
     window._vtChart = chart;   // expose for vtSetTpToVisibleHigh
     window._vtData  = data;    // expose for vtSetTpToVisibleHigh
 
+    // ── Volume histogram beneath the price candles ──
+    // Pinned to the bottom ~22% of the chart via a separate anonymous price
+    // scale (`priceScaleId: ''`). Bars are green on up-close days, red on
+    // down-close days — same colouring convention as the candle bodies.
+    const volumeSeries = chart.addHistogramSeries({
+        priceFormat:    { type: 'volume' },
+        priceScaleId:   '',                 // separate (overlay) scale
+        color:          '#3fb950',          // default; per-bar color overrides this
+        priceLineVisible: false,
+        lastValueVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.78, bottom: 0 },   // bottom 22% of the chart
+    });
+    // Push the candles into the upper 75% so they don't overlap the volume bars.
+    series.priceScale().applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.25 },
+    });
+    const volumeData = data
+        .filter(d => d.volume != null)
+        .map(d => ({
+            time:  d.time,
+            value: d.volume,
+            color: d.close >= d.open ? 'rgba(63,185,80,0.55)' : 'rgba(248,81,73,0.55)',
+        }));
+    volumeSeries.setData(volumeData);
+
     const N = data.length;   // used by drawFills (must be defined before it is called)
 
     // ── Three solid horizontal reference lines (draggable) ──
-    // Spaced across the visible candle range: green (high), blue (mid), red (low).
+    // Default placement spans the visible candle range; if an AI suggestion
+    // pre-set the prices (via viewSetupFromAI), use those instead so the
+    // user lands on the chart with the proposed trade already drawn.
     const allHighs = data.map(d => d.high);
     const allLows  = data.map(d => d.low);
     const dataHigh = Math.max(...allHighs);
@@ -4350,14 +5645,29 @@ function renderVisualizeTradeChart(candles) {
     const dataMid  = (dataHigh + dataLow) / 2;
     const MIN_GAP  = (dataHigh - dataLow) * 0.005;   // 0.5% of range — keeps lines visually distinct, prevents crossing
 
+    let initTp    = dataHigh;
+    let initEntry = dataMid;
+    let initSl    = dataLow;
+    if (_vtPresetPrices) {
+        const p = _vtPresetPrices;
+        if (p.entry != null) initEntry = p.entry;
+        if (p.tp    != null) initTp    = p.tp;
+        if (p.sl    != null) initSl    = p.sl;
+        // Enforce ordering tp > entry > sl with at least MIN_GAP between each,
+        // even if the AI returned a slightly inconsistent triple.
+        if (initEntry >= initTp) initTp = initEntry + Math.max(MIN_GAP, initEntry * 0.005);
+        if (initEntry <= initSl) initSl = initEntry - Math.max(MIN_GAP, initEntry * 0.005);
+        _vtPresetPrices = null;   // consume so the next open uses defaults
+    }
+
     const lineCfg = {
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
     };
-    const tpLine    = series.createPriceLine({ price: dataHigh, color: '#3fb950', title: 'Take Profit', ...lineCfg });
-    const entryLine = series.createPriceLine({ price: dataMid,  color: '#58a6ff', title: 'Entry',       ...lineCfg });
-    const slLine    = series.createPriceLine({ price: dataLow,  color: '#f85149', title: 'Stop Loss',   ...lineCfg });
+    const tpLine    = series.createPriceLine({ price: initTp,    color: '#3fb950', title: 'Take Profit', ...lineCfg });
+    const entryLine = series.createPriceLine({ price: initEntry, color: '#58a6ff', title: 'Entry',       ...lineCfg });
+    const slLine    = series.createPriceLine({ price: initSl,    color: '#f85149', title: 'Stop Loss',   ...lineCfg });
 
     // ── Overlay canvas for the two highlight regions (TP↔Entry green, Entry↔SL red) ──
     container.style.position = 'relative';                // make the container a positioning context
@@ -4511,7 +5821,7 @@ function renderVisualizeTradeChart(candles) {
     _vtDragState = {
         series,
         tpLine, entryLine, slLine,
-        tpPrice: dataHigh, entryPrice: dataMid, slPrice: dataLow,
+        tpPrice: initTp, entryPrice: initEntry, slPrice: initSl,
         currentPrice: data[data.length - 1].close,
         minGap: MIN_GAP,
         dragTarget: null,                // 'tp' | 'entry' | 'sl' | 'start' | null
@@ -4681,7 +5991,9 @@ function renderVisualizeTradeChart(candles) {
         'display:none',
         'align-items:center',
         'gap:14px',
-        'background:rgba(13,17,23,0.82)',
+        'background:rgba(13,17,23,0.45)',
+        'backdrop-filter:blur(4px)',
+        '-webkit-backdrop-filter:blur(4px)',
         'border:1px solid rgba(48,54,61,0.8)',
         'border-radius:6px',
         'padding:4px 10px',
@@ -4694,6 +6006,15 @@ function renderVisualizeTradeChart(candles) {
     container.appendChild(ohlcBar);
 
     const fmt = (v) => v == null ? '—' : Number(v).toFixed(2);
+    // Compact volume — 1.23M, 456K, 12.3B — so it doesn't crowd the OHLC line.
+    const fmtVol = (v) => {
+        if (v == null) return '—';
+        const n = Number(v);
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+        return String(Math.round(n));
+    };
 
     // Build a time→index lookup so we can find the previous bar's close in O(1).
     const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
@@ -4709,9 +6030,11 @@ function renderVisualizeTradeChart(candles) {
         const up = bar.close >= bar.open;
         const closeColor = up ? '#3fb950' : '#f85149';
 
-        // Percent change from previous candle's close to this candle's close
-        const idx      = timeToIdx.get(param.time);
+        // Percent change from previous candle's close to this candle's close,
+        // and look up this bar's volume from our enriched `data` array.
+        const idx       = timeToIdx.get(param.time);
         const prevClose = (idx != null && idx > 0) ? data[idx - 1].close : null;
+        const volume    = (idx != null) ? data[idx].volume : null;
         let pctHtml = '';
         if (prevClose != null && prevClose !== 0) {
             const pct     = (bar.close - prevClose) / prevClose * 100;
@@ -4719,12 +6042,15 @@ function renderVisualizeTradeChart(candles) {
             const pctCol  = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
             pctHtml = `<span style="color:${pctCol};margin-left:2px">${pctSign}${pct.toFixed(2)}%</span>`;
         }
+        // Volume bar color follows the candle direction, matching the histogram below.
+        const volColor = up ? '#3fb950' : '#f85149';
 
         ohlcBar.innerHTML =
             `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt(bar.open)}</span>` +
             `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt(bar.high)}</span>` +
             `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt(bar.low)}</span>` +
             `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt(bar.close)}</span>` +
+            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
             pctHtml;
         ohlcBar.style.display = 'flex';
     });
@@ -5274,11 +6600,13 @@ function hideChart() {
 }
 
 function renderChart(candles, earningsHistory = []) {
-    const { o: opens, h: highs, l: lows, c: closes, t: timestamps } = candles;
+    const { o: opens, h: highs, l: lows, c: closes, t: timestamps, v: volumes } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
 
     const data = timestamps.map((t, i) => ({
-        time: toDate(t), open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        time: toDate(t),
+        open: opens[i], high: highs[i], low: lows[i], close: closes[i],
+        volume: (volumes && volumes[i] != null) ? volumes[i] : null,
     })).filter(d => d.open != null && d.high != null && d.low != null && d.close != null);
 
     if (!data.length) {
@@ -5335,6 +6663,87 @@ function renderChart(candles, earningsHistory = []) {
     });
     series.setData(data);
     _chartSeries = series;
+
+    // ── Volume histogram beneath the candles ──
+    // Bottom ~22% of the chart on its own anonymous price scale; bars green
+    // on up-close days and red on down-close days.
+    const volumeSeries = chart.addHistogramSeries({
+        priceFormat:      { type: 'volume' },
+        priceScaleId:     '',
+        color:            '#3fb950',
+        priceLineVisible: false,
+        lastValueVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.78, bottom: 0 },
+    });
+    series.priceScale().applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.25 },
+    });
+    volumeSeries.setData(
+        data.filter(d => d.volume != null).map(d => ({
+            time:  d.time,
+            value: d.volume,
+            color: d.close >= d.open ? 'rgba(63,185,80,0.55)' : 'rgba(248,81,73,0.55)',
+        }))
+    );
+
+    // ── OHLC + Volume hover bar ──
+    container.style.position = container.style.position || 'relative';
+    const ohlcBar = document.createElement('div');
+    ohlcBar.style.cssText = [
+        'position:absolute', 'bottom:26px', 'right:10px',
+        'display:none', 'align-items:center', 'gap:14px',
+        'background:rgba(13,17,23,0.45)',
+        'backdrop-filter:blur(4px)',
+        '-webkit-backdrop-filter:blur(4px)',
+        'border:1px solid rgba(48,54,61,0.8)',
+        'border-radius:6px', 'padding:4px 10px',
+        'pointer-events:none', 'z-index:10',
+        'font-size:12px', 'font-variant-numeric:tabular-nums',
+        'white-space:nowrap',
+    ].join(';');
+    container.appendChild(ohlcBar);
+
+    const fmt2   = (v) => v == null ? '—' : Number(v).toFixed(2);
+    const fmtVol = (v) => {
+        if (v == null) return '—';
+        const n = Number(v);
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+        return String(Math.round(n));
+    };
+    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
+    chart.subscribeCrosshairMove((param) => {
+        if (!param || !param.time || !param.seriesData) {
+            ohlcBar.style.display = 'none';
+            return;
+        }
+        const bar = param.seriesData.get(series);
+        if (!bar) { ohlcBar.style.display = 'none'; return; }
+        const up         = bar.close >= bar.open;
+        const closeColor = up ? '#3fb950' : '#f85149';
+        const idx        = timeToIdx.get(param.time);
+        const prevClose  = (idx != null && idx > 0) ? data[idx - 1].close : null;
+        const volume     = (idx != null) ? data[idx].volume : null;
+        let pctHtml = '';
+        if (prevClose != null && prevClose !== 0) {
+            const pct     = (bar.close - prevClose) / prevClose * 100;
+            const sign    = pct >= 0 ? '+' : '';
+            const pctCol  = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
+            pctHtml = `<span style="color:${pctCol};margin-left:2px">${sign}${pct.toFixed(2)}%</span>`;
+        }
+        const volColor = up ? '#3fb950' : '#f85149';
+        ohlcBar.innerHTML =
+            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt2(bar.open)}</span>` +
+            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt2(bar.high)}</span>` +
+            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt2(bar.low)}</span>` +
+            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt2(bar.close)}</span>` +
+            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
+            pctHtml;
+        ohlcBar.style.display = 'flex';
+    });
 
     chart.timeScale().fitContent();
 
