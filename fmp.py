@@ -1,0 +1,614 @@
+"""
+StockScope — Financial Modeling Prep data layer.
+
+This module is the ONLY place that knows the FMP wire format. Everything
+else (routes, AI features, strategy code) calls these helpers and receives
+Finnhub/Yahoo-shaped responses the frontend already understands.
+
+Structure inside:
+  1. _fmp_get + TTL cache         — the primitive every other call wraps
+  2. Convenience fetchers          — _fmp_get_quote, _fmp_get_profile
+  3. Normalizer helpers            — _first, _to_ms_per_share, _iso_to_epoch
+  4. Translators                   — _fmp_to_finnhub_* / _fmp_to_yahoo_candles
+  5. Composite endpoints           — multi-call endpoints with their own
+                                     business logic (institutional / earnings)
+
+When you swap FMP for another data provider, this is the only file you need
+to rewrite. Keep it that way: no Flask, no Claude, no statistical math here.
+"""
+import threading, time
+from datetime import datetime, timedelta
+
+from config import FMP, FMP_KEY, HTTP, json_ok, json_error
+
+
+# ── TTL cache ─────────────────────────────────────────────────
+# Short-TTL response cache so a single ticker search doesn't repeat the same
+# FMP call multiple times. The 9 parallel /api/* requests all fire within ~5ms,
+# so a 5-second window cleanly de-duplicates them without ever serving stale
+# data across separate searches.
+_FMP_CACHE      = {}            # { (path, params_tuple) → (timestamp, response) }
+_FMP_CACHE_LOCK = threading.Lock()
+_FMP_CACHE_TTL  = 5.0           # seconds
+
+# Endpoints that have returned 404 are remembered for the rest of the process.
+# A 404 on /stable/<x> means that endpoint doesn't exist on this tier (or was
+# renamed), and no amount of retrying with different tickers will fix it. So
+# we log ONCE and then short-circuit future calls. Reset on process restart.
+_FMP_DEAD_PATHS = set()
+_FMP_DEAD_LOCK  = threading.Lock()
+
+
+def _fmp_get(path, **params):
+    """Issue an authenticated FMP GET. Returns parsed JSON, or None on failure.
+    Logs non-200 responses to the server console so you can see why a call
+    returned empty (most often: wrong endpoint path for your tier, or a 401).
+    A 5-second TTL cache de-duplicates the parallel calls a single search fires.
+    Endpoints that 404 once are remembered and skipped for the rest of the
+    process — prevents log spam when an optional endpoint isn't available."""
+    if not FMP_KEY:
+        print('  [FMP] FMP_KEY not set — endpoint call skipped')
+        return None
+
+    # Endpoint already known to 404 → skip without re-hitting the network.
+    with _FMP_DEAD_LOCK:
+        if path in _FMP_DEAD_PATHS:
+            return None
+
+    # Cache lookup. Exclude apikey from the key — it's a constant.
+    key = (path, tuple(sorted(params.items())))
+    now = time.monotonic()
+    with _FMP_CACHE_LOCK:
+        entry = _FMP_CACHE.get(key)
+        if entry and (now - entry[0]) < _FMP_CACHE_TTL:
+            return entry[1]
+
+    p = dict(params)
+    p['apikey'] = FMP_KEY
+    try:
+        r = HTTP.get(f'{FMP}{path}', params=p, timeout=12)
+        if r.status_code != 200:
+            body = r.text[:200] if r.text else ''
+            print(f'  [FMP] {r.status_code} on {path} params={list(p.keys())}: {body}')
+            # Permanently disable this endpoint after a 404 — saves log noise
+            # AND saves the round-trip on every future call.
+            if r.status_code == 404:
+                with _FMP_DEAD_LOCK:
+                    _FMP_DEAD_PATHS.add(path)
+            result = None
+        else:
+            result = r.json()
+    except Exception as e:
+        print(f'  [FMP] exception on {path}: {e}')
+        result = None
+
+    # Cache successes AND failures (so a bad endpoint doesn't get hammered
+    # across the next 4 parallel calls within the same search). Bound the
+    # cache size to ~500 entries to avoid unbounded growth.
+    with _FMP_CACHE_LOCK:
+        _FMP_CACHE[key] = (now, result)
+        if len(_FMP_CACHE) > 500:
+            cutoff = now - _FMP_CACHE_TTL
+            for k in [k for k, v in _FMP_CACHE.items() if v[0] < cutoff]:
+                del _FMP_CACHE[k]
+    return result
+
+
+# ── Convenience fetchers ──────────────────────────────────────
+def _fmp_get_quote(ticker):
+    """FMP's /stable/ API uses query-string `?symbol=X`, NOT path segments.
+    Path-style `/quote/X` returns 404 on all stable endpoints."""
+    return _fmp_get('/quote', symbol=ticker)
+
+
+def _fmp_get_profile(ticker):
+    return _fmp_get('/profile', symbol=ticker)
+
+
+# ── Normalizer helpers ────────────────────────────────────────
+def _to_ms_per_share(n):
+    """FMP returns shares in absolute count; Finnhub uses millions. Convert."""
+    if n is None: return None
+    try:
+        return float(n) / 1_000_000.0
+    except Exception:
+        return None
+
+
+def _iso_to_epoch(s):
+    """'2024-01-08 10:00:00' or '2024-01-08T10:00:00.000Z' → unix seconds."""
+    if not s: return 0
+    try:
+        s = s.replace('T', ' ').replace('Z', '')
+        if '.' in s: s = s.split('.', 1)[0]
+        return int(datetime.strptime(s[:19], '%Y-%m-%d %H:%M:%S').timestamp())
+    except Exception:
+        try:
+            return int(datetime.strptime(s[:10], '%Y-%m-%d').timestamp())
+        except Exception:
+            return 0
+
+
+def _first(obj):
+    """Normalize FMP's inconsistent shape: some endpoints return [{...}],
+    others return {...}, others return []. Returns the first dict or None."""
+    if isinstance(obj, list):
+        return obj[0] if obj else None
+    if isinstance(obj, dict):
+        return obj
+    return None
+
+
+# ── Translators (FMP → frontend-known shapes) ─────────────────
+def _fmp_to_finnhub_quote(fmp_quote):
+    """FMP /quote → Finnhub /quote shape {c, d, dp, h, l, o, pc, t}."""
+    q = _first(fmp_quote)
+    if not q:
+        return {'c': 0, 'd': 0, 'dp': 0, 'h': 0, 'l': 0, 'o': 0, 'pc': 0, 't': 0}
+    return {
+        'c':  q.get('price')             or 0,
+        'd':  q.get('change')            or 0,
+        'dp': q.get('changesPercentage') or q.get('changePercentage') or 0,
+        'h':  q.get('dayHigh')           or 0,
+        'l':  q.get('dayLow')            or 0,
+        'o':  q.get('open')              or 0,
+        'pc': q.get('previousClose')     or 0,
+        't':  q.get('timestamp')         or 0,
+    }
+
+
+def _fmp_to_finnhub_profile(fmp_profile):
+    """FMP /profile → Finnhub /stock/profile2 shape."""
+    p = _first(fmp_profile)
+    if not p:
+        return {}
+    mkt_cap = p.get('mktCap') or p.get('marketCap')
+    return {
+        'ticker':                p.get('symbol', ''),
+        'name':                  p.get('companyName', '') or p.get('name', ''),
+        'country':               p.get('country', ''),
+        'currency':              p.get('currency', 'USD'),
+        'exchange':              p.get('exchangeShortName') or p.get('exchange', ''),
+        'finnhubIndustry':       p.get('industry', ''),
+        'sector':                p.get('sector', ''),
+        'ipo':                   p.get('ipoDate', ''),
+        'logo':                  p.get('image', ''),
+        'marketCapitalization':  _to_ms_per_share(mkt_cap),
+        'weburl':                p.get('website', ''),
+        'phone':                 p.get('phone', ''),
+        'shareOutstanding':      _to_ms_per_share(p.get('sharesOutstanding')),
+        'description':           p.get('description', ''),
+        'isEtf':                 p.get('isEtf', False),
+    }
+
+
+def _fmp_to_finnhub_metrics(ratios_ttm, key_metrics_ttm, quote_list, profile_list):
+    """Merge FMP's TTM ratios + key metrics + quote + profile into a
+    Finnhub-style `{metric: {...}}` dict the frontend already knows how to read."""
+    r  = _first(ratios_ttm)     or {}
+    k  = _first(key_metrics_ttm) or {}
+    q  = _first(quote_list)     or {}
+    pr = _first(profile_list)    or {}
+    pick = lambda *keys, src=None: next((src.get(x) for x in keys if src.get(x) is not None), None) if src else None
+
+    metric = {
+        # P/E and price ratios
+        'peTTM':                       pick('peRatioTTM', 'priceEarningsRatioTTM', src=r) or q.get('pe'),
+        'peAnnual':                    pick('peRatioTTM', 'priceEarningsRatioTTM', src=r) or q.get('pe'),
+        'psTTM':                       pick('priceToSalesRatioTTM', 'priceSalesRatioTTM', src=r),
+        'psAnnual':                    pick('priceToSalesRatioTTM', 'priceSalesRatioTTM', src=r),
+        'pbAnnual':                    pick('priceToBookRatioTTM', 'priceBookValueRatioTTM', 'pbRatioTTM', src=r),
+        'pbQuarterly':                 pick('priceToBookRatioTTM', 'priceBookValueRatioTTM', 'pbRatioTTM', src=r),
+        'pegRatioTTM':                 pick('priceEarningsToGrowthRatioTTM', 'pegRatioTTM', src=r),
+
+        # 52-week and price stats (from quote)
+        '52WeekHigh':                  q.get('yearHigh'),
+        '52WeekLow':                   q.get('yearLow'),
+        '52WeekPriceReturnDaily':      None,
+        'beta':                        pr.get('beta'),
+
+        # Margins
+        'grossMarginTTM':              pick('grossProfitMarginTTM', 'grossMarginTTM', src=r),
+        'netProfitMarginTTM':          pick('netProfitMarginTTM', 'netIncomeMarginTTM', src=r),
+        'operatingMarginTTM':          pick('operatingProfitMarginTTM', 'operatingMarginTTM', src=r),
+        'netMarginTTM':                pick('netProfitMarginTTM', 'netIncomeMarginTTM', src=r),
+
+        # Returns
+        'roeTTM':                      pick('returnOnEquityTTM', 'roeTTM', src=r),
+        'roaTTM':                      pick('returnOnAssetsTTM', 'roaTTM', src=r),
+        'roiTTM':                      pick('returnOnInvestedCapitalTTM', 'returnOnCapitalEmployedTTM', src=r),
+
+        # EPS / dividend
+        'epsBasicExclExtraItemsTTM':   q.get('eps'),
+        'epsTTM':                      q.get('eps'),
+        'dividendYieldIndicatedAnnual': pick('dividendYieldTTM', 'dividendYieldPercentageTTM', src=r),
+        'currentDividendYieldTTM':     pick('dividendYieldTTM', 'dividendYieldPercentageTTM', src=r),
+        'payoutRatioTTM':              pick('payoutRatioTTM', 'dividendPayoutRatioTTM', src=r),
+
+        # Leverage / liquidity
+        'totalDebt/totalEquityAnnual': pick('debtToEquityRatioTTM', 'debtEquityRatioTTM', src=r),
+        'currentRatioAnnual':          pick('currentRatioTTM', 'currentRatioAnnual', src=r),
+        'quickRatioAnnual':            pick('quickRatioTTM', 'quickRatioAnnual', src=r),
+
+        # Per-share / valuation extras
+        'enterpriseValue':             k.get('enterpriseValueTTM'),
+        'evToSales':                   k.get('evToSalesTTM'),
+        # NB: FMP exposes EV/EBITDA under several aliases depending on tier.
+        # Try the most common first, then fall back. NEVER use
+        # `evToOperatingCashFlowTTM` here — that's a different metric.
+        'evToEbitda':                  k.get('enterpriseValueOverEBITDATTM')
+                                        or k.get('evToEbitdaTTM')
+                                        or k.get('enterpriseValueMultipleTTM'),
+        'freeCashFlowPerShareTTM':     k.get('freeCashFlowPerShareTTM'),
+        'bookValuePerShareQuarterly':  k.get('bookValuePerShareTTM'),
+        'revenuePerShareTTM':          k.get('revenuePerShareTTM'),
+    }
+    # Strip None values so the frontend's "—" fallback handles missing keys cleanly.
+    return {'metric': {kk: vv for kk, vv in metric.items() if vv is not None},
+            'metricType': 'all',
+            'series': {}}
+
+
+def _fmp_to_finnhub_news(fmp_news_list):
+    """FMP /news/stock → Finnhub /company-news array."""
+    if not isinstance(fmp_news_list, list):
+        return []
+    out = []
+    for i, item in enumerate(fmp_news_list):
+        if not isinstance(item, dict): continue
+        out.append({
+            'category': 'company',
+            'datetime': _iso_to_epoch(item.get('publishedDate') or item.get('publishedAt') or ''),
+            'headline': item.get('title') or '',
+            'id':       hash(item.get('url') or f'{i}') & 0x7FFFFFFF,
+            'image':    item.get('image') or '',
+            'related':  item.get('symbol', ''),
+            'source':   item.get('site') or item.get('publisher') or '',
+            'summary':  item.get('text') or item.get('snippet') or '',
+            'url':      item.get('url') or '',
+        })
+    return out
+
+
+def _fmp_to_finnhub_recommendations(fmp_grades):
+    """FMP /grades-consensus → Finnhub recommendation array.
+    Returns a single-element array (current month) since FMP doesn't expose
+    a clean monthly time series for free."""
+    g = _first(fmp_grades)
+    if not g:
+        return []
+    return [{
+        'buy':         int(g.get('buy')        or g.get('Buy')        or 0),
+        'hold':        int(g.get('hold')       or g.get('Hold')       or 0),
+        'period':      datetime.utcnow().strftime('%Y-%m-%d'),
+        'sell':        int(g.get('sell')       or g.get('Sell')       or 0),
+        'strongBuy':   int(g.get('strongBuy')  or g.get('StrongBuy')  or 0),
+        'strongSell':  int(g.get('strongSell') or g.get('StrongSell') or 0),
+        'symbol':      g.get('symbol', ''),
+    }]
+
+
+def _fmp_to_finnhub_estimates(fmp_estimates):
+    """FMP /analyst-estimates → Finnhub /stock/eps-estimates shape."""
+    if not isinstance(fmp_estimates, list):
+        return {'data': [], 'freq': 'quarterly', 'symbol': ''}
+    data = []
+    for item in fmp_estimates[:8]:
+        if not isinstance(item, dict): continue
+        data.append({
+            'period':           item.get('date', ''),
+            'epsAvg':           item.get('estimatedEpsAvg')   or item.get('epsAvg'),
+            'epsHigh':          item.get('estimatedEpsHigh')  or item.get('epsHigh'),
+            'epsLow':           item.get('estimatedEpsLow')   or item.get('epsLow'),
+            'revenueAvg':       item.get('estimatedRevenueAvg'),
+            'numberAnalysts':   item.get('numberAnalystEstimatedEps')
+                                or item.get('numberAnalystsEstimatedEps') or 0,
+        })
+    return {'data': data, 'freq': 'quarterly',
+            'symbol': fmp_estimates[0].get('symbol', '') if fmp_estimates else ''}
+
+
+def _fmp_to_yahoo_candles(fmp_eod):
+    """FMP /historical-price-eod → the {s,t,o,h,l,c,v} candle shape the chart
+    renderers expect. Accepts either {historical:[...]} or [...] list response."""
+    if isinstance(fmp_eod, dict):
+        rows = fmp_eod.get('historical') or fmp_eod.get('data') or []
+    else:
+        rows = fmp_eod or []
+    if not rows:
+        return {'s': 'no_data'}
+    # FMP returns newest first; reverse to oldest-first.
+    rows = sorted(rows, key=lambda x: x.get('date', ''))
+    ts, o, h, l, c, v = [], [], [], [], [], []
+    for row in rows:
+        d = row.get('date', '')
+        if not d: continue
+        try:
+            ts.append(int(datetime.strptime(d[:10], '%Y-%m-%d').timestamp()))
+        except Exception:
+            continue
+        o.append(row.get('open'))
+        h.append(row.get('high'))
+        l.append(row.get('low'))
+        c.append(row.get('close'))
+        v.append(row.get('volume'))
+    return {'s': 'ok', 't': ts, 'o': o, 'h': h, 'l': l, 'c': c, 'v': v}
+
+
+# ── Composite endpoints ───────────────────────────────────────
+def _candles_fmp(ticker, range_par='1mo'):
+    """FMP /stable/historical-price-eod/full → standard {s,t,o,h,l,c,v} shape."""
+    range_days = {
+        '1d': 1, '5d': 5, '1mo': 30, '3mo': 90,
+        '6mo': 183, '1y': 365, '2y': 730, '5y': 1825,
+    }
+    delta    = range_days.get(range_par, 183)
+    now      = datetime.utcnow()
+    to_str   = now.strftime('%Y-%m-%d')
+    from_str = (now - timedelta(days=delta)).strftime('%Y-%m-%d')
+    raw = (_fmp_get('/historical-price-eod/full', symbol=ticker, **{'from': from_str, 'to': to_str})
+           or _fmp_get('/historical-price-eod/full', symbol=ticker)
+           or _fmp_get('/historical-price-eod/light', symbol=ticker, **{'from': from_str, 'to': to_str}))
+    return json_ok(_fmp_to_yahoo_candles(raw))
+
+
+def _fmp_fetch_candles_raw(ticker, days):
+    """Internal helper used by snapshot fetching, trade chart context, and
+    benchmark logic. Returns a list of dicts ordered OLDEST → NEWEST:
+        [{date, open, high, low, close, volume}, ...]
+    Empty list on failure."""
+    now      = datetime.utcnow()
+    to_str   = now.strftime('%Y-%m-%d')
+    from_str = (now - timedelta(days=days)).strftime('%Y-%m-%d')
+    raw = (_fmp_get('/historical-price-eod/full', symbol=ticker, **{'from': from_str, 'to': to_str})
+           or _fmp_get('/historical-price-eod/full', symbol=ticker)
+           or _fmp_get('/historical-price-eod/light', symbol=ticker, **{'from': from_str, 'to': to_str}))
+    if not raw:
+        return []
+    rows = raw.get('historical') if isinstance(raw, dict) else raw
+    if not rows:
+        return []
+    return sorted(rows, key=lambda x: x.get('date', ''))
+
+
+def _earnings_history(ticker):
+    """Last ~6 months of earnings reports for a ticker — actuals + estimates +
+    surprise %. Cross-references FMP's earnings-historical endpoint with the
+    earnings-calendar to align fiscal quarters with their actual report dates."""
+    try:
+        today    = datetime.utcnow()
+        to_date  = today.strftime('%Y-%m-%d')
+        cal_from = (today - timedelta(days=365)).strftime('%Y-%m-%d')
+
+        # FMP /earnings-historical → period/quarter/year/actual/estimate/surprisePercent
+        raw = _fmp_get('/earnings', symbol=ticker, limit=12) \
+              or _fmp_get('/earnings-historical', symbol=ticker, limit=12) \
+              or _fmp_get('/historical/earning_calendar', symbol=ticker, limit=12) \
+              or []
+        hist = []
+        for item in raw:
+            if not isinstance(item, dict): continue
+            actual = item.get('epsActual') if item.get('epsActual') is not None else item.get('actual')
+            est    = item.get('epsEstimated') if item.get('epsEstimated') is not None else item.get('estimate')
+            period = item.get('date') or item.get('period') or ''
+            year, quarter = None, None
+            if period and len(period) >= 7:
+                try:
+                    year    = int(period[:4])
+                    month   = int(period[5:7])
+                    quarter = (month - 1) // 3 + 1
+                except Exception:
+                    pass
+            surprise_pct = item.get('surprisePercent') or item.get('surprisePercentage')
+            if surprise_pct is None and actual is not None and est not in (None, 0):
+                try: surprise_pct = (actual - est) / abs(est) * 100
+                except Exception: surprise_pct = None
+            hist.append({
+                'period':          period,
+                'quarter':         quarter,
+                'year':            year,
+                'actual':          actual,
+                'estimate':        est,
+                'surprisePercent': surprise_pct,
+            })
+
+        cal_raw = _fmp_get('/earnings-calendar', **{'from': cal_from, 'to': to_date, 'symbol': ticker}) or []
+        cal = []
+        for item in cal_raw:
+            if not isinstance(item, dict): continue
+            d = item.get('date') or ''
+            if d and item.get('symbol', '').upper() == ticker.upper():
+                period = item.get('fiscalDateEnding') or d
+                year, quarter = None, None
+                if period and len(period) >= 7:
+                    try:
+                        year    = int(period[:4])
+                        month   = int(period[5:7])
+                        quarter = (month - 1) // 3 + 1
+                    except Exception:
+                        pass
+                cal.append({'date': d, 'quarter': quarter, 'year': year})
+
+        cal_dates = {}
+        for item in cal:
+            q, y, d = item.get('quarter'), item.get('year'), item.get('date', '')
+            if q and y and d:
+                cal_dates[(q, y)] = d
+
+        six_months_ago = (today - timedelta(days=183)).strftime('%Y-%m-%d')
+        results, seen  = [], set()
+        for item in hist:
+            period  = item.get('period', '')
+            quarter = item.get('quarter')
+            year    = item.get('year')
+            if not period or not quarter or not year:
+                continue
+
+            actual_date = cal_dates.get((quarter, year))
+            if not actual_date:
+                try:
+                    period_dt   = datetime.strptime(period, '%Y-%m-%d')
+                    actual_date = (period_dt + timedelta(days=30)).strftime('%Y-%m-%d')
+                except ValueError:
+                    continue
+
+            if actual_date < six_months_ago or actual_date > to_date:
+                continue
+
+            key = (quarter, year)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            results.append({
+                'date':     actual_date,
+                'quarter':  quarter,
+                'year':     year,
+                'actual':   item.get('actual'),
+                'estimate': item.get('estimate'),
+                'surprise': item.get('surprisePercent'),
+            })
+
+        return json_ok(results)
+    except Exception as e:
+        return json_error(502, str(e))
+
+
+def _targets_fmp(ticker):
+    """FMP /price-target-consensus → target dict the frontend renders.
+    Pass-through translator: fetch the consensus row, map FMP field names to
+    the names the frontend's analyst section reads. No filtering, no
+    derivation, no fallbacks beyond the field-name aliases FMP itself uses
+    inconsistently across tiers (targetConsensus vs targetMean, etc.)."""
+    raw = _fmp_get('/price-target-consensus', symbol=ticker)
+    obj = _first(raw)
+    if not obj:
+        return json_ok({})
+    return json_ok({
+        'targetMean':       obj.get('targetConsensus')   or obj.get('targetMean'),
+        'targetHigh':       obj.get('targetHigh'),
+        'targetLow':        obj.get('targetLow'),
+        'targetMedian':     obj.get('targetMedian'),
+        'numberOfAnalysts': obj.get('numberOfAnalysts')  or obj.get('analystCount'),
+    })
+
+
+def _institutional_fmp(ticker):
+    """Build the institutional response the frontend renderer expects from FMP's
+    institutional-ownership endpoints. The two-bucket shape (`yahoo` /
+    `nasdaq`) is purely a naming convention preserved for the frontend's parser:
+      • `yahoo` bucket  → aggregate ownership % + Top 10 Buys/Sells holder list
+      • `nasdaq` bucket → flat row list used for Institutional Flow share aggregates
+    """
+    out = {'yahoo': None, 'nasdaq': None}
+
+    # FMP's `symbol-positions-summary` requires both year AND quarter. 13F
+    # filings lag ~45 days after quarter end, so the most-recent reliable
+    # period is "the quarter BEFORE the current one". Try that, then walk
+    # one quarter back twice in case filings aren't in yet.
+    def _prior_quarters(n=3):
+        """Yield (year, quarter) tuples starting from the most recent
+        completed quarter, walking backward."""
+        today  = datetime.utcnow()
+        curr_q = (today.month - 1) // 3 + 1
+        y, q = (today.year, curr_q - 1) if curr_q > 1 else (today.year - 1, 4)
+        for _ in range(n):
+            yield y, q
+            if q == 1: y, q = y - 1, 4
+            else:      q -= 1
+
+    summary = None
+    for y, q in _prior_quarters():
+        summary = _fmp_get('/institutional-ownership/symbol-positions-summary',
+                           symbol=ticker, year=y, quarter=q)
+        if summary:
+            break
+
+    # Per-symbol holders list with deltas vs the prior quarter. FMP calls this
+    # the "Filings Extract With Analytics By Holder API". Walk back through
+    # quarters the same way as the summary to find one with data.
+    holders = None
+    for y, q in _prior_quarters():
+        holders = _fmp_get('/institutional-ownership/extract-analytics/holder',
+                           symbol=ticker, year=y, quarter=q, page=0, limit=100)
+        if holders:
+            break
+
+    # Pull institutional ownership % and holder count.
+    # IMPORTANT field semantics (per FMP docs):
+    #   • `ownershipPercent`  = percentage (59.2821 means 59.28%) — the % we want
+    #   • `investorsHolding`  = number of institutions holding the stock (4805) — the count
+    # Don't confuse them: an earlier version mistakenly used investorsHolding as
+    # the percentage, which produced "4805%" displays.
+    summary_obj = _first(summary) or {}
+    inst_pct_raw = (summary_obj.get('ownershipPercent')
+                    or summary_obj.get('institutionalOwnershipPercent')
+                    or summary_obj.get('institutionalOwnership'))
+    inst_cnt = (summary_obj.get('investorsHolding')
+                or summary_obj.get('institutionalHoldersCount')
+                or summary_obj.get('numberOfInstitutionsHolding'))
+    # Convert percentage (e.g. 59.28) → fraction (0.5928) for the Yahoo shape.
+    # Cap at 1.0 in case a tier reports overlapping fund + institutional positions
+    # that aggregate above 100% (a real but display-distorting quirk of 13F data).
+    if inst_pct_raw is None:
+        inst_pct_norm = None
+    elif inst_pct_raw > 1.5:
+        inst_pct_norm = min(inst_pct_raw / 100.0, 1.0)
+    else:
+        inst_pct_norm = min(float(inst_pct_raw), 1.0)
+
+    # Translate FMP holder rows → Yahoo's institutionOwnership shape so the
+    # Top 10 Buys / Sells panel can render. The frontend computes per-holder
+    # share changes from `position.raw * pctChange.raw / (1 + pctChange.raw)`,
+    # so we need to provide both fields in fractional form (0.05 = +5%).
+    inst_ownership_list = []
+    if isinstance(holders, list):
+        for h in holders[:100]:
+            if not isinstance(h, dict): continue
+            pos = int(h.get('sharesNumber') or 0)
+            if not pos: continue
+            # FMP gives percentage points (e.g. -0.2831 = -0.28%); convert to fraction.
+            pct_chg_raw = h.get('changeInSharesNumberPercentage')
+            pct_chg = (pct_chg_raw / 100.0) if pct_chg_raw is not None else 0.0
+            pct_held_raw = h.get('ownership')
+            pct_held = (pct_held_raw / 100.0) if pct_held_raw is not None else 0.0
+            inst_ownership_list.append({
+                'organization':  h.get('investorName') or h.get('name', ''),
+                'position':      {'raw': pos},
+                'pctHeld':       {'raw': pct_held},
+                'pctChange':     {'raw': pct_chg},
+                'reportDate':    {'fmt': h.get('filingDate') or h.get('date', '')},
+            })
+
+    # Yahoo-shaped breakdown.
+    out['yahoo'] = {'quoteSummary': {'result': [{
+        'majorHoldersBreakdown': {
+            'insidersPercentHeld':            {'raw': 0},
+            'institutionsPercentHeld':        {'raw': inst_pct_norm if inst_pct_norm is not None else 0},
+            'institutionsFloatPercentHeld':   {'raw': inst_pct_norm if inst_pct_norm is not None else 0},
+            'institutionsCount':              {'raw': inst_cnt or 0},
+        },
+        'institutionOwnership': {'ownershipList': inst_ownership_list},
+        'fundOwnership':        {'ownershipList': []},
+    }]}}
+
+    # Nasdaq-shaped holder rows from FMP's extract-analytics/holder endpoint.
+    if isinstance(holders, list) and holders:
+        rows = []
+        for h in holders[:100]:
+            if not isinstance(h, dict): continue
+            rows.append({
+                'ownerName':     h.get('investorName') or h.get('name', ''),
+                'sharesHeld':    int(h.get('sharesNumber')         or 0),
+                'sharesChange':  int(h.get('changeInSharesNumber') or 0),
+                'date':          h.get('filingDate') or h.get('date') or '',
+                'marketValue':   h.get('marketValue') or 0,
+                # Bonus fields FMP provides — useful if you want to surface them later.
+                'changeInSharesPercent': h.get('changeInSharesNumberPercentage'),
+                'ownershipPercent':      h.get('ownership'),
+                'isNew':                 h.get('isNew', False),
+                'isSoldOut':             h.get('isSoldOut', False),
+            })
+        out['nasdaq'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
+
+    return json_ok(out)

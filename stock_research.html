@@ -1360,6 +1360,18 @@
             justify-content: space-between;
             align-items: center;
         }
+        /* "+ Add Trade" modal form fields. Shared label + input look; each
+           label is a vertical stack of (caption, input) — see the modal HTML. */
+        .qat-label    { display: flex; flex-direction: column; gap: 5px; }
+        .qat-lbl-text { font-size: 11px; font-weight: 700; text-transform: uppercase;
+                        letter-spacing: 0.07em; color: var(--muted); }
+        .qat-input    {
+            background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+            color: var(--text); padding: 8px 10px; font-size: 13px; font-family: inherit;
+            outline: none; color-scheme: dark; width: 100%; box-sizing: border-box;
+            transition: border-color .12s;
+        }
+        .qat-input:focus { border-color: var(--blue); }
 
         /* ── Split layout ── */
         .tt-split {
@@ -1431,10 +1443,12 @@
             overflow-y: auto;
             padding: 16px 24px 24px;
         }
-        /* Both panes: suppress the horizontal scrollbar at the bottom — when
-           tables run wider than the pane we'd rather content clip than scroll. */
+        /* Both panes: allow a horizontal scrollbar when the table is wider
+           than the pane (e.g., the user has zoomed in and columns no longer
+           fit). Without this, the rightmost columns — Actions buttons, P&L
+           cells — would clip and disappear off the right edge. */
         #ttActiveBody,
-        #ttClosedBody { overflow-x: hidden; }
+        #ttClosedBody { overflow-x: auto; }
         .tt-vdivider {
             width: 1px;
             background: var(--border);
@@ -1472,6 +1486,19 @@
         }
         .tt-table tr:last-child td { border-bottom: none; }
         .tt-table tr:hover td { background: var(--surface); }
+        .tt-table th.sortable {
+            cursor: pointer;
+            user-select: none;
+            transition: color 0.15s;
+        }
+        .tt-table th.sortable:hover { color: var(--text); }
+        .tt-table th .sort-arrow {
+            display: inline-block;
+            margin-left: 4px;
+            color: #58a6ff;
+            font-size: 11px;
+            font-weight: 700;
+        }
 
         .tt-ticker {
             font-size: 15px;
@@ -1970,6 +1997,7 @@
     <div class="tt-topbar">
         <button class="btn-ghost" onclick="hideTrackedTrades()">← Back</button>
         <div class="tt-title">Tracked Trades</div>
+        <button class="btn" style="border:1px solid transparent"                  onclick="openQuickAddTrade()">+ Add Trade</button>
         <button class="btn" style="margin-left:auto;border:1px solid transparent" onclick="analyzeCurrentFolder()">Analyze Strategy</button>
         <button class="btn" style="border:1px solid transparent"                  onclick="showCurrentFolderHistory()">Analysis History</button>
         <button class="btn" style="border:1px solid transparent"                  onclick="openAISuggestions()">AI Suggestions</button>
@@ -2066,6 +2094,99 @@
     </div>
 </div>
 
+<!-- Quick "+ Add Trade" modal (no chart, no drag — type-only flow).
+     No click-off-to-close — clicking the dimmed backdrop is a frequent
+     accident with form modals where the user has typed multiple fields.
+     Use Cancel or Esc to leave instead (Esc wired up in openQuickAddTrade). -->
+<div id="quickAddTradeModal" class="modal-overlay">
+    <div class="modal-card" style="max-width:560px">
+        <div class="modal-title">Add Trade</div>
+        <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:12px">
+            <label class="qat-label">
+                <span class="qat-lbl-text">Folder</span>
+                <select id="qatFolder" class="qat-input"></select>
+            </label>
+            <div style="display:flex;gap:10px">
+                <label class="qat-label" style="flex:1.1">
+                    <span class="qat-lbl-text">Ticker</span>
+                    <input id="qatTicker" type="text" class="qat-input" placeholder="AAPL"
+                           autocomplete="off" maxlength="10"
+                           style="text-transform:uppercase"
+                           oninput="this.value=this.value.toUpperCase()">
+                </label>
+                <label class="qat-label" style="flex:1" title="The maximum percentage of your portfolio you're willing to lose if your stop loss is hit. Used to compute your position size.">
+                    <span class="qat-lbl-text">Portfolio Risk %</span>
+                    <input id="qatMaxRisk" type="number" step="0.1" min="0" class="qat-input" placeholder="1" oninput="_updateQatPositionPreview()">
+                </label>
+            </div>
+            <!-- Live readout of the computed position size. Reacts to Entry, SL,
+                 and Portfolio Risk % changes. Hidden until all three are valid. -->
+            <div id="qatPositionPreview" style="display:none;font-size:12px;color:var(--muted);margin-top:-6px;padding-left:2px">
+                Position size: <span id="qatPositionPreviewValue" style="color:var(--text);font-weight:600"></span>
+            </div>
+            <div style="display:flex;gap:10px">
+                <label class="qat-label" style="flex:1">
+                    <span class="qat-lbl-text" style="color:#58a6ff">Entry</span>
+                    <input id="qatEntry" type="number" step="0.01" min="0" class="qat-input" oninput="_updateQatPositionPreview()">
+                </label>
+                <label class="qat-label" style="flex:1">
+                    <span class="qat-lbl-text" style="color:#3fb950">Take Profit</span>
+                    <input id="qatTp" type="number" step="0.01" min="0" class="qat-input" oninput="_updateQatReasonLabels()">
+                </label>
+                <label class="qat-label" style="flex:1">
+                    <span class="qat-lbl-text" style="color:#f85149">Stop Loss</span>
+                    <input id="qatSl" type="number" step="0.01" min="0" class="qat-input" oninput="_updateQatPositionPreview();_updateQatReasonLabels()">
+                </label>
+            </div>
+            <label class="qat-label">
+                <span class="qat-lbl-text">Entry Date</span>
+                <input id="qatEntryDate" type="date" class="qat-input" onchange="_snapQatDateToWeekday(this)">
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer">
+                <input id="qatClosed" type="checkbox" onchange="_onQatClosedToggle()">
+                <span>Mark trade as already closed</span>
+            </label>
+            <div id="qatClosedFields" style="display:none;flex-direction:column;gap:10px;padding-left:24px">
+                <label class="qat-label">
+                    <span class="qat-lbl-text">Close Date</span>
+                    <input id="qatClosedDate" type="date" class="qat-input" onchange="_snapQatDateToWeekday(this)">
+                </label>
+                <!-- "Closed at" radio group — mirrors the existing Close Trade
+                     modal so a backfilled trade can be tagged as auto-closed
+                     at TP/SL, or recorded with any other exit price. -->
+                <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+                    <div class="qat-lbl-text" style="margin-bottom:8px">Closed at</div>
+                    <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:#3fb950;cursor:pointer;padding:3px 0">
+                        <input type="radio" name="qatReason" value="tp" onchange="_onQatReasonChange()">
+                        <span>Take Profit price <span id="qatReasonTpPrice" style="color:var(--muted);font-weight:400">—</span></span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:#f85149;cursor:pointer;padding:3px 0">
+                        <input type="radio" name="qatReason" value="sl" onchange="_onQatReasonChange()">
+                        <span>Stop Loss price <span id="qatReasonSlPrice" style="color:var(--muted);font-weight:400">—</span></span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;padding:3px 0">
+                        <input type="radio" name="qatReason" value="other" checked onchange="_onQatReasonChange()">
+                        <span>Other close price</span>
+                    </label>
+                </div>
+                <label class="qat-label" id="qatClosedPriceWrap">
+                    <span class="qat-lbl-text">Close Price</span>
+                    <input id="qatClosedPrice" type="number" step="0.01" min="0" class="qat-input">
+                </label>
+            </div>
+            <label class="qat-label">
+                <span class="qat-lbl-text">Notes <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></span>
+                <textarea id="qatNotes" class="qat-input" rows="2" style="resize:vertical;font-family:inherit"></textarea>
+            </label>
+        </div>
+        <div id="qatError" style="color:#f85149;font-size:12px;margin-bottom:10px;min-height:14px"></div>
+        <div class="modal-actions">
+            <button class="btn-ghost" onclick="cancelQuickAddTrade()">Cancel</button>
+            <button class="btn" onclick="confirmQuickAddTrade()" style="border:1px solid transparent">Save Trade</button>
+        </div>
+    </div>
+</div>
+
 <!-- Full-screen chart page -->
 <div id="chartPage">
     <div class="chart-page-topbar">
@@ -2095,13 +2216,80 @@
 <div class="main" id="main"></div>
 
 <script>
+// ── localStorage namespace ───────────────────────────────────
+// Every persisted client-side value flows through Store. One place to
+// audit / migrate / rename keys, and call sites stay JSON-parse free.
+//
+// Layout:
+//   recent_tickers                  — array, last 8 searched
+//   ss_trades / ss_closed_trades    — trade arrays
+//   ss_folders / ss_current_folder  — strategy-folder list + selection
+//   ss_pnl_mode                     — 'compounded' or 'additive'
+//   ss_strategy_<folderId>          — string (the strategy description)
+//   ss_watchlist_<folderId>         — CSV string of tickers
+//   ss_setups_<folderId>            — JSON cache of last Find-Setups run
+//   ss_last_viewed_<folderId>       — ISO timestamp (closed-trade badge)
+const Store = {
+    // Tickers
+    getRecentTickers() {
+        try { return JSON.parse(localStorage.getItem('recent_tickers') || '[]'); }
+        catch { return []; }
+    },
+    saveRecentTickers(list)    { localStorage.setItem('recent_tickers', JSON.stringify(list)); },
+
+    // Trades
+    getActiveTrades() {
+        try { return JSON.parse(localStorage.getItem('ss_trades') || '[]'); }
+        catch { return []; }
+    },
+    saveActiveTrades(list)     { localStorage.setItem('ss_trades', JSON.stringify(list)); },
+
+    getClosedTrades() {
+        try { return JSON.parse(localStorage.getItem('ss_closed_trades') || '[]'); }
+        catch { return []; }
+    },
+    saveClosedTrades(list)     { localStorage.setItem('ss_closed_trades', JSON.stringify(list)); },
+
+    // Folders
+    getFolders() {
+        try { return JSON.parse(localStorage.getItem('ss_folders') || 'null'); }
+        catch { return null; }
+    },
+    saveFolders(list)          { localStorage.setItem('ss_folders', JSON.stringify(list)); },
+
+    getCurrentFolderId()       { return localStorage.getItem('ss_current_folder'); },
+    saveCurrentFolderId(id)    { localStorage.setItem('ss_current_folder', id); },
+
+    // P&L display mode
+    getPnlMode()               { return localStorage.getItem('ss_pnl_mode'); },
+    savePnlMode(mode)          { localStorage.setItem('ss_pnl_mode', mode); },
+
+    // Per-folder data
+    getStrategy(folderId)      { return localStorage.getItem(`ss_strategy_${folderId}`) || ''; },
+    saveStrategy(folderId, t)  { localStorage.setItem(`ss_strategy_${folderId}`, t); },
+
+    getWatchlist(folderId)     { return localStorage.getItem(`ss_watchlist_${folderId}`) || ''; },
+    saveWatchlist(folderId, csv){ localStorage.setItem(`ss_watchlist_${folderId}`, csv); },
+
+    getSetups(folderId) {
+        try { return JSON.parse(localStorage.getItem(`ss_setups_${folderId}`) || 'null'); }
+        catch { return null; }
+    },
+    saveSetups(folderId, obj)  { localStorage.setItem(`ss_setups_${folderId}`, JSON.stringify(obj)); },
+    clearSetups(folderId)      { localStorage.removeItem(`ss_setups_${folderId}`); },
+
+    getLastViewed(folderId)    { return localStorage.getItem(`ss_last_viewed_${folderId}`); },
+    saveLastViewed(folderId, iso){ localStorage.setItem(`ss_last_viewed_${folderId}`, iso); },
+};
+
+
 // ── Init ─────────────────────────────────────────────────────
 function getRecentTickers() {
-    try { return JSON.parse(localStorage.getItem('recent_tickers') || '[]'); } catch { return []; }
+    return Store.getRecentTickers();
 }
 function saveRecentTicker(ticker) {
     const list = [ticker, ...getRecentTickers().filter(t => t !== ticker)].slice(0, 8);
-    localStorage.setItem('recent_tickers', JSON.stringify(list));
+    Store.saveRecentTickers(list);
 }
 
 function renderWelcome() {
@@ -2185,7 +2373,7 @@ function _showAutoCloseToast(ticker, reason, price) {
 
 // ── Auto-close polling ────────────────────────────────────────
 async function _autoCheckTrades() {
-    let trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    let trades = Store.getActiveTrades();
     if (!trades.length) { _stopAutoCheck(); return; }
 
     // Fetch fresh prices for every tracked ticker
@@ -2198,8 +2386,8 @@ async function _autoCheckTrades() {
     }));
 
     // Re-read in case a concurrent action changed storage
-    trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
-    const closed    = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    trades = Store.getActiveTrades();
+    const closed    = Store.getClosedTrades();
     const remaining = [];
     let   anyHit    = false;
 
@@ -2211,13 +2399,21 @@ async function _autoCheckTrades() {
             else if (price <= t.sl) reason = 'sl';
         }
         if (reason) {
+            // Close AT the trader's set TP/SL — not at the spot price that
+            // triggered the cross. This matches the manual "Close at Take
+            // Profit / Stop Loss" flow (see closeTrackedTrade) and gives the
+            // trader the deterministic exit price they intended when they
+            // dragged the line. Without this, a gap-up to $103 with TP set
+            // at $100 would record a close at $103, making the saved TP/SL
+            // values look wrong even though they were saved correctly.
+            const closedPrice = reason === 'tp' ? t.tp : t.sl;
             closed.unshift({
                 ...t,
                 closedAt:        _toDateOnlyISO(new Date()),
-                closedPrice:     price,
+                closedPrice,
                 autoCloseReason: reason,
             });
-            _showAutoCloseToast(t.ticker, reason, price);
+            _showAutoCloseToast(t.ticker, reason, closedPrice);
             anyHit = true;
         } else {
             remaining.push(t);
@@ -2225,8 +2421,8 @@ async function _autoCheckTrades() {
     }
 
     if (anyHit) {
-        localStorage.setItem('ss_trades',        JSON.stringify(remaining));
-        localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+        Store.saveActiveTrades(remaining);
+        Store.saveClosedTrades(closed);
         if (document.getElementById('trackTradesPage')?.classList.contains('active')) {
             renderTrackedTradesTable();
         }
@@ -2236,7 +2432,7 @@ async function _autoCheckTrades() {
 
 function _startAutoCheck() {
     if (_ttAutoCloseTimer) return;                                    // already running
-    if (!JSON.parse(localStorage.getItem('ss_trades') || '[]').length) return; // nothing to watch
+    if (!Store.getActiveTrades().length) return; // nothing to watch
     _autoCheckTrades();                                               // run immediately
     _ttAutoCloseTimer = setInterval(_autoCheckTrades, 60_000);       // then every 60 s
 }
@@ -2250,25 +2446,24 @@ function _stopAutoCheck() {
 const DEFAULT_FOLDER_ID = 'default';
 
 function _getFolders() {
-    let folders = null;
-    try { folders = JSON.parse(localStorage.getItem('ss_folders') || 'null'); } catch (_) {}
+    let folders = Store.getFolders();
     if (!Array.isArray(folders) || !folders.length) {
         folders = [{ id: DEFAULT_FOLDER_ID, name: 'Trading Strategy #1' }];
-        localStorage.setItem('ss_folders', JSON.stringify(folders));
+        Store.saveFolders(folders);
     }
     return folders;
 }
 
-function _saveFolders(f) { localStorage.setItem('ss_folders', JSON.stringify(f)); }
+function _saveFolders(f) { Store.saveFolders(f); }
 
 function _getCurrentFolderId() {
     const folders = _getFolders();
-    const stored  = localStorage.getItem('ss_current_folder');
+    const stored  = Store.getCurrentFolderId();
     return folders.some(f => f.id === stored) ? stored : folders[0].id;
 }
 
 function _setCurrentFolderId(id) {
-    localStorage.setItem('ss_current_folder', id);
+    Store.saveCurrentFolderId(id);
 }
 
 function createFolder() {
@@ -2305,10 +2500,8 @@ function deleteFolder(id, evt) {
     const reassign = list => list.map(t =>
         (t.folderId || DEFAULT_FOLDER_ID) === id ? { ...t, folderId: fallback.id } : t
     );
-    localStorage.setItem('ss_trades',
-        JSON.stringify(reassign(JSON.parse(localStorage.getItem('ss_trades') || '[]'))));
-    localStorage.setItem('ss_closed_trades',
-        JSON.stringify(reassign(JSON.parse(localStorage.getItem('ss_closed_trades') || '[]'))));
+    Store.saveActiveTrades(reassign(Store.getActiveTrades()));
+    Store.saveClosedTrades(reassign(Store.getClosedTrades()));
 
     _saveFolders(folders.filter(f => f.id !== id));
     if (_getCurrentFolderId() === id) _setCurrentFolderId(fallback.id);
@@ -2374,9 +2567,9 @@ function confirmFolderPicker(folderId) {
         return;
     }
     _pendingTrade.folderId = folderId;
-    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const trades = Store.getActiveTrades();
     trades.unshift(_pendingTrade);
-    localStorage.setItem('ss_trades', JSON.stringify(trades));
+    Store.saveActiveTrades(trades);
     _pendingTrade = null;
     document.getElementById('folderPickerModal').classList.remove('active');
 
@@ -2403,8 +2596,243 @@ function createFolderFromPicker() {
     confirmFolderPicker(newFolder.id);
 }
 
+// ── Quick "+ Add Trade" modal ─────────────────────────────────
+// A typed-only flow for backfilling trades — no chart, no drag. Lives next to
+// the chart-based trackTrade flow but writes the SAME trade-object shape, so
+// downstream analyze / auto-close / View Trade all work without special-casing.
+function openQuickAddTrade() {
+    const folders = _getFolders();
+    if (!folders.length) { alert('Create a folder first.'); return; }
+
+    // Folder dropdown: every folder, current selection pre-chosen.
+    const curId = _getCurrentFolderId();
+    document.getElementById('qatFolder').innerHTML = folders.map(f =>
+        `<option value="${escHtml(f.id)}" ${f.id === curId ? 'selected' : ''}>${escHtml(f.name)}</option>`
+    ).join('');
+
+    // Reset all inputs; both date fields default to today below.
+    ['qatTicker','qatEntry','qatTp','qatSl','qatMaxRisk',
+     'qatNotes','qatClosedPrice'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = '';
+    });
+    // Default both Entry Date and Close Date to today, snapped back to Friday
+    // if today is Sat/Sun so neither field ever opens to a weekend (no-trade-day) value.
+    const today = new Date();
+    const dow   = today.getDay();
+    if (dow === 0)      today.setDate(today.getDate() - 2);   // Sun → Fri
+    else if (dow === 6) today.setDate(today.getDate() - 1);   // Sat → Fri
+    const pad = (n) => String(n).padStart(2, '0');
+    const todayLocalIso = `${today.getFullYear()}-${pad(today.getMonth()+1)}-${pad(today.getDate())}`;
+    document.getElementById('qatEntryDate').value  = todayLocalIso;
+    document.getElementById('qatClosedDate').value = todayLocalIso;
+    document.getElementById('qatClosed').checked  = false;
+    // Default the close-reason back to "other" so a previous TP/SL pick
+    // doesn't quietly carry over to the next trade.
+    const otherRadio = document.querySelector('input[name="qatReason"][value="other"]');
+    if (otherRadio) otherRadio.checked = true;
+    _onQatClosedToggle();
+    _onQatReasonChange();
+    _updateQatReasonLabels();
+    document.getElementById('qatError').textContent = '';
+    _updateQatPositionPreview();
+
+    document.getElementById('quickAddTradeModal').classList.add('active');
+    setTimeout(() => document.getElementById('qatTicker').focus(), 0);
+    // Esc-to-close is handled by the single global _onGlobalEscape listener
+    // wired up near the bottom of this script — no per-modal listener needed.
+}
+
+function cancelQuickAddTrade() {
+    document.getElementById('quickAddTradeModal').classList.remove('active');
+}
+
+// Snap weekend selections back to the prior Friday. Markets are closed
+// Sat/Sun, so a trade can't open or close on those days; this just
+// silently corrects the picked value so the user can't pick an impossible
+// date no matter how the OS date picker behaves. Triggered onchange so
+// the snap happens the moment the user closes the picker.
+function _snapQatDateToWeekday(inputEl) {
+    const v = inputEl.value;                      // 'YYYY-MM-DD' or empty
+    if (!v) return;
+    const [y, m, d] = v.split('-').map(Number);
+    if (!y || !m || !d) return;
+    const date = new Date(y, m - 1, d);           // local-time Date
+    const day  = date.getDay();                   // 0 = Sun, 6 = Sat
+    if (day === 0)      date.setDate(date.getDate() - 2);   // Sun → Fri
+    else if (day === 6) date.setDate(date.getDate() - 1);   // Sat → Fri
+    else return;
+    const pad = (n) => String(n).padStart(2, '0');
+    inputEl.value = `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+}
+
+function _onQatClosedToggle() {
+    const checked = document.getElementById('qatClosed').checked;
+    document.getElementById('qatClosedFields').style.display = checked ? 'flex' : 'none';
+}
+
+// Reflect the current TP / SL inputs into the "Closed at" radio labels so
+// the user sees the actual price they'd be closing at before they pick.
+function _updateQatReasonLabels() {
+    const tp = parseFloat(document.getElementById('qatTp').value);
+    const sl = parseFloat(document.getElementById('qatSl').value);
+    document.getElementById('qatReasonTpPrice').textContent =
+        Number.isFinite(tp) && tp > 0 ? `($${tp.toFixed(2)})` : '—';
+    document.getElementById('qatReasonSlPrice').textContent =
+        Number.isFinite(sl) && sl > 0 ? `($${sl.toFixed(2)})` : '—';
+}
+
+// Show / hide the "Other Close Price" input based on the picked reason.
+// When TP or SL is picked, the close price is derived from the form's
+// tp/sl values at save time — no separate input needed.
+function _onQatReasonChange() {
+    const reason  = (document.querySelector('input[name="qatReason"]:checked') || {}).value || 'other';
+    const wrap    = document.getElementById('qatClosedPriceWrap');
+    if (wrap) wrap.style.display = reason === 'other' ? '' : 'none';
+}
+
+// Live readout of the computed position size, derived from the same formula
+// the chart-based flow uses:  portfolioPct = maxRisk × entry / (entry − sl).
+// Hidden unless entry, SL, and Portfolio Risk % are all valid and sl < entry.
+function _updateQatPositionPreview() {
+    const entry   = parseFloat(document.getElementById('qatEntry').value);
+    const sl      = parseFloat(document.getElementById('qatSl').value);
+    const maxRisk = parseFloat(document.getElementById('qatMaxRisk').value);
+    const wrap    = document.getElementById('qatPositionPreview');
+    const out     = document.getElementById('qatPositionPreviewValue');
+    if (!Number.isFinite(entry) || !Number.isFinite(sl) || !Number.isFinite(maxRisk)
+        || entry <= 0 || sl <= 0 || maxRisk <= 0 || sl >= entry) {
+        wrap.style.display = 'none';
+        return;
+    }
+    const portPct = Math.min((maxRisk * entry) / (entry - sl), 100);
+    out.textContent  = `${portPct.toFixed(2)}% of portfolio`;
+    out.style.color  = portPct >= 100 ? '#f85149' : 'var(--text)';
+    // Append a tail note when we hit the cap so the user knows their stop is
+    // wider than their risk budget supports without capping.
+    out.textContent += portPct >= 100 ? '  (capped — SL is wider than your risk budget allows)' : '';
+    wrap.style.display = 'block';
+}
+
+function confirmQuickAddTrade() {
+    const $val = (id) => (document.getElementById(id).value || '').trim();
+    const err  = (m)  => { document.getElementById('qatError').textContent = m; };
+    err('');
+
+    // ── Parse + validate ───────────────────────────────────────
+    const folderId   = $val('qatFolder');
+    const ticker     = $val('qatTicker').toUpperCase();
+    const entry      = parseFloat($val('qatEntry'));
+    const tp         = parseFloat($val('qatTp'));
+    const sl         = parseFloat($val('qatSl'));
+    const maxRisk    = parseFloat($val('qatMaxRisk'));
+    const notes      = $val('qatNotes');
+    const entryDate  = $val('qatEntryDate');
+    const isClosed   = document.getElementById('qatClosed').checked;
+    const closedDate = $val('qatClosedDate');
+    const closedPx   = parseFloat($val('qatClosedPrice'));
+
+    if (!folderId)                                       return err('Pick a folder.');
+    if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(ticker))         return err('Ticker must be 1–10 chars, uppercase letters/digits/.-');
+    if (!Number.isFinite(entry) || entry <= 0)           return err('Entry price must be a positive number.');
+    if (!Number.isFinite(tp)    || tp    <= 0)           return err('Take Profit must be a positive number.');
+    if (!Number.isFinite(sl)    || sl    <= 0)           return err('Stop Loss must be a positive number.');
+    if (!(sl < entry && entry < tp))                     return err('Prices must satisfy: SL < Entry < TP.');
+    if (!Number.isFinite(maxRisk) || maxRisk <= 0)       return err('Portfolio Risk % is required and must be a positive number.');
+    if (!entryDate)                                      return err('Entry date is required.');
+
+    let closedAt = null, closedPrice = null, autoCloseReason = null;
+    if (isClosed) {
+        if (!closedDate)            return err('Close date is required when marking the trade closed.');
+        if (closedDate < entryDate) return err('Close date cannot be before the entry date.');
+
+        // Three exit reasons — matching the Close Trade modal's tagging:
+        //   tp / sl  → autoCloseReason set, close price pulled from the form's
+        //              TP / SL inputs (already validated above)
+        //   other    → close price comes from the standalone input, no tag
+        const reason = (document.querySelector('input[name="qatReason"]:checked') || {}).value || 'other';
+        if (reason === 'tp') {
+            closedPrice     = tp;
+            autoCloseReason = 'tp';
+        } else if (reason === 'sl') {
+            closedPrice     = sl;
+            autoCloseReason = 'sl';
+        } else {
+            if (!Number.isFinite(closedPx) || closedPx <= 0)
+                return err('Close price must be a positive number.');
+            closedPrice = closedPx;
+        }
+        closedAt = `${closedDate}T00:00:00.000Z`;
+    }
+
+    // ── Derive position size from Portfolio Risk %. ────────────
+    // Identical formula to the Visualize Trade flow (search _vtMaxRisk):
+    //   portfolioPct = maxRisk × entry / (entry − sl)
+    // Capped at 100% so a tight stop on a wide-risk setting can't request
+    // more than the whole portfolio. priceDiff is guaranteed > 0 because
+    // SL < entry was validated above; maxRisk is required and validated > 0.
+    const portPct = Math.min((maxRisk * entry) / (entry - sl), 100);
+
+    // ── Build the trade object — same shape as the chart-based flow ──
+    // (see trackTrade() in the Visualize Trade page for the original.)
+    const reward = ((tp - entry) / entry) * 100;
+    const risk   = ((entry - sl) / entry) * 100;
+    const trade  = {
+        id:           Date.now(),
+        savedAt:      `${entryDate}T00:00:00.000Z`,
+        ticker,
+        tp, entry, sl,
+        currentPrice: null,
+        reward, risk,
+        rr:           risk > 0 ? reward / risk : null,
+        maxRisk,
+        portfolioPct: portPct,
+        notes,
+        folderId,
+    };
+
+    // ── Persist to the right list ─────────────────────────────
+    if (isClosed) {
+        const closedTrade = {
+            ...trade,
+            closedAt,
+            closedPrice,
+            // Only attach autoCloseReason when it's actually a TP/SL exit —
+            // an absent field on "other" matches the shape the auto-close
+            // polling produces for manual closes, so downstream code (badges,
+            // "What you missed" popup) treats it uniformly.
+            ...(autoCloseReason ? { autoCloseReason } : {}),
+        };
+        const closedList  = Store.getClosedTrades();
+        closedList.unshift(closedTrade);
+        Store.saveClosedTrades(closedList);
+    } else {
+        const activeList = Store.getActiveTrades();
+        activeList.unshift(trade);
+        Store.saveActiveTrades(activeList);
+        _startAutoCheck();   // start polling if it wasn't already
+    }
+
+    // ── Close modal + re-render so the user sees their new trade ──
+    document.getElementById('quickAddTradeModal').classList.remove('active');
+
+    // Hop to the target folder if it isn't already selected — without this
+    // the new trade would silently land in a folder the user can't see.
+    if (folderId !== _getCurrentFolderId()) {
+        _setCurrentFolderId(folderId);
+        renderFolderBar();
+    }
+    renderTrackedTradesTable();
+
+    // Reuse the existing "trade saved" flash so this matches the chart flow.
+    const flash = document.getElementById('ttFlash');
+    if (flash) {
+        flash.classList.add('show');
+        setTimeout(() => flash.classList.remove('show'), 1800);
+    }
+}
+
 async function _fetchLivePrices() {
-    const trades  = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const trades  = Store.getActiveTrades();
     const tickers = [...new Set(trades.map(t => t.ticker))];
     await Promise.all(tickers.map(async ticker => {
         try {
@@ -2418,23 +2846,23 @@ async function _fetchLivePrices() {
 let _vwChartInstance = null;
 
 function _findTradeById(id) {
-    const active = JSON.parse(localStorage.getItem('ss_trades')        || '[]');
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const active = Store.getActiveTrades();
+    const closed = Store.getClosedTrades();
     return active.find(t => t.id === id) || closed.find(t => t.id === id) || null;
 }
 
 // Persist freeform notes onto a trade in either the active or closed list.
 // Returns true if the trade was found and updated.
 function _saveTradeNotes(id, notes) {
-    const updateInKey = (storageKey) => {
-        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
-        const idx  = list.findIndex(t => t.id === id);
+    const updateInList = (list, save) => {
+        const idx = list.findIndex(t => t.id === id);
         if (idx === -1) return false;
         list[idx].notes = notes;
-        localStorage.setItem(storageKey, JSON.stringify(list));
+        save(list);
         return true;
     };
-    return updateInKey('ss_trades') || updateInKey('ss_closed_trades');
+    return updateInList(Store.getActiveTrades(), Store.saveActiveTrades)
+        || updateInList(Store.getClosedTrades(), Store.saveClosedTrades);
 }
 
 function _fmtMoney(n)   { return n != null ? '$' + Number(n).toFixed(2) : '—'; }
@@ -2665,10 +3093,6 @@ function analyzeFromHistoryView() {
 let _aiCurrentFolderId   = null;
 let _aiCurrentFolderName = '';
 
-function _strategyStorageKey(folderId)  { return `ss_strategy_${folderId}`; }
-function _watchlistStorageKey(folderId) { return `ss_watchlist_${folderId}`; }
-function _setupsStorageKey(folderId)    { return `ss_setups_${folderId}`; }
-
 // "YYYY-MM-DD" in the user's local time zone — used to detect day rollover.
 function _localTodayKey() {
     const d   = new Date();
@@ -2677,29 +3101,23 @@ function _localTodayKey() {
 }
 
 function _loadSavedSetups(folderId) {
-    try {
-        const raw = localStorage.getItem(_setupsStorageKey(folderId));
-        if (!raw) return null;
-        const obj = JSON.parse(raw);
-        if (!obj || !obj.data) return null;
-        // Day rolled over → purge and treat as none.
-        if (obj.localDate !== _localTodayKey()) {
-            localStorage.removeItem(_setupsStorageKey(folderId));
-            return null;
-        }
-        return obj;
-    } catch (_) {
+    const obj = Store.getSetups(folderId);
+    if (!obj || !obj.data) return null;
+    // Day rolled over → purge and treat as none.
+    if (obj.localDate !== _localTodayKey()) {
+        Store.clearSetups(folderId);
         return null;
     }
+    return obj;
 }
 
 function _saveSetups(folderId, data) {
     try {
-        localStorage.setItem(_setupsStorageKey(folderId), JSON.stringify({
+        Store.saveSetups(folderId, {
             data:      data,
             savedAt:   new Date().toISOString(),
             localDate: _localTodayKey(),
-        }));
+        });
     } catch (_) {
         // Quota errors etc. — silently skip; cache is a nicety, not critical.
     }
@@ -2722,10 +3140,10 @@ function hideAISuggestions() {
 
 function _renderAISuggestionsHome() {
     const body = document.getElementById('aiBody');
-    const saved = localStorage.getItem(_strategyStorageKey(_aiCurrentFolderId)) || '';
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+    const saved = Store.getStrategy(_aiCurrentFolderId);
+    const closed = Store.getClosedTrades()
         .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
-    const active = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+    const active = Store.getActiveTrades()
         .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
     const total = closed.length + active.length;
 
@@ -2767,8 +3185,11 @@ function _renderAISuggestionsHome() {
 
         <div class="ai-section">
             <div class="ai-section-title">
-                <span>Find Setups (Tier 2) — Your Watchlist</span>
-                <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="findSetupsForCurrentStrategy()">Analyze List</button>
+                <span>Find Setups (Tier 2)</span>
+                <div style="display:flex;gap:8px">
+                    <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="autoScanMarket()" title="Find majority patterns in your watchlist, then screen the US market for similar setups and triage matches">Auto-Scan Market</button>
+                    <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="findSetupsForCurrentStrategy()" title="Triage your manually-entered watchlist">Analyze List</button>
+                </div>
             </div>
             ${saved ? `
                 <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
@@ -2798,7 +3219,7 @@ function _renderAISuggestionsHome() {
 
     // Load saved watchlist into memory and render chips.
     if (saved) {
-        _aiWatchlist = _parseTickerInput(localStorage.getItem(_watchlistStorageKey(_aiCurrentFolderId)) || '');
+        _aiWatchlist = _parseTickerInput(Store.getWatchlist(_aiCurrentFolderId));
         _renderWatchlistChips();
         const inputEl = document.getElementById('aiTickerInput');
         if (inputEl) inputEl.focus();
@@ -2814,8 +3235,8 @@ function _renderAISuggestionsHome() {
 }
 
 // In-memory watchlist for the currently open AI Suggestions session.
-// Mirrored to localStorage[_watchlistStorageKey(folderId)] (comma-separated)
-// every time it changes, so it persists across reloads.
+// Mirrored to Store.saveWatchlist(folderId, …) (comma-separated) every time
+// it changes, so it persists across reloads.
 let _aiWatchlist = [];
 const _TICKER_REGEX = /^[A-Z][A-Z0-9.\-]{0,9}$/;
 
@@ -2833,7 +3254,7 @@ function _parseTickerInput(text) {
 }
 
 function _persistWatchlist() {
-    localStorage.setItem(_watchlistStorageKey(_aiCurrentFolderId), _aiWatchlist.join(','));
+    Store.saveWatchlist(_aiCurrentFolderId, _aiWatchlist.join(','));
     _renderWatchlistChips();
 }
 
@@ -2904,9 +3325,9 @@ function _renderStrategyDescription(text) {
 }
 
 async function generateStrategyDescription() {
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+    const closed = Store.getClosedTrades()
         .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
-    const active = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+    const active = Store.getActiveTrades()
         .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === _aiCurrentFolderId);
     const allTrades = [...closed, ...active];
     if (allTrades.length < 3) return;
@@ -2923,7 +3344,7 @@ async function generateStrategyDescription() {
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const data = await resp.json();
-        localStorage.setItem(_strategyStorageKey(_aiCurrentFolderId), data.description);
+        Store.saveStrategy(_aiCurrentFolderId, data.description);
         _renderAISuggestionsHome();
     } catch (e) {
         body.innerHTML = `<div class="ai-status" style="color:#f85149">Failed: ${e.message}<br><br>
@@ -2936,12 +3357,60 @@ function saveStrategyDescriptionFromEditor() {
     if (!editor) return;
     const text = (editor.value || '').trim();
     if (text.length < 20) return alert('Description is too short.');
-    localStorage.setItem(_strategyStorageKey(_aiCurrentFolderId), text);
+    Store.saveStrategy(_aiCurrentFolderId, text);
     _renderAISuggestionsHome();
 }
 
+// Auto-Scan Market — calls /api/strategy/find-auto which:
+//   1) fetches snapshots for the user's WATCHLIST tickers,
+//   2) derives an FMP screener filter spec from the majority technical
+//      patterns of those snapshots (not from the strategy description),
+//   3) runs that spec against FMP's stock screener,
+//   4) deep-analyses the survivors with the same triage Claude flow that
+//      "Analyze List" uses on a manual watchlist.
+//
+// The watchlist is now REQUIRED. Empty watchlist → inline error, no request.
+async function autoScanMarket() {
+    const description = Store.getStrategy(_aiCurrentFolderId);
+    if (!description) return;
+
+    const tickers = [..._aiWatchlist];
+    if (!tickers.length) {
+        _showTickerError('Add at least one ticker to your watchlist — Auto-Scan derives filters from it.');
+        const input = document.getElementById('aiTickerInput');
+        if (input) input.focus();
+        return;
+    }
+
+    const container = document.getElementById('aiCandidatesContainer');
+    container.innerHTML = `<div class="ai-status">
+        Analyzing your ${tickers.length}-ticker watchlist, finding shared patterns,
+        screening the market for similar setups, and triaging matches…
+        <br><span style="font-size:11px;color:var(--muted)">(~30-90s — parallel snapshot fetches + one Claude triage call)</span>
+    </div>`;
+
+    try {
+        const resp = await fetch('/api/strategy/find-auto', {
+            method:  'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ description, tickers }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        // Reuse the same daily cache as Analyze List, so closing/reopening
+        // preserves the results until tomorrow OR until the next scan.
+        _saveSetups(_aiCurrentFolderId, data);
+        _renderCandidates(data);
+    } catch (e) {
+        container.innerHTML = `<div class="ai-status" style="color:#f85149">Auto-scan failed: ${e.message}</div>`;
+    }
+}
+
 async function findSetupsForCurrentStrategy() {
-    const description = localStorage.getItem(_strategyStorageKey(_aiCurrentFolderId));
+    const description = Store.getStrategy(_aiCurrentFolderId);
     if (!description) return;
     const tickers = [..._aiWatchlist];   // copy for safety
     if (!tickers.length) {
@@ -3011,10 +3480,27 @@ function _renderCandidates(data, savedAt = null) {
 
     const meta = `<div style="font-size:11px;color:var(--muted);margin-bottom:12px">
         Triaged ${data.scanned_count || 0} of ${data.requested || 0} requested ticker${data.requested === 1 ? '' : 's'}
+        ${data.fmp_count ? ` · screener returned ${data.fmp_count} candidates before technical filter` : ''}
         ${data.failed && data.failed.length
             ? ` · ${data.failed.length} failed to fetch: ${data.failed.slice(0, 8).map(escHtml).join(', ')}${data.failed.length > 8 ? '…' : ''}`
             : ''}
+        ${data.message ? `<br><span style="color:#d29922">${escHtml(data.message)}</span>` : ''}
     </div>`;
+
+    // If this was an Auto-Scan run, render a compact filter card so the user
+    // can see WHAT the AI screened the market for. Helps debug "0 candidates"
+    // outcomes and builds trust ("yes, that matches my strategy").
+    const filtersUsedHtml = data.filters_used
+        ? `<div style="font-size:11px;color:var(--muted);margin-bottom:12px;padding:10px 14px;
+                       background:var(--bg);border:1px solid var(--border);border-radius:8px;
+                       border-left:3px solid #58a6ff">
+              <strong style="color:var(--text)">Filters used (auto-generated from strategy):</strong>
+              <br>${Object.entries(data.filters_used)
+                  .filter(([_, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0))
+                  .map(([k, v]) => `<span style="color:var(--text)">${escHtml(k)}</span>: ${Array.isArray(v) ? escHtml(v.join(', ')) : escHtml(String(v))}`)
+                  .join(' · ')}
+           </div>`
+        : '';
 
     if (!buyNow.length && !settingUp.length && !notWorth.length) {
         container.innerHTML = meta + `<div class="ai-empty">
@@ -3123,7 +3609,7 @@ function _renderCandidates(data, savedAt = null) {
             </div>
         </div>`;
 
-    container.innerHTML = staleBanner + meta + buyNowSection + settingUpSection + notWorthSection;
+    container.innerHTML = staleBanner + filtersUsedHtml + meta + buyNowSection + settingUpSection + notWorthSection;
 }
 
 function searchTickerFromAI(ticker) {
@@ -3192,7 +3678,7 @@ function promptRunAnalysis() {
         return;
     }
     const list   = document.getElementById('analyzePickerList');
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const closed = Store.getClosedTrades();
     list.innerHTML = folders.map(f => {
         const count = closed.filter(t => (t.folderId || DEFAULT_FOLDER_ID) === f.id).length;
         const note  = `<span style="color:var(--muted);font-weight:400;margin-left:auto">${count} closed trade${count === 1 ? '' : 's'}</span>`;
@@ -3225,7 +3711,7 @@ async function analyzeCurrentFolder(folderId) {
     folderId   = folderId || _getCurrentFolderId();
     const folder = _getFolders().find(f => f.id === folderId);
     const folderName = folder ? folder.name : 'All Trades';
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+    const closed = Store.getClosedTrades()
         .filter(t => (t.folderId || DEFAULT_FOLDER_ID) === folderId);
 
     document.getElementById('anTitle').textContent = `Strategy Analysis — ${folderName}`;
@@ -3844,6 +4330,116 @@ async function clearAllAnalysisHistory() {
     }
 }
 
+// ── Chart helper: base LightweightCharts instance ────────────
+// All three charts share the same colour scheme, grid, crosshair, and
+// axis-border styling. Callers pass an `overrides` object to set the bits
+// they DO differ on — interaction settings (scroll/zoom/anchoring) and
+// price-scale specifics. Top-level sections are shallow-merged so a caller
+// can override e.g. `timeScale.fixRightEdge` without restating the whole
+// timeScale block.
+function createBaseChart(container, overrides = {}) {
+    const base = {
+        width:  container.clientWidth,
+        height: container.clientHeight,
+        layout: { background: { color: '#0d1117' }, textColor: '#8b949e' },
+        grid: {
+            vertLines: { color: 'rgba(48,54,61,0.5)' },
+            horzLines: { color: 'rgba(48,54,61,0.5)' },
+        },
+        crosshair:       { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '#30363d' },
+        timeScale:       { borderColor: '#30363d', timeVisible: false },
+    };
+    const opts = { ...base, ...overrides };
+    for (const k of ['layout', 'grid', 'crosshair', 'rightPriceScale',
+                     'timeScale', 'handleScale', 'handleScroll', 'kineticScroll']) {
+        if (overrides[k]) opts[k] = { ...(base[k] || {}), ...overrides[k] };
+    }
+    return LightweightCharts.createChart(container, opts);
+}
+
+
+// ── Chart helper: OHLC + Volume hover bar ────────────────────
+// Renders the floating "O / H / L / C / Vol  +1.23%" pill that follows the
+// crosshair on every candlestick chart in the app. Identical visual + behaviour
+// across the 6-month chart, Visualize Trade, and View Trade — extracted here
+// so a tweak (font, color, position) happens in one place.
+//
+//   container  the chart's parent <div> (must be position:relative)
+//   chart      the LightweightCharts.IChartApi instance
+//   series     the candle series whose seriesData we read
+//   data       the enriched data array (must contain { time, close, volume })
+function createOhlcHoverBar(container, chart, series, data) {
+    container.style.position = container.style.position || 'relative';
+
+    const bar = document.createElement('div');
+    bar.style.cssText = [
+        'position:absolute', 'bottom:26px', 'right:10px',
+        'display:none', 'align-items:center', 'gap:14px',
+        'background:rgba(13,17,23,0.45)',
+        'backdrop-filter:blur(4px)',
+        '-webkit-backdrop-filter:blur(4px)',
+        'border:1px solid rgba(48,54,61,0.8)',
+        'border-radius:6px', 'padding:4px 10px',
+        'pointer-events:none', 'z-index:10',
+        'font-size:12px', 'font-variant-numeric:tabular-nums',
+        'white-space:nowrap',
+    ].join(';');
+    container.appendChild(bar);
+
+    const fmt2 = (v) => v == null ? '—' : Number(v).toFixed(2);
+    // Compact volume — 1.23M, 456K, 12.3B — so it doesn't crowd the OHLC line.
+    const fmtVol = (v) => {
+        if (v == null) return '—';
+        const n = Number(v);
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+        return String(Math.round(n));
+    };
+
+    // O(1) lookup from time → index, so we can find the previous bar's close
+    // (for the % change pill) and this bar's volume in one map hit.
+    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
+
+    chart.subscribeCrosshairMove((param) => {
+        if (!param || !param.time || !param.seriesData) {
+            bar.style.display = 'none';
+            return;
+        }
+        const candle = param.seriesData.get(series);
+        if (!candle) { bar.style.display = 'none'; return; }
+
+        const up         = candle.close >= candle.open;
+        const closeColor = up ? '#3fb950' : '#f85149';
+        const volColor   = closeColor;
+
+        const idx       = timeToIdx.get(param.time);
+        const prevClose = (idx != null && idx > 0) ? data[idx - 1].close : null;
+        const volume    = (idx != null) ? data[idx].volume : null;
+
+        let pctHtml = '';
+        if (prevClose != null && prevClose !== 0) {
+            const pct    = (candle.close - prevClose) / prevClose * 100;
+            const sign   = pct >= 0 ? '+' : '';
+            const pctCol = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
+            pctHtml = `<span style="color:${pctCol};margin-left:2px">${sign}${pct.toFixed(2)}%</span>`;
+        }
+
+        bar.innerHTML =
+            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt2(candle.open)}</span>` +
+            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt2(candle.high)}</span>` +
+            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt2(candle.low)}</span>` +
+            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt2(candle.close)}</span>` +
+            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
+            pctHtml;
+        bar.style.display = 'flex';
+    });
+
+    return bar;
+}
+
+
 function _renderViewTradeChart(trade, candles) {
     const { o: opens, h: highs, l: lows, c: closes, t: timestamps, v: volumes } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
@@ -3855,7 +4451,7 @@ function _renderViewTradeChart(trade, candles) {
     })).filter(d => d.open != null && d.high != null && d.low != null && d.close != null);
 
     // ── Trim data to exactly [savedAt − 6 months, closedAt (or now)] ──
-    // Yahoo's candles API only supports a fixed lookback ending at "now", so for
+    // The candles API only supports a fixed lookback ending at "now", so for
     // a closed trade that ended weeks ago we'd otherwise be loading extra
     // post-trade candles. Slice them off here so the chart shows only the
     // trade window plus the 6-month preamble.
@@ -3880,32 +4476,19 @@ function _renderViewTradeChart(trade, candles) {
     container.innerHTML = '';
     container.style.position = 'relative';
 
-    const chart = LightweightCharts.createChart(container, {
-        width:  container.clientWidth,
-        height: container.clientHeight,
-        layout: { background: { color: '#0d1117' }, textColor: '#8b949e' },
-        grid: {
-            vertLines: { color: 'rgba(48,54,61,0.5)' },
-            horzLines: { color: 'rgba(48,54,61,0.5)' },
-        },
-        crosshair:        { mode: LightweightCharts.CrosshairMode.Normal },
-        rightPriceScale:  { borderColor: '#30363d', autoScale: true },
-        timeScale:        { borderColor: '#30363d', timeVisible: false, fixRightEdge: true },
-        // ── Lock the rightmost in-trade candle to the right side. ──
-        //  • No horizontal panning, so the right edge can't drift left.
-        //  • Wheel/pinch still zoom (anchored — see subscribeVisibleLogicalRangeChange below).
+    // Lock the rightmost in-trade candle to the right side:
+    //   • No horizontal panning, so the right edge can't drift left.
+    //   • Wheel/pinch still zoom (anchored — see subscribeVisibleLogicalRangeChange below).
+    //   • Right price-axis drag stretches candles vertically; time-axis drag stays OFF.
+    const chart = createBaseChart(container, {
+        rightPriceScale: { autoScale: true },
+        timeScale:       { fixRightEdge: true },
         handleScroll: {
-            mouseWheel:       false,
-            pressedMouseMove: false,
-            horzTouchDrag:    false,
-            vertTouchDrag:    false,
+            mouseWheel: false, pressedMouseMove: false,
+            horzTouchDrag: false, vertTouchDrag: false,
         },
         handleScale: {
-            mouseWheel:           true,
-            pinch:                true,
-            // Click + drag on the right price axis to stretch / squeeze candlesticks
-            // vertically. The time-axis drag stays OFF so the rightmost-candle anchor
-            // (see subscribeVisibleLogicalRangeChange below) isn't broken.
+            mouseWheel: true, pinch: true,
             axisPressedMouseMove: { time: false, price: true },
             axisDoubleClickReset: false,
         },
@@ -3953,63 +4536,8 @@ function _renderViewTradeChart(trade, candles) {
         }))
     );
 
-    // ── OHLC + Volume hover bar ─────────────────────────────
-    // Bottom-right of the chart, just above the time axis. Hidden until the
-    // user moves the crosshair over a bar.
-    const ohlcBar = document.createElement('div');
-    ohlcBar.style.cssText = [
-        'position:absolute', 'bottom:26px', 'right:10px',
-        'display:none', 'align-items:center', 'gap:14px',
-        'background:rgba(13,17,23,0.45)',
-        'backdrop-filter:blur(4px)',
-        '-webkit-backdrop-filter:blur(4px)',
-        'border:1px solid rgba(48,54,61,0.8)',
-        'border-radius:6px', 'padding:4px 10px',
-        'pointer-events:none', 'z-index:10',
-        'font-size:12px', 'font-variant-numeric:tabular-nums',
-        'white-space:nowrap',
-    ].join(';');
-    container.appendChild(ohlcBar);
-
-    const fmt2   = (v) => v == null ? '—' : Number(v).toFixed(2);
-    const fmtVol = (v) => {
-        if (v == null) return '—';
-        const n = Number(v);
-        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-        return String(Math.round(n));
-    };
-    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
-    chart.subscribeCrosshairMove((param) => {
-        if (!param || !param.time || !param.seriesData) {
-            ohlcBar.style.display = 'none';
-            return;
-        }
-        const bar = param.seriesData.get(series);
-        if (!bar) { ohlcBar.style.display = 'none'; return; }
-        const up         = bar.close >= bar.open;
-        const closeColor = up ? '#3fb950' : '#f85149';
-        const idx        = timeToIdx.get(param.time);
-        const prevClose  = (idx != null && idx > 0) ? data[idx - 1].close : null;
-        const volume     = (idx != null) ? data[idx].volume : null;
-        let pctHtml = '';
-        if (prevClose != null && prevClose !== 0) {
-            const pct    = (bar.close - prevClose) / prevClose * 100;
-            const sign   = pct >= 0 ? '+' : '';
-            const pctCol = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
-            pctHtml = `<span style="color:${pctCol};margin-left:2px">${sign}${pct.toFixed(2)}%</span>`;
-        }
-        const volColor = up ? '#3fb950' : '#f85149';
-        ohlcBar.innerHTML =
-            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt2(bar.open)}</span>` +
-            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt2(bar.high)}</span>` +
-            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt2(bar.low)}</span>` +
-            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt2(bar.close)}</span>` +
-            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
-            pctHtml;
-        ohlcBar.style.display = 'flex';
-    });
+    // OHLC + Volume hover pill (shared helper).
+    createOhlcHoverBar(container, chart, series, data);
 
     // Fixed (non-draggable) reference lines for TP / Entry / SL.
     // For closed trades we also draw (or merge) a "Closed" label:
@@ -4017,10 +4545,19 @@ function _renderViewTradeChart(trade, candles) {
     //     (same green line, so labels sit side-by-side instead of overlapping).
     //   • If closedPrice == SL → same treatment on the SL line (red).
     //   • Otherwise → a separate orange "Closed" price line.
+    //
+    // ── Axis-label translucency ──
+    // The axis price labels can overflow leftward into the candle area when
+    // their text is wider than the price-scale strip. Setting axisLabelColor
+    // to a translucent rgba (vs. the solid `color` used for the line itself)
+    // means the label is still readable but candles behind it are visible
+    // instead of fully blocked. axisLabelTextColor is forced white so the
+    // text contrast stays high against the dimmed background.
     const lineCfg = {
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
+        axisLabelTextColor: '#ffffff',
     };
     const isClosed    = !!trade.closedAt;
     const closedPrice = isClosed ? trade.closedPrice : null;
@@ -4036,14 +4573,15 @@ function _renderViewTradeChart(trade, candles) {
     const tpTitle = closedAtTp ? 'Closed · Take Profit' : 'Take Profit';
     const slTitle = closedAtSl ? 'Closed · Stop Loss'   : 'Stop Loss';
 
-    if (trade.tp    != null) series.createPriceLine({ price: trade.tp,    color: '#3fb950', title: tpTitle, ...lineCfg });
-    if (trade.entry != null) series.createPriceLine({ price: trade.entry, color: '#58a6ff', title: 'Entry', ...lineCfg });
-    if (trade.sl    != null) series.createPriceLine({ price: trade.sl,    color: '#f85149', title: slTitle, ...lineCfg });
+    if (trade.tp    != null) series.createPriceLine({ price: trade.tp,    color: '#3fb950', axisLabelColor: 'rgba(63,185,80,0.55)',  title: tpTitle, ...lineCfg });
+    if (trade.entry != null) series.createPriceLine({ price: trade.entry, color: '#58a6ff', axisLabelColor: 'rgba(88,166,255,0.55)', title: 'Entry', ...lineCfg });
+    if (trade.sl    != null) series.createPriceLine({ price: trade.sl,    color: '#f85149', axisLabelColor: 'rgba(248,81,73,0.55)',  title: slTitle, ...lineCfg });
 
     if (isClosed && closedPrice != null && !closedAtTp && !closedAtSl) {
         series.createPriceLine({
             price: closedPrice,
             color: '#f0883e',
+            axisLabelColor: 'rgba(240,136,62,0.55)',
             title: 'Closed',
             ...lineCfg,
         });
@@ -4287,21 +4825,19 @@ function showTrackedTrades() {
 }
 
 // ── "What you missed" auto-close summary ───────────────────
-// Stored per folder: ISO timestamp of the last time the user viewed it.
-function _lastViewedKey(folderId) { return `ss_last_viewed_${folderId}`; }
-
+// Stored per folder via Store.saveLastViewed: ISO timestamp of the last visit.
 function _checkAndShowAutoCloseSummary(folderId) {
     if (!folderId) return;
-    const lastViewedISO = localStorage.getItem(_lastViewedKey(folderId));
+    const lastViewedISO = Store.getLastViewed(folderId);
     const nowISO = new Date().toISOString();
 
     // First visit ever → no popup, just record the timestamp.
     if (!lastViewedISO) {
-        localStorage.setItem(_lastViewedKey(folderId), nowISO);
+        Store.saveLastViewed(folderId, nowISO);
         return;
     }
 
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const closed = Store.getClosedTrades();
     const newAutoCloses = closed.filter(t =>
         (t.folderId || DEFAULT_FOLDER_ID) === folderId
         && t.autoCloseReason            // only TP/SL auto-closes, not manual closes
@@ -4310,7 +4846,7 @@ function _checkAndShowAutoCloseSummary(folderId) {
     );
 
     // Always advance the timestamp so the same trades don't pop up twice.
-    localStorage.setItem(_lastViewedKey(folderId), nowISO);
+    Store.saveLastViewed(folderId, nowISO);
 
     if (!newAutoCloses.length) return;
 
@@ -4373,7 +4909,7 @@ function hideTrackedTrades() {
     // while the page was open isn't re-popped next time it re-opens.
     const folderId = _getCurrentFolderId();
     if (folderId) {
-        localStorage.setItem(_lastViewedKey(folderId), new Date().toISOString());
+        Store.saveLastViewed(folderId, new Date().toISOString());
     }
     document.getElementById('trackTradesPage').classList.remove('active');
 }
@@ -4389,10 +4925,96 @@ function searchTickerFromTrades(ticker) {
 }
 
 function togglePnlMode() {
-    const current = localStorage.getItem('ss_pnl_mode') === 'compounded';
-    localStorage.setItem('ss_pnl_mode', current ? 'additive' : 'compounded');
+    const current = Store.getPnlMode() === 'compounded';
+    Store.savePnlMode(current ? 'additive' : 'compounded');
     renderTrackedTradesTable();
 }
+
+// ── Tracked Trades column sorting ────────────────────────────
+// Each pane has its own { key, dir } state. Defaults preserve the original
+// "newest first" behavior; clicking a header switches to that column and
+// toggles direction on repeat clicks.
+let _ttSortActive = { key: 'date', dir: 'desc' };
+let _ttSortClosed = { key: 'date', dir: 'desc' };
+
+// Numeric defaults to desc (biggest first); ticker defaults to asc (A→Z).
+const _SORT_DEFAULT_DIR_ASC = new Set(['ticker']);
+
+function _ttSortValue(t, key, pane) {
+    if (key === 'ticker') return (t.ticker || '').toUpperCase();
+    if (key === 'date')   return (pane === 'closed' ? t.closedAt : t.savedAt) || '';
+    if (key === 'rr')           return t.rr;
+    if (key === 'maxRisk')      return t.maxRisk;
+    if (key === 'portfolioPct') return t.portfolioPct;
+    if (key === 'unrealTrade') {
+        const live = _livePrices[t.ticker] ?? t.currentPrice;
+        return (live != null && t.entry != null && t.entry > 0)
+            ? ((live - t.entry) / t.entry) * 100 : null;
+    }
+    if (key === 'unrealAcct') {
+        const live = _livePrices[t.ticker] ?? t.currentPrice;
+        const tp = (live != null && t.entry != null && t.entry > 0)
+            ? ((live - t.entry) / t.entry) * 100 : null;
+        return (tp != null && t.portfolioPct != null) ? (tp * t.portfolioPct) / 100 : null;
+    }
+    if (key === 'tradePnl') {
+        return (t.closedPrice != null && t.entry != null && t.entry > 0)
+            ? ((t.closedPrice - t.entry) / t.entry) * 100 : null;
+    }
+    if (key === 'acctPnl') {
+        const tp = (t.closedPrice != null && t.entry != null && t.entry > 0)
+            ? ((t.closedPrice - t.entry) / t.entry) * 100 : null;
+        return (tp != null && t.portfolioPct != null) ? (tp * t.portfolioPct) / 100 : null;
+    }
+    if (key === 'duration') {
+        if (!t.closedAt || !t.savedAt) return null;
+        const ms = new Date(t.closedAt) - new Date(t.savedAt);
+        return isFinite(ms) ? ms : null;
+    }
+    return null;
+}
+
+function _compareTrades(a, b, state, pane) {
+    const av = _ttSortValue(a, state.key, pane);
+    const bv = _ttSortValue(b, state.key, pane);
+    // Nulls always last so missing data doesn't fight the sort.
+    if (av == null && bv == null) return (b.id || 0) - (a.id || 0);
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    let cmp;
+    if (typeof av === 'string') cmp = av.localeCompare(bv);
+    else cmp = av - bv;
+    if (state.dir === 'desc') cmp = -cmp;
+    // Stable tiebreak: newer id last (preserves insertion order within equal sort keys).
+    return cmp || (b.id || 0) - (a.id || 0);
+}
+
+function _sortArrow(pane, key) {
+    const state = pane === 'active' ? _ttSortActive : _ttSortClosed;
+    if (state.key !== key) return '';
+    return `<span class="sort-arrow">${state.dir === 'asc' ? '↑' : '↓'}</span>`;
+}
+
+// Click cycle on the same column: 1st = switch + default dir, 2nd = flip dir,
+// 3rd = reset to the default sort. The `clicks` counter is reset when a
+// different column is clicked, so each column gets its own fresh cycle.
+function _toggleSort(state, key) {
+    if (state.key === key && state.clicks) {
+        if (state.clicks >= 2) {                         // 3rd click → reset
+            state.key = 'date'; state.dir = 'desc'; state.clicks = 0;
+        } else {                                          // 2nd click → flip
+            state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+            state.clicks = 2;
+        }
+    } else {                                              // 1st click on this column
+        state.key = key;
+        state.dir = _SORT_DEFAULT_DIR_ASC.has(key) ? 'asc' : 'desc';
+        state.clicks = 1;
+    }
+}
+
+function sortActiveBy(key) { _toggleSort(_ttSortActive, key); renderTrackedTradesTable(); }
+function sortClosedBy(key) { _toggleSort(_ttSortClosed, key); renderTrackedTradesTable(); }
 
 function renderTrackedTradesTable() {
     const activeBody = document.getElementById('ttActiveBody');
@@ -4474,7 +5096,7 @@ function renderTrackedTradesTable() {
     const inFolder = t => (t.folderId || DEFAULT_FOLDER_ID) === currentFolderId;
 
     // Helper: paint a Total Account P&L pill with sign + color.
-    const compounded = localStorage.getItem('ss_pnl_mode') === 'compounded';
+    const compounded = Store.getPnlMode() === 'compounded';
     const modeTitle  = compounded
         ? 'Compounded total — click to switch to additive'
         : 'Additive total — click to switch to compounded';
@@ -4491,12 +5113,12 @@ function renderTrackedTradesTable() {
     };
 
     // ── Active trades pane ────────────────────────────────────
-    // Sort by bought date, newest first. Falls back to id (timestamp at save)
-    // for trades missing savedAt, so the order is always deterministic.
-    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]')
+    // Default sort is bought-date descending; clicking a column header
+    // (see sortActiveBy below) replaces this. Nulls always sort last so
+    // missing data doesn't pollute the top of either direction.
+    const trades = Store.getActiveTrades()
         .filter(inFolder)
-        .sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || '')
-                     || (b.id || 0) - (a.id || 0));
+        .sort((a, b) => _compareTrades(a, b, _ttSortActive, 'active'));
     const activeCountEl = document.getElementById('ttActiveCount');
     if (activeCountEl) activeCountEl.textContent = trades.length;
 
@@ -4541,17 +5163,18 @@ function renderTrackedTradesTable() {
                 </td>
             </tr>`;
         }).join('');
+        const aArrow = (k) => _sortArrow('active', k);
         activeBody.innerHTML = `
             <table class="tt-table">
                 <thead>
                     <tr>
-                        <th>Ticker</th>
+                        <th class="sortable" onclick="sortActiveBy('ticker')">Ticker${aArrow('ticker')}</th>
                         <th>Trade Range</th>
-                        <th style="white-space:normal;line-height:1.3">Unrealized<br><span style="white-space:nowrap">Trade P&amp;L</span></th>
-                        <th style="white-space:normal;line-height:1.3">Unrealized<br><span style="white-space:nowrap">Account P&amp;L</span></th>
-                        <th>Risk:Reward</th>
-                        <th>Max Risk</th>
-                        <th>Position Size</th>
+                        <th class="sortable" style="white-space:normal;line-height:1.3" onclick="sortActiveBy('unrealTrade')">Unrealized<br><span style="white-space:nowrap">Trade P&amp;L${aArrow('unrealTrade')}</span></th>
+                        <th class="sortable" style="white-space:normal;line-height:1.3" onclick="sortActiveBy('unrealAcct')">Unrealized<br><span style="white-space:nowrap">Account P&amp;L${aArrow('unrealAcct')}</span></th>
+                        <th class="sortable" onclick="sortActiveBy('rr')">Risk:Reward${aArrow('rr')}</th>
+                        <th class="sortable" onclick="sortActiveBy('maxRisk')">Max Risk${aArrow('maxRisk')}</th>
+                        <th class="sortable" onclick="sortActiveBy('portfolioPct')">Position Size${aArrow('portfolioPct')}</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -4572,13 +5195,10 @@ function renderTrackedTradesTable() {
         return '<1m';
     };
 
-    // Sort by close date, newest first. Falls back to savedAt then id so a
-    // trade missing closedAt (shouldn't happen but…) stays deterministic.
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]')
+    // Closed-trade sort driven by _ttSortClosed (default: close-date desc).
+    const closed = Store.getClosedTrades()
         .filter(inFolder)
-        .sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || '')
-                     || (b.savedAt  || '').localeCompare(a.savedAt  || '')
-                     || (b.id || 0) - (a.id || 0));
+        .sort((a, b) => _compareTrades(a, b, _ttSortClosed, 'closed'));
     const closedCountEl = document.getElementById('ttClosedCount');
     if (closedCountEl) closedCountEl.textContent = closed.length;
 
@@ -4641,17 +5261,18 @@ function renderTrackedTradesTable() {
                 </td>
             </tr>`;
         }).join('');
+        const cArrow = (k) => _sortArrow('closed', k);
         closedBody.innerHTML = `
             <table class="tt-table">
                 <thead>
                     <tr>
-                        <th>Ticker</th>
+                        <th class="sortable" onclick="sortClosedBy('ticker')">Ticker${cArrow('ticker')}</th>
                         <th>Trade Range</th>
-                        <th>Trade P&amp;L</th>
-                        <th>Account P&amp;L</th>
-                        <th>Max Risk</th>
-                        <th>Position Size</th>
-                        <th>Duration</th>
+                        <th class="sortable" onclick="sortClosedBy('tradePnl')">Trade P&amp;L${cArrow('tradePnl')}</th>
+                        <th class="sortable" onclick="sortClosedBy('acctPnl')">Account P&amp;L${cArrow('acctPnl')}</th>
+                        <th class="sortable" onclick="sortClosedBy('maxRisk')">Max Risk${cArrow('maxRisk')}</th>
+                        <th class="sortable" onclick="sortClosedBy('portfolioPct')">Position Size${cArrow('portfolioPct')}</th>
+                        <th class="sortable" onclick="sortClosedBy('duration')">Duration${cArrow('duration')}</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -4832,7 +5453,7 @@ async function confirmCloseTrade() {
     }
 
     // Move trade from active → closed.
-    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]');
+    const trades = Store.getActiveTrades();
     const idx    = trades.findIndex(t => t.id === id);
     if (idx === -1) { cancelCloseTrade(); return; }
     const closedTrade = {
@@ -4841,11 +5462,11 @@ async function confirmCloseTrade() {
         closedPrice,
         ...(autoCloseReason ? { autoCloseReason } : {}),
     };
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]');
+    const closed = Store.getClosedTrades();
     closed.unshift(closedTrade);
-    localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+    Store.saveClosedTrades(closed);
     trades.splice(idx, 1);
-    localStorage.setItem('ss_trades', JSON.stringify(trades));
+    Store.saveActiveTrades(trades);
 
     btn.disabled    = false;
     btn.textContent = 'Close Trade';
@@ -4856,15 +5477,15 @@ async function confirmCloseTrade() {
 
 function deleteTrackedTrade(id) {
     if (!confirm('Remove this trade? This cannot be undone.')) return;
-    const trades = JSON.parse(localStorage.getItem('ss_trades') || '[]').filter(t => t.id !== id);
-    localStorage.setItem('ss_trades', JSON.stringify(trades));
+    const trades = Store.getActiveTrades().filter(t => t.id !== id);
+    Store.saveActiveTrades(trades);
     renderTrackedTradesTable();
 }
 
 function deleteClosedTrade(id) {
     if (!confirm('Remove this closed trade? This cannot be undone.')) return;
-    const closed = JSON.parse(localStorage.getItem('ss_closed_trades') || '[]').filter(t => t.id !== id);
-    localStorage.setItem('ss_closed_trades', JSON.stringify(closed));
+    const closed = Store.getClosedTrades().filter(t => t.id !== id);
+    Store.saveClosedTrades(closed);
     renderTrackedTradesTable();
 }
 
@@ -4892,37 +5513,65 @@ async function searchStock() {
     try {
         const abort = fallback => e => { if (e.name === 'AbortError') throw e; return fallback; };
 
+        // ── Resilient parallel fetch ──
+        // Every per-ticker endpoint falls back to a safe empty value on upstream
+        // failure (FMP timeout, sparse coverage on a small-cap, etc.) so a single
+        // glitch doesn't kill the whole search page. The quote uses a special
+        // sentinel so we can distinguish "fetch failed" from "ticker doesn't exist"
+        // — they need different error messages.
+        const FETCH_FAILED = Symbol('quote-fetch-failed');
         const [quote, profile, metrics, candles, news, recommendations, targets, estimates, institutional] = await Promise.all([
-            fi(`/api/quote/${ticker}`, signal),
-            fi(`/api/profile/${ticker}`, signal),
-            fi(`/api/metrics/${ticker}`, signal),
-            fi(`/api/candles/${ticker}?range=6mo`, signal),
-            fi(`/api/news/${ticker}`, signal),
+            fi(`/api/quote/${ticker}`,            signal).catch(e => {
+                if (e.name === 'AbortError') throw e;
+                return FETCH_FAILED;
+            }),
+            fi(`/api/profile/${ticker}`,         signal).catch(abort({})),
+            fi(`/api/metrics/${ticker}`,         signal).catch(abort({})),
+            fi(`/api/candles/${ticker}?range=6mo`,signal).catch(abort(null)),
+            fi(`/api/news/${ticker}`,            signal).catch(abort([])),
             fi(`/api/recommendations/${ticker}`, signal).catch(abort([])),
-            fi(`/api/targets/${ticker}`, signal).catch(abort({})),
-            fi(`/api/estimates/${ticker}`, signal).catch(abort({})),
-            fi(`/api/institutional/${ticker}`, signal).catch(abort(null)),
+            fi(`/api/targets/${ticker}`,         signal).catch(abort({})),
+            fi(`/api/estimates/${ticker}`,       signal).catch(abort({})),
+            fi(`/api/institutional/${ticker}`,   signal).catch(abort(null)),
         ]);
 
         if (signal.aborted) return;
-        if (!profile || !profile.name) throw new Error(`Ticker "${ticker}" not found`);
+
+        // Quote-fetch network failure → tell the user to retry, don't claim
+        // the ticker doesn't exist (which is misleading).
+        if (quote === FETCH_FAILED) {
+            throw new Error(`Quote feed is unreachable right now. Please try again in a moment.`);
+        }
+
+        // Validate via QUOTE (price feed), not profile — an unknown ticker
+        // comes back as {c:0,h:0,l:0,o:0,pc:0}, while a real ticker
+        // sometimes has missing profile fields on smaller listings.
+        const quoteOk = quote && (
+            (quote.c != null && quote.c !== 0) ||
+            (quote.pc != null && quote.pc !== 0)
+        );
+        if (!quoteOk) throw new Error(`Ticker "${ticker}" not found`);
+
+        // Backfill profile.name from the ticker symbol when the profile call
+        // didn't return anything, so renderPage doesn't choke on undefined.
+        const profileSafe = (profile && profile.name)
+            ? profile
+            : { ...(profile || {}), name: ticker, ticker: ticker };
+
         saveRecentTicker(ticker);
-        renderPage(ticker, quote, profile, metrics, candles, news, recommendations, targets, estimates, institutional);
+        renderPage(ticker, quote, profileSafe, metrics || {}, candles, news || [],
+                   recommendations || [], targets || {}, estimates || {}, institutional);
     } catch (err) {
         if (err.name === 'AbortError') return;
         console.error(err);
-        const is401 = err.message.includes('401') || err.message.includes('403');
-        if (is401) {
-            // Wipe the stored key so the entry form reappears
-            API_KEY = '';
-            localStorage.removeItem('finnhub_key');
-            renderKeyArea();
+        // 401/403 = session expired, send the user back to the login page.
+        if (err.message.includes('401') || err.message.includes('403')) {
+            window.location.href = '/login';
+            return;
         }
         const isNetErr = err.message.includes('fetch') || err.message.includes('network') || err.message.includes('connect');
-        const hint = is401
-            ? 'API key rejected (401). It has been cleared — paste your key again. Verify it at <a href="https://finnhub.io/dashboard" target="_blank" style="color:var(--blue)">finnhub.io/dashboard</a>.'
-            : isNetErr
-            ? 'Cannot reach the local server. Make sure <code style="background:var(--surface2);padding:1px 5px;border-radius:3px">python stock_server.py</code> is running, then try again.'
+        const hint = isNetErr
+            ? 'Cannot reach the server. Make sure <code style="background:var(--surface2);padding:1px 5px;border-radius:3px">python stock_server.py</code> is running, then try again.'
             : escHtml(err.message);
         document.getElementById('main').innerHTML = `
             <div class="error-box">
@@ -4949,7 +5598,7 @@ function isoDate(daysBack) {
 // ── Number formatting ────────────────────────────────────────
 function fmtCap(v) {
     if (v == null || isNaN(v)) return '—';
-    // Finnhub marketCap is in millions
+    // marketCapitalization is stored in millions of dollars
     const n = v * 1e6;
     if (n >= 1e12) return '$' + (n/1e12).toFixed(2) + 'T';
     if (n >= 1e9)  return '$' + (n/1e9).toFixed(2) + 'B';
@@ -4957,7 +5606,7 @@ function fmtCap(v) {
     return '$' + n.toLocaleString();
 }
 function fmtVol(v) {
-    // Finnhub avg volume metrics are in millions
+    // Avg volume metrics (when populated by the backend) are in millions
     if (v == null || isNaN(v)) return '—';
     const n = v * 1e6;
     if (n >= 1e9) return (n/1e9).toFixed(2) + 'B';
@@ -5019,23 +5668,34 @@ function calcADR(candles, period = 14) {
     return { adr, adrPct: lastClose ? (adr / lastClose) * 100 : null };
 }
 
-// ── ATR (14-day true-range average) ──────────────────────────
+// ── ATR (Wilder smoothing — matches Yahoo, TradingView, etc.) ──
 // True Range per bar = max(high-low, |high-prevClose|, |low-prevClose|).
-// Captures gaps (unlike ADR), then averaged over the most recent 14 bars.
+// Wilder's original 1978 method:
+//   • seed ATR  = simple mean of the first `period` TRs
+//   • ATR[i]    = (ATR[i-1] × (period-1) + TR[i]) / period   for each bar after
+// This is equivalent to an EMA with α = 1/period — slower to react than a
+// simple SMA, so the number matches what TradingView's "ATR (14)" overlay
+// and Yahoo's "Average True Range" show. Don't filter zero-TR bars: Wilder
+// smoothing relies on a contiguous chain, and an inside-day-into-no-move bar
+// is a legitimate (low-volatility) input that should pull the ATR down.
 function calcATR(candles, period = 14) {
-    if (!candles || candles.s === 'no_data' || !candles.h?.length || candles.h.length < 2) {
+    if (!candles || candles.s === 'no_data' || !candles.h?.length || candles.h.length < period + 1) {
         return { atr: null, atrPct: null };
     }
     const trs = [];
     for (let i = 1; i < candles.h.length; i++) {
         const h = candles.h[i], l = candles.l[i], pc = candles.c[i - 1];
         if (h == null || l == null || pc == null) continue;
-        const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
-        if (tr > 0) trs.push(tr);
+        trs.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc)));
     }
-    if (!trs.length) return { atr: null, atrPct: null };
-    const recent = trs.slice(-period);
-    const atr = recent.reduce((a, b) => a + b, 0) / recent.length;
+    if (trs.length < period) return { atr: null, atrPct: null };
+
+    // Seed: simple mean of the first `period` TRs.
+    let atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    // Wilder smooth across each subsequent TR.
+    for (let i = period; i < trs.length; i++) {
+        atr = (atr * (period - 1) + trs[i]) / period;
+    }
     const lastClose = [...candles.c].reverse().find(c => c != null);
     return { atr, atrPct: lastClose ? (atr / lastClose) * 100 : null };
 }
@@ -5052,6 +5712,19 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
 
     // Today's volume from last candle
     const todayVol = candles?.v?.length ? candles.v[candles.v.length - 1] : null;
+
+    // Volume averages computed directly from candles. FMP's `avgVolume` is a
+    // generic average that doesn't break out 10-day vs 3-month, so we derive
+    // both ourselves from the already-loaded candle data — more accurate AND
+    // free (no extra API call).
+    const _validVols = (candles?.v || []).filter(v => v != null && v > 0);
+    const avgVol10d = _validVols.length >= 10
+        ? _validVols.slice(-10).reduce((a, b) => a + b, 0) / 10
+        : null;
+    const avgVol3m  = _validVols.length >= 30
+        ? _validVols.slice(-63).reduce((a, b) => a + b, 0) / Math.min(63, _validVols.length)
+        : null;
+
     function fmtVolRaw(v) {
         if (v == null || isNaN(v)) return '—';
         if (v >= 1e9) return (v/1e9).toFixed(2) + 'B';
@@ -5095,10 +5768,10 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
             <div class="card-title">Key Metrics</div>
             <div class="grid">
                 ${met('Market Cap', fmtCap(profile.marketCapitalization))}
-                ${met('Avg Vol (3M)', fmtVol(m['3MonthAverageTradingVolume']))}
-                ${met('Avg Vol (10D)', fmtVol(m['10DayAverageTradingVolume']))}
+                ${met('Avg Vol (3M)',  avgVol3m  != null ? fmtVolRaw(avgVol3m)  : fmtVol(m['3MonthAverageTradingVolume']))}
+                ${met('Avg Vol (10D)', avgVol10d != null ? fmtVolRaw(avgVol10d) : fmtVol(m['10DayAverageTradingVolume']))}
                 ${met("Today's Volume", fmtVolRaw(todayVol))}
-                ${met('Float', fmtShares(profile.shareOutstanding))}
+                ${met('Float', fmtShares(profile.floatShares))}
                 ${met('Avg Daily Range', adrPct != null ? fmtN(adrPct) + '%' : '—')}
                 ${met('Average True Range', atrPct != null ? fmtN(atrPct) + '%' : '—')}
             </div>
@@ -5552,42 +6225,19 @@ function renderVisualizeTradeChart(candles) {
     const container = document.getElementById('vtChart');
     container.innerHTML = '';
 
-    const chart = LightweightCharts.createChart(container, {
-        width:  container.clientWidth,
-        height: container.clientHeight,
-        layout: { background: { color: '#0d1117' }, textColor: '#8b949e' },
-        grid: {
-            vertLines: { color: 'rgba(48,54,61,0.5)' },
-            horzLines: { color: 'rgba(48,54,61,0.5)' },
-        },
-        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-        rightPriceScale: {
-            borderColor: '#30363d',
-            autoScale: true,
-        },
-        timeScale: {
-            borderColor: '#30363d',
-            timeVisible: false,
-            // NOTE: fixRightEdge is intentionally OFF here — it caps the visible
-            // range to the last data bar, which prevents us from extending the
-            // time axis with empty space on the right. The "rightmost bar
-            // frozen on scroll/zoom" behaviour is preserved by explicitly
-            // re-applying the visible logical range whenever the user zooms.
-        },
-        // ── Zoom only. All pan/scroll interactions (horizontal AND vertical)
-        //    are disabled so the chart can't drift off its anchored layout. ──
+    // Zoom only. All pan/scroll interactions (horizontal AND vertical) are
+    // disabled so the chart can't drift off its anchored layout. fixRightEdge
+    // is intentionally OFF here — the rightmost-bar anchor is re-applied
+    // imperatively in subscribeVisibleLogicalRangeChange below so the time axis
+    // can still extend with empty space on the right.
+    const chart = createBaseChart(container, {
+        rightPriceScale: { autoScale: true },
         handleScroll: {
-            mouseWheel:        false,     // wheel is reserved for zoom (handleScale below)
-            pressedMouseMove:  false,     // no drag-pan
-            horzTouchDrag:     false,     // no horizontal touch-pan
-            vertTouchDrag:     false,     // no vertical touch-pan
+            mouseWheel: false, pressedMouseMove: false,
+            horzTouchDrag: false, vertTouchDrag: false,
         },
         handleScale: {
-            mouseWheel:           true,                              // wheel → time-axis zoom
-            pinch:                true,                              // pinch → time-axis zoom
-            // Allow the user to click-drag the right price axis to stretch / squeeze
-            // candlesticks vertically. The time-axis drag stays OFF so the rightmost
-            // candle anchor isn't broken.
+            mouseWheel: true, pinch: true,
             axisPressedMouseMove: { time: false, price: true },
             axisDoubleClickReset: false,
         },
@@ -5980,80 +6630,8 @@ function renderVisualizeTradeChart(candles) {
         }
     });
 
-    // ── OHLC hover bar ────────────────────────────────────────
-    // Positioned at the bottom-right of the chart, just above the time axis.
-    const ohlcBar = document.createElement('div');
-    ohlcBar.id = 'vtOhlcBar';
-    ohlcBar.style.cssText = [
-        'position:absolute',
-        'bottom:26px',          // clears the time-axis label row
-        'right:10px',
-        'display:none',
-        'align-items:center',
-        'gap:14px',
-        'background:rgba(13,17,23,0.45)',
-        'backdrop-filter:blur(4px)',
-        '-webkit-backdrop-filter:blur(4px)',
-        'border:1px solid rgba(48,54,61,0.8)',
-        'border-radius:6px',
-        'padding:4px 10px',
-        'pointer-events:none',
-        'z-index:10',
-        'font-size:12px',
-        'font-variant-numeric:tabular-nums',
-        'white-space:nowrap',
-    ].join(';');
-    container.appendChild(ohlcBar);
-
-    const fmt = (v) => v == null ? '—' : Number(v).toFixed(2);
-    // Compact volume — 1.23M, 456K, 12.3B — so it doesn't crowd the OHLC line.
-    const fmtVol = (v) => {
-        if (v == null) return '—';
-        const n = Number(v);
-        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-        return String(Math.round(n));
-    };
-
-    // Build a time→index lookup so we can find the previous bar's close in O(1).
-    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
-
-    chart.subscribeCrosshairMove((param) => {
-        if (!param || !param.time || !param.seriesData) {
-            ohlcBar.style.display = 'none';
-            return;
-        }
-        const bar = param.seriesData.get(series);
-        if (!bar) { ohlcBar.style.display = 'none'; return; }
-
-        const up = bar.close >= bar.open;
-        const closeColor = up ? '#3fb950' : '#f85149';
-
-        // Percent change from previous candle's close to this candle's close,
-        // and look up this bar's volume from our enriched `data` array.
-        const idx       = timeToIdx.get(param.time);
-        const prevClose = (idx != null && idx > 0) ? data[idx - 1].close : null;
-        const volume    = (idx != null) ? data[idx].volume : null;
-        let pctHtml = '';
-        if (prevClose != null && prevClose !== 0) {
-            const pct     = (bar.close - prevClose) / prevClose * 100;
-            const pctSign = pct >= 0 ? '+' : '';
-            const pctCol  = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
-            pctHtml = `<span style="color:${pctCol};margin-left:2px">${pctSign}${pct.toFixed(2)}%</span>`;
-        }
-        // Volume bar color follows the candle direction, matching the histogram below.
-        const volColor = up ? '#3fb950' : '#f85149';
-
-        ohlcBar.innerHTML =
-            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt(bar.open)}</span>` +
-            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt(bar.high)}</span>` +
-            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt(bar.low)}</span>` +
-            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt(bar.close)}</span>` +
-            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
-            pctHtml;
-        ohlcBar.style.display = 'flex';
-    });
+    // OHLC + Volume hover pill (shared helper).
+    createOhlcHoverBar(container, chart, series, data);
 }
 
 // ── Chart globals ─────────────────────────────────────────────
@@ -6242,10 +6820,17 @@ function renderAnalystSection(recs, targets, estimates, currentPrice, candles) {
         const sb=rec.strongBuy||0, b=rec.buy||0, h=rec.hold||0, s=rec.sell||0, ss=rec.strongSell||0;
         const total = sb+b+h+s+ss || 1;
         const score = (sb*5 + b*4 + h*3 + s*2 + ss*1) / total;
+        // Label thresholds MUST match the gauge's visual wedges (see
+        // buildGaugeSVG → segs[] / needle angle math). The semicircle is
+        // split into five equal 36° wedges, so each wedge covers a 0.8-wide
+        // score band:  Strong Sell 1.0-1.8 · Sell 1.8-2.6 · Hold 2.6-3.4 ·
+        // Buy 3.4-4.2 · Strong Buy 4.2-5.0. Using different cutoffs here
+        // would let the needle visibly sit in (say) the Buy wedge while the
+        // text below it reads "Hold" — which is exactly what users notice.
         let label, lc;
-        if      (score >= 4.5) { label='Strong Buy';  lc='#22c55e'; }
-        else if (score >= 3.8) { label='Buy';         lc='#4ade80'; }
-        else if (score >= 2.5) { label='Hold';        lc='#d29922'; }
+        if      (score >= 4.2) { label='Strong Buy';  lc='#22c55e'; }
+        else if (score >= 3.4) { label='Buy';         lc='#4ade80'; }
+        else if (score >= 2.6) { label='Hold';        lc='#d29922'; }
         else if (score >= 1.8) { label='Sell';        lc='#f97316'; }
         else                   { label='Strong Sell'; lc='#ef4444'; }
 
@@ -6416,14 +7001,14 @@ function renderInstitutionalSection(data, ticker, companyName) {
     const noData = '<p style="color:var(--muted);font-size:13px">No data available</p>';
     if (!data) return noData;
 
-    // Pie chart from Yahoo
+    // Pie chart — institutional ownership %, insider %, holder count
     const yahooRes  = (data?.yahoo?.quoteSummary?.result || [])[0] || {};
     const mhb       = yahooRes.majorHoldersBreakdown || {};
     const instPct   = mhb.institutionsPercentHeld?.raw ?? 0;
     const insidePct = mhb.insidersPercentHeld?.raw ?? 0;
     const instCount = mhb.institutionsCount?.raw ?? null;
 
-    // Flow data from Nasdaq
+    // Aggregate flow data (Institutional Flow Shares panel)
     const nasdaqData  = data?.nasdaq?.data || {};
     const activeRows  = nasdaqData?.activePositions?.rows || [];
     const newSoldRows = nasdaqData?.newSoldOutPositions?.rows || [];
@@ -6433,8 +7018,8 @@ function renderInstitutionalSection(data, ticker, companyName) {
                      || holderRows[0]?.date
                      || nasdaqData?.asOfDate || '';
 
-    // Per-institution top buys / sells — built from Yahoo's institutionOwnership +
-    // fundOwnership modules. Each row carries position (current shares held) and
+    // Per-institution top buys / sells — built from the institutionOwnership +
+    // fundOwnership lists. Each row carries position (current shares held) and
     // pctChange (fractional change vs previous quarter), so the absolute share
     // change is: position * pctChange / (1 + pctChange).
     const instList = yahooRes?.institutionOwnership?.ownershipList || [];
@@ -6619,31 +7204,15 @@ function renderChart(candles, earningsHistory = []) {
     const container = document.getElementById('priceChart');
     container.innerHTML = '';
 
-    const chart = LightweightCharts.createChart(container, {
-        width:  container.clientWidth,
-        height: container.clientHeight,
-        layout: { background: { color: '#0d1117' }, textColor: '#8b949e' },
-        grid: {
-            vertLines: { color: 'rgba(48,54,61,0.5)' },
-            horzLines: { color: 'rgba(48,54,61,0.5)' },
-        },
-        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-        rightPriceScale: { borderColor: '#30363d' },
-        timeScale: {
-            borderColor: '#30363d',
-            timeVisible: false,
-            // Lock the visible range to the actual data — no empty padding
-            // can appear on either side. Combined with fitContent() below, the
-            // chart starts fully zoomed out with every candle on screen, and
-            // the user can zoom in but never out beyond the fit.
-            fixLeftEdge:  true,
-            fixRightEdge: true,
-        },
+    // Lock the visible range to the actual data — no empty padding can appear
+    // on either side. Combined with fitContent() below, the chart starts fully
+    // zoomed out with every candle on screen, and the user can zoom in but
+    // never out beyond the fit. Both axes are draggable here (price-axis drag
+    // is the headline feature; time-axis drag is a useful bonus).
+    const chart = createBaseChart(container, {
+        timeScale: { fixLeftEdge: true, fixRightEdge: true },
         handleScale: {
-            mouseWheel:           true,
-            pinch:                true,
-            // Drag either axis to stretch / squeeze candlesticks. The price-axis
-            // drag is the headline feature; time-axis drag is a useful bonus.
+            mouseWheel: true, pinch: true,
             axisPressedMouseMove: { time: true, price: true },
             axisDoubleClickReset: true,
         },
@@ -6688,62 +7257,8 @@ function renderChart(candles, earningsHistory = []) {
         }))
     );
 
-    // ── OHLC + Volume hover bar ──
-    container.style.position = container.style.position || 'relative';
-    const ohlcBar = document.createElement('div');
-    ohlcBar.style.cssText = [
-        'position:absolute', 'bottom:26px', 'right:10px',
-        'display:none', 'align-items:center', 'gap:14px',
-        'background:rgba(13,17,23,0.45)',
-        'backdrop-filter:blur(4px)',
-        '-webkit-backdrop-filter:blur(4px)',
-        'border:1px solid rgba(48,54,61,0.8)',
-        'border-radius:6px', 'padding:4px 10px',
-        'pointer-events:none', 'z-index:10',
-        'font-size:12px', 'font-variant-numeric:tabular-nums',
-        'white-space:nowrap',
-    ].join(';');
-    container.appendChild(ohlcBar);
-
-    const fmt2   = (v) => v == null ? '—' : Number(v).toFixed(2);
-    const fmtVol = (v) => {
-        if (v == null) return '—';
-        const n = Number(v);
-        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-        return String(Math.round(n));
-    };
-    const timeToIdx = new Map(data.map((d, i) => [d.time, i]));
-    chart.subscribeCrosshairMove((param) => {
-        if (!param || !param.time || !param.seriesData) {
-            ohlcBar.style.display = 'none';
-            return;
-        }
-        const bar = param.seriesData.get(series);
-        if (!bar) { ohlcBar.style.display = 'none'; return; }
-        const up         = bar.close >= bar.open;
-        const closeColor = up ? '#3fb950' : '#f85149';
-        const idx        = timeToIdx.get(param.time);
-        const prevClose  = (idx != null && idx > 0) ? data[idx - 1].close : null;
-        const volume     = (idx != null) ? data[idx].volume : null;
-        let pctHtml = '';
-        if (prevClose != null && prevClose !== 0) {
-            const pct     = (bar.close - prevClose) / prevClose * 100;
-            const sign    = pct >= 0 ? '+' : '';
-            const pctCol  = pct > 0 ? '#3fb950' : pct < 0 ? '#f85149' : '#8b949e';
-            pctHtml = `<span style="color:${pctCol};margin-left:2px">${sign}${pct.toFixed(2)}%</span>`;
-        }
-        const volColor = up ? '#3fb950' : '#f85149';
-        ohlcBar.innerHTML =
-            `<span style="color:#8b949e">O</span><span style="color:#e6edf3">${fmt2(bar.open)}</span>` +
-            `<span style="color:#3fb950">H</span><span style="color:#e6edf3">${fmt2(bar.high)}</span>` +
-            `<span style="color:#f85149">L</span><span style="color:#e6edf3">${fmt2(bar.low)}</span>` +
-            `<span style="color:#8b949e">C</span><span style="color:${closeColor}">${fmt2(bar.close)}</span>` +
-            `<span style="color:#8b949e">Vol</span><span style="color:${volColor}">${fmtVol(volume)}</span>` +
-            pctHtml;
-        ohlcBar.style.display = 'flex';
-    });
+    // OHLC + Volume hover pill (shared helper).
+    createOhlcHoverBar(container, chart, series, data);
 
     chart.timeScale().fitContent();
 
@@ -7105,6 +7620,71 @@ function renderMarkdown(text) {
         escHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     }</p>`;
 }
+
+// ── Global Esc-as-Back handler ────────────────────────────────
+// Wherever you are in the app, Esc closes the topmost modal or page.
+// Precedence (highest first):
+//   1. Open modal  → cancel/close it (Esc fires even from inside its inputs,
+//                    so the user doesn't need to blur first).
+//   2. In a text input on a page → just blur the input. The user can press
+//      Esc again (now outside an input) to actually leave the page. Avoids
+//      destroying mid-typed content with one stray keystroke.
+//   3. Open page overlay → invoke its hide function.
+// Each entry is checked in order; first match wins, handler exits.
+const _ESCAPE_MODALS = [
+    ['quickAddTradeModal',    () => cancelQuickAddTrade()],
+    ['closeTradeModal',       () => cancelCloseTrade()],
+    ['folderPickerModal',     () => cancelFolderPicker()],
+    ['analyzePickerModal',    () => cancelAnalyzePicker()],
+    ['autoCloseSummaryModal', () => hideAutoCloseSummary()],
+];
+const _ESCAPE_PAGES = [
+    // Order: deeper/transient overlays first, so Esc unwinds the stack the
+    // same way the user navigated into it.
+    ['visualizeTradePage', () => hideVisualizeTrade()],
+    ['viewTradePage',      () => hideViewTrade()],
+    ['chartPage',          () => hideChart()],
+    ['analyzePage',        () => hideAnalyzePage()],
+    ['aiSuggestPage',      () => hideAISuggestions()],
+    ['trackTradesPage',    () => hideTrackedTrades()],
+];
+
+function _onGlobalEscape(e) {
+    if (e.key !== 'Escape') return;
+
+    // 1. Modals first — they sit on top and Esc should leave them no matter
+    //    what's focused inside.
+    for (const [id, fn] of _ESCAPE_MODALS) {
+        const el = document.getElementById(id);
+        if (el && el.classList.contains('active')) {
+            e.preventDefault();
+            fn();
+            return;
+        }
+    }
+
+    // 2. Inside a text input on a page → blur only. Lets the user escape the
+    //    field without nuking their half-written description / ticker list /
+    //    notes. Hitting Esc again (focus now on <body>) drops to step 3.
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+        t.blur();
+        e.preventDefault();
+        return;
+    }
+
+    // 3. Topmost active page overlay → hide it.
+    for (const [id, fn] of _ESCAPE_PAGES) {
+        const el = document.getElementById(id);
+        if (el && el.classList.contains('active')) {
+            e.preventDefault();
+            fn();
+            return;
+        }
+    }
+}
+document.addEventListener('keydown', _onGlobalEscape);
+
 
 // ── Start auto-close watcher on page load (resumes after refresh) ──
 _startAutoCheck();

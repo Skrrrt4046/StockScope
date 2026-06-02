@@ -1,0 +1,120 @@
+"""
+StockScope — shared infrastructure.
+
+What lives here:
+  • Environment-derived constants (FMP_KEY, ANTHROPIC_KEY, …)
+  • The shared `HTTP` requests.Session() used by every outbound call
+  • Small JSON response helpers (`json_ok`, `json_error`) every route returns
+  • Login-page HTML (rendered by the /login route)
+  • FMP_SECTORS — the sector whitelist Claude must pick from when generating
+    a screener filter spec
+
+Why a separate module:
+  No domain knowledge lives here, so every other module can import from
+  `config` without forming a cycle. Treat this as the leaf of the import graph.
+"""
+import json, os, secrets, threading, requests
+from dotenv import load_dotenv
+from flask import Response
+
+load_dotenv()
+
+# ── Environment ───────────────────────────────────────────────
+ANTHROPIC_KEY = os.environ.get('ANTHROPIC_KEY', '')
+# Financial Modeling Prep — the single data source for every endpoint except
+# the AI features. Sign up at https://site.financialmodelingprep.com
+# Uses the /stable/ API base — the legacy /api/v3/ endpoints were sunset on
+# 2025-08-31 and now return a "Legacy Endpoint" error.
+FMP           = 'https://financialmodelingprep.com/stable'
+FMP_KEY       = os.environ.get('FMP_KEY',       '')
+APP_PASSWORD  = os.environ.get('APP_PASSWORD',  '')
+SECRET_KEY    = os.environ.get('SECRET_KEY',    secrets.token_hex(32))
+PORT          = int(os.environ.get('PORT', 5000))
+HTML          = os.path.join(os.path.dirname(__file__), 'stock_research.html')
+
+# ── Shared HTTP session ───────────────────────────────────────
+# One session shared across every outbound call (FMP, Claude, SPY benchmark)
+# so connection-pool reuse is automatic and the UA headers are set once.
+HTTP = requests.Session()
+HTTP.headers.update({
+    'User-Agent':      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'Accept':          'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+})
+
+
+# ── JSON response helpers ─────────────────────────────────────
+# Every route returns a Flask Response built by one of these two functions,
+# so content-type + JSON encoding stay consistent across the API surface.
+def json_ok(data):
+    return Response(json.dumps(data).encode(), content_type='application/json')
+
+def json_error(status, msg):
+    return Response(json.dumps({'error': msg}).encode(),
+                    status=status, content_type='application/json')
+
+
+# ── FMP sector whitelist ──────────────────────────────────────
+# The 11 GICS-style sectors FMP's stock screener accepts. The Claude filter-
+# generation prompt embeds this list so the model can only emit valid values.
+FMP_SECTORS = [
+    'Technology', 'Healthcare', 'Financial Services', 'Consumer Cyclical',
+    'Consumer Defensive', 'Industrials', 'Energy', 'Utilities',
+    'Real Estate', 'Communication Services', 'Basic Materials',
+]
+
+
+# ── Login page HTML ───────────────────────────────────────────
+# Rendered by /login (POST + GET). `{error}` is the one substitution point —
+# either an empty string or the "incorrect password" notice.
+LOGIN_PAGE = """\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StockScope — Sign in</title>
+  <style>
+    *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: #0d1117; color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      display: flex; align-items: center; justify-content: center; min-height: 100vh;
+    }}
+    .card {{
+      background: #161b22; border: 1px solid #30363d; border-radius: 12px;
+      padding: 40px 36px; width: 340px;
+    }}
+    h1 {{ font-size: 22px; font-weight: 700; text-align: center; margin-bottom: 28px; }}
+    input[type=password] {{
+      width: 100%; padding: 10px 14px; margin-bottom: 14px;
+      background: #0d1117; border: 1px solid #30363d; border-radius: 6px;
+      color: #e6edf3; font-size: 14px; outline: none; transition: border-color .15s;
+    }}
+    input[type=password]:focus {{ border-color: #58a6ff; }}
+    button {{
+      width: 100%; padding: 10px; background: #238636; border: none;
+      border-radius: 6px; color: #fff; font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: background .15s;
+    }}
+    button:hover {{ background: #2ea043; }}
+    .error {{ color: #f85149; font-size: 13px; text-align: center; margin-bottom: 14px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>StockScope</h1>
+    {error}
+    <form method="POST" action="/login">
+      <input type="password" name="password" placeholder="Password" autofocus>
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+</body>
+</html>
+"""
+
+
+# ── Threading primitives ──────────────────────────────────────
+# Module-level locks for module-level mutable state live next to their state,
+# not here. This module is stateless.
