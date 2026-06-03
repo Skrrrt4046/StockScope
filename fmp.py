@@ -20,6 +20,7 @@ import concurrent.futures
 import threading, time
 from datetime import datetime, timedelta
 
+import cache
 from config import FMP, FMP_KEY, HTTP, json_ok, json_error
 
 
@@ -40,13 +41,19 @@ _FMP_DEAD_PATHS = set()
 _FMP_DEAD_LOCK  = threading.Lock()
 
 
-def _fmp_get(path, **params):
+def _fmp_get(path, *, _timeout=12, _retries=0, **params):
     """Issue an authenticated FMP GET. Returns parsed JSON, or None on failure.
     Logs non-200 responses to the server console so you can see why a call
     returned empty (most often: wrong endpoint path for your tier, or a 401).
     A 5-second TTL cache de-duplicates the parallel calls a single search fires.
     Endpoints that 404 once are remembered and skipped for the rest of the
-    process — prevents log spam when an optional endpoint isn't available."""
+    process — prevents log spam when an optional endpoint isn't available.
+
+    `_timeout` (seconds) and `_retries` (extra attempts on a network/timeout
+    exception) are per-call knobs for heavy endpoints; the defaults reproduce
+    the original behaviour, so every existing caller is unaffected. They're
+    keyword-only and underscore-prefixed so they can never collide with an FMP
+    query param."""
     if not FMP_KEY:
         print('  [FMP] FMP_KEY not set — endpoint call skipped')
         return None
@@ -64,24 +71,39 @@ def _fmp_get(path, **params):
         if entry and (now - entry[0]) < _FMP_CACHE_TTL:
             return entry[1]
 
+    # Shared cross-worker rate-limit gate — keeps the WHOLE app under FMP's
+    # per-minute quota. No-ops (always allows) when Redis isn't configured. A
+    # blocked call returns None, which every caller already handles as "no data".
+    if not cache.fmp_call_allowed():
+        print(f'  [FMP] per-minute budget reached — skipping {path}')
+        return None
+
     p = dict(params)
     p['apikey'] = FMP_KEY
-    try:
-        r = HTTP.get(f'{FMP}{path}', params=p, timeout=12)
-        if r.status_code != 200:
-            body = r.text[:200] if r.text else ''
-            print(f'  [FMP] {r.status_code} on {path} params={list(p.keys())}: {body}')
-            # Permanently disable this endpoint after a 404 — saves log noise
-            # AND saves the round-trip on every future call.
-            if r.status_code == 404:
-                with _FMP_DEAD_LOCK:
-                    _FMP_DEAD_PATHS.add(path)
+    # Only network exceptions (chiefly read timeouts) are retried. A non-200
+    # status is a definitive answer — 404 means the endpoint is dead, 429 means
+    # we're being rate-limited — so retrying it immediately would only hurt.
+    result = None
+    for attempt in range(_retries + 1):
+        try:
+            r = HTTP.get(f'{FMP}{path}', params=p, timeout=_timeout)
+            if r.status_code != 200:
+                body = r.text[:200] if r.text else ''
+                print(f'  [FMP] {r.status_code} on {path} params={list(p.keys())}: {body}')
+                # Permanently disable this endpoint after a 404 — saves log noise
+                # AND saves the round-trip on every future call.
+                if r.status_code == 404:
+                    with _FMP_DEAD_LOCK:
+                        _FMP_DEAD_PATHS.add(path)
+                result = None
+            else:
+                result = r.json()
+            break
+        except Exception as e:
+            suffix = f' - retrying ({attempt + 1}/{_retries})' if attempt < _retries else ''
+            print(f'  [FMP] exception on {path}: {e}{suffix}')
             result = None
-        else:
-            result = r.json()
-    except Exception as e:
-        print(f'  [FMP] exception on {path}: {e}')
-        result = None
+            # fall through to the next attempt, or exit the loop if out of retries
 
     # Cache successes AND failures (so a bad endpoint doesn't get hammered
     # across the next 4 parallel calls within the same search). Bound the
@@ -715,6 +737,161 @@ def _institutional_fmp(ticker):
         out['nasdaq'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
 
     return json_ok(out)
+
+
+# Cache TTLs for the institutional-activity per-quarter data. Closed 13F
+# quarters never change, so they're cached effectively forever; only the newest
+# couple of quarters still receive late filings and need periodic refresh.
+_INST_RECENT_QUARTERS = 2
+_INST_RECENT_TTL      = 12 * 3600          # 12h — newest quarters still settling
+_INST_IMMUTABLE_TTL   = 90 * 24 * 3600     # 90d — closed quarters are frozen
+
+
+def _institutional_activity_fmp(ticker, num_quarters=20):
+    """Data layer for the standalone Institutional Activity page (reached from
+    the View Activity button). Walks back up to `num_quarters` completed 13F
+    quarters of FMP's extract-analytics/holder endpoint, then pivots the per-
+    quarter holder rows into per-holder time series. Surfaces:
+      • `quarters`            — period axis (oldest → newest) for the charts
+      • `recentTransactions`  — the most recent quarter's holder changes
+      • `holders`             — one entry per institution (keyed by CIK), each
+                                carrying its latest snapshot, a full `history`
+                                array (oldest → newest), and an `isMajor` flag
+                                (ownership > 5%).
+
+    Ownership figures stay in percentage points (8.5 == 8.5%), matching FMP's
+    `ownership` / `changeInSharesNumberPercentage` fields, so the frontend can
+    render them without rescaling.
+    """
+    # Most-recent completed quarter, walking backward. 13F filings lag ~45 days
+    # after quarter end, so we start one quarter back — same logic the simpler
+    # `_institutional_fmp` uses for its single-quarter snapshot.
+    def _prior_quarters(n):
+        today  = datetime.utcnow()
+        curr_q = (today.month - 1) // 3 + 1
+        y, q = (today.year, curr_q - 1) if curr_q > 1 else (today.year - 1, 4)
+        for _ in range(n):
+            yield y, q
+            if q == 1: y, q = y - 1, 4
+            else:      q -= 1
+
+    periods = list(_prior_quarters(num_quarters))   # newest → oldest
+
+    # Fetch each quarter through the shared Redis cache (cache.get_or_fetch).
+    # A closed 13F quarter is IMMUTABLE, so once fetched it's cached ~forever and
+    # never costs an FMP call again — across every user and every worker. Only
+    # the newest couple of quarters still receive late filings, so they get a
+    # short TTL and refresh a few times a day. With Redis warm a page load costs
+    # ~0 FMP calls; with Redis absent (local dev) get_or_fetch just calls
+    # _fmp_get directly, so behaviour is unchanged.
+    #
+    # Calls stay SEQUENTIAL: extract-analytics/holder is heavy, and firing 4-8
+    # at once inflates FMP's per-call latency ~10x from server-side contention
+    # (measured), which is what pushed the slowest straggler past the read
+    # timeout. Serial requests don't contend; the 2 retries mop up the rare
+    # stuck quarter so every period loads instead of being silently dropped.
+    results = {}
+    for i, period in enumerate(periods):
+        y, q = period
+        ttl = _INST_RECENT_TTL if i < _INST_RECENT_QUARTERS else _INST_IMMUTABLE_TTL
+        key = f'instholder:{ticker}:{y}Q{q}'
+        rows = cache.get_or_fetch(
+            key, ttl,
+            lambda y=y, q=q: _fmp_get('/institutional-ownership/extract-analytics/holder',
+                                      symbol=ticker, year=y, quarter=q, page=0, limit=100,
+                                      _retries=2))
+        results[period] = rows if isinstance(rows, list) else []
+
+    _QEND = {1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31'}
+    def _qlabel(y, q): return f'Q{q} {y}'
+    def _qdate(y, q, row_date):
+        # Prefer the row's reported period-end date; fall back to the calendar
+        # quarter-end so the time-series chart always has a valid x value.
+        d = (row_date or '')[:10]
+        return d if len(d) == 10 else f'{y}-{_QEND[q]}'
+
+    quarters       = []
+    holders_by_cik = {}
+    # Walk newest → oldest so each holder's "latest snapshot" is set on first hit.
+    for period in periods:
+        y, q = period
+        rows = results.get(period) or []
+        if not rows:
+            continue
+        quarters.append({'year': y, 'quarter': q, 'label': _qlabel(y, q),
+                         'date': _qdate(y, q, (_first(rows) or {}).get('date'))})
+        for h in rows:
+            if not isinstance(h, dict):
+                continue
+            cik  = str(h.get('cik') or h.get('investorName') or '').strip()
+            name = h.get('investorName') or h.get('name') or ''
+            if not cik or not name:
+                continue
+            shares     = int(h.get('sharesNumber')       or 0)
+            chg_shares = int(h.get('changeInSharesNumber') or 0)
+            ownership  = h.get('ownership')                          # percentage points
+            chg_pct    = h.get('changeInSharesNumberPercentage')
+            value      = h.get('marketValue') or 0
+            row_date   = _qdate(y, q, h.get('date'))
+            is_new     = bool(h.get('isNew'))
+            is_sold    = bool(h.get('isSoldOut'))
+            entry = {
+                'period': _qlabel(y, q), 'date': row_date,
+                'shares': shares, 'ownership': ownership,
+                'sharesChange': chg_shares, 'changePct': chg_pct,
+                'value': value, 'isNew': is_new, 'isSoldOut': is_sold,
+            }
+            rec = holders_by_cik.get(cik)
+            if rec is None:
+                rec = holders_by_cik[cik] = {
+                    'cik': cik, 'name': name,
+                    # Latest snapshot — captured the first time we see the CIK,
+                    # which (because we iterate newest → oldest) is the newest quarter.
+                    'shares': shares, 'ownership': ownership,
+                    'sharesChange': chg_shares, 'changePct': chg_pct,
+                    'value': value, 'date': row_date,
+                    'isNew': is_new, 'isSoldOut': is_sold,
+                    'isMajor': (ownership is not None and ownership > 5.0),
+                    'history': [],
+                }
+            rec['history'].append(entry)
+
+    # The charts and tables read oldest → newest.
+    quarters.reverse()
+    for rec in holders_by_cik.values():
+        rec['history'].reverse()
+
+    holders = sorted(holders_by_cik.values(),
+                     key=lambda r: (r.get('ownership') or 0), reverse=True)
+
+    # Recent transactions = the latest quarter's rows that actually moved.
+    recent = []
+    if quarters:
+        latest_label = quarters[-1]['label']
+        for rec in holders:
+            h0 = next((e for e in rec['history'] if e['period'] == latest_label), None)
+            if not h0:
+                continue
+            if   h0['isSoldOut']:               ttype = 'exit'
+            elif h0['isNew']:                   ttype = 'new'
+            elif (h0['sharesChange'] or 0) > 0: ttype = 'buy'
+            elif (h0['sharesChange'] or 0) < 0: ttype = 'sell'
+            else:                               continue   # unchanged → not a transaction
+            recent.append({
+                'name': rec['name'], 'cik': rec['cik'],
+                'shares': h0['shares'], 'sharesChange': h0['sharesChange'],
+                'changePct': h0['changePct'], 'ownership': h0['ownership'],
+                'value': h0['value'], 'date': h0['date'], 'type': ttype,
+            })
+        recent.sort(key=lambda r: abs(r.get('sharesChange') or 0), reverse=True)
+
+    return json_ok({
+        'ticker':             ticker,
+        'asOf':               quarters[-1]['date'] if quarters else '',
+        'quarters':           quarters,
+        'recentTransactions': recent,
+        'holders':            holders,
+    })
 
 
 def _fundamentals_fmp(ticker):

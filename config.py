@@ -32,6 +32,29 @@ SECRET_KEY    = os.environ.get('SECRET_KEY',    secrets.token_hex(32))
 PORT          = int(os.environ.get('PORT', 5000))
 HTML          = os.path.join(os.path.dirname(__file__), 'stock_research.html')
 
+# ── Redis (shared cache — optional, used by cache.py) ─────────
+# Powers the cross-worker cache + the shared FMP rate-limit counter. When
+# REDIS_URL is unset (e.g. local Windows dev, where Redis isn't running) or the
+# server is unreachable, REDIS stays None and cache.py degrades to "no cache" —
+# the app then behaves EXACTLY as it did before Redis existed. This is what
+# makes the cache layer safe to ship before Redis is actually provisioned.
+# On Railway: add a Redis service and reference its URL into this var.
+REDIS_URL = os.environ.get('REDIS_URL', '')
+REDIS     = None
+if REDIS_URL:
+    try:
+        import redis as _redis
+        # decode_responses → str in/out (cache.py json-encodes values itself).
+        # Short socket timeouts so a Redis hiccup degrades fast instead of
+        # hanging a request thread.
+        REDIS = _redis.from_url(REDIS_URL, decode_responses=True,
+                                socket_connect_timeout=3, socket_timeout=3)
+        REDIS.ping()
+        print('  [config] Redis connected — shared cache enabled')
+    except Exception as e:
+        print(f'  [config] Redis unavailable ({e}) — running without shared cache')
+        REDIS = None
+
 # ── Shared HTTP session ───────────────────────────────────────
 # One session shared across every outbound call (FMP, Claude, SPY benchmark)
 # so connection-pool reuse is automatic and the UA headers are set once.

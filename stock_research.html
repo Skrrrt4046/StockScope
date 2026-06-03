@@ -1407,6 +1407,47 @@
             flex-direction: column;
         }
         #analystPage.active { display: flex; }
+
+        /* ── Institutional Activity page ─────────────────────────
+           Reuses the fundamentals shell (.fp-topbar / .fp-scroll-outer /
+           .fp-body / .fp-section / .fp-grid / .fp-stat) and the .ap-table
+           styling below. Only the clickable-holder affordance, transaction
+           tags, and the ownership-history chart box are page-specific. */
+        #institutionalPage {
+            position: fixed; inset: 0;
+            background: var(--bg);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+        }
+        #institutionalPage.active { display: flex; }
+        /* Holder rows that drill into a detail view. */
+        .ia-table tbody tr.ia-clickable { cursor: pointer; }
+        .ia-table tbody tr.ia-clickable:hover td { background: rgba(88,166,255,0.10); }
+        .ia-chevron { color: var(--muted); font-size: 12px; }
+        .ia-clickable:hover .ia-chevron { color: var(--blue); }
+        /* Transaction-type tag (recent transactions + detail rows). */
+        .ia-tag {
+            display: inline-block; padding: 2px 8px; border-radius: 6px;
+            font-size: 11px; font-weight: 700; line-height: 1.5; white-space: nowrap;
+        }
+        .ia-tag--buy  { color: #3fb950; background: rgba(63,185,80,0.15); }
+        .ia-tag--sell { color: #f85149; background: rgba(248,81,73,0.15); }
+        .ia-tag--new  { color: #58a6ff; background: rgba(88,166,255,0.15); }
+        .ia-tag--exit { color: #d29922; background: rgba(210,153,34,0.15); }
+        .ia-pos { color: #3fb950; }
+        .ia-neg { color: #f85149; }
+        /* Detail view: back link + ownership-history chart. */
+        .ia-back {
+            background: none; border: none; color: var(--blue);
+            font-size: 13px; font-weight: 600; cursor: pointer;
+            padding: 0; margin-bottom: 16px; display: inline-flex; align-items: center; gap: 6px;
+        }
+        .ia-back:hover { text-decoration: underline; }
+        .ia-detail-name { font-size: 20px; font-weight: 700; color: var(--text); margin: 0 0 4px; }
+        .ia-detail-sub  { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+        .ia-chart { width: 100%; height: 280px; }
+
         .ap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .ap-table th {
             text-align: left; font-size: 10px; font-weight: 700;
@@ -2728,6 +2769,19 @@
     <div class="fp-scroll-outer" id="apScrollOuter">
         <div class="fp-body" id="apBody">
             <div class="fp-loading">Loading analyst activity…</div>
+        </div>
+    </div>
+</div>
+
+<!-- Full-screen institutional activity page -->
+<div id="institutionalPage">
+    <div class="fp-topbar">
+        <button class="btn-ghost" onclick="hideInstitutionalActivity()">← Back</button>
+        <div class="fp-title" id="iaTitle"></div>
+    </div>
+    <div class="fp-scroll-outer" id="iaScrollOuter">
+        <div class="fp-body" id="iaBody">
+            <div class="fp-loading">Loading institutional activity…</div>
         </div>
     </div>
 </div>
@@ -6332,7 +6386,10 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
 
         <!-- Institutional Activity -->
         <div class="card">
-            <div class="card-title">Institutional Activity</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Institutional Activity</div>
+                <button class="btn" onclick="showInstitutionalActivity()" title="View recent institutional transactions, major holders, and per-holder ownership history">View Activity</button>
+            </div>
             <div id="institutional-content">
                 ${renderInstitutionalSection(institutional, ticker, profile.name)}
             </div>
@@ -7972,6 +8029,269 @@ function hideAnalystActivity() {
     document.body.style.overflow = '';
 }
 
+// ── Institutional Activity page ──────────────────────────────
+// Standalone page launched from the Institutional Activity card's "View
+// Activity" button. Shows recent 13F transactions, the major (>5%) holders,
+// the full holders list, and — when a holder is clicked — that institution's
+// transaction history plus an ownership-%-over-time chart. Backend builds the
+// pivoted per-holder time series in fmp._institutional_activity_fmp.
+let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔ list toggle
+let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
+let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
+
+async function showInstitutionalActivity() {
+    if (!_chartTicker) return;
+    const ticker = _chartTicker;
+    _iaTicker = ticker;
+    _iaData   = null;
+    document.getElementById('iaTitle').textContent = `${ticker} — Institutional Activity`;
+    document.getElementById('iaBody').innerHTML = '<div class="fp-loading">Loading institutional activity…</div>';
+    document.getElementById('institutionalPage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+
+    try {
+        const data = await fi(`/api/institutional-activity/${ticker}`);
+        if (_iaTicker !== ticker) return;   // user navigated away mid-fetch
+        _iaData = data;
+        document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(data);
+        document.getElementById('iaScrollOuter').scrollTop = 0;
+    } catch (e) {
+        document.getElementById('iaBody').innerHTML =
+            `<div class="fp-loading" style="color:#f85149">Failed to load institutional activity: ${escHtml(e.message)}</div>`;
+    }
+}
+
+function hideInstitutionalActivity() {
+    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    document.getElementById('institutionalPage').classList.remove('active');
+    document.body.style.overflow = '';
+}
+
+// ── Page-local formatters ──
+function _iaShares(n) {
+    if (n == null || isNaN(n)) return '—';
+    const abs = Math.abs(n), sign = n < 0 ? '-' : '';
+    if (abs >= 1e9) return sign + (abs / 1e9).toFixed(2) + 'B';
+    if (abs >= 1e6) return sign + (abs / 1e6).toFixed(2) + 'M';
+    if (abs >= 1e3) return sign + (abs / 1e3).toFixed(1) + 'K';
+    return String(Math.round(n));
+}
+function _iaSignedShares(n) {
+    if (n == null || isNaN(n) || n === 0) return '<span style="color:var(--muted)">—</span>';
+    return `<span class="${n > 0 ? 'ia-pos' : 'ia-neg'}">${n > 0 ? '+' : ''}${_iaShares(n)}</span>`;
+}
+function _iaPct(n) {            // percentage points → "8.52%"
+    if (n == null || isNaN(n)) return '—';
+    return Number(n).toFixed(2) + '%';
+}
+function _iaSignedPct(n) {
+    if (n == null || isNaN(n)) return '<span style="color:var(--muted)">—</span>';
+    const cls = n > 0 ? 'ia-pos' : n < 0 ? 'ia-neg' : '';
+    return `<span class="${cls}">${n > 0 ? '+' : ''}${Number(n).toFixed(2)}%</span>`;
+}
+function _iaMoney(n) {
+    if (n == null || isNaN(n) || n === 0) return '—';
+    const abs = Math.abs(n);
+    if (abs >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
+    if (abs >= 1e9)  return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (abs >= 1e6)  return '$' + (n / 1e6).toFixed(2) + 'M';
+    if (abs >= 1e3)  return '$' + (n / 1e3).toFixed(1) + 'K';
+    return '$' + Math.round(n);
+}
+const _IA_TAG = {
+    buy:  ['ia-tag--buy',  'Buy'],
+    sell: ['ia-tag--sell', 'Sell'],
+    new:  ['ia-tag--new',  'New Position'],
+    exit: ['ia-tag--exit', 'Sold Out'],
+};
+function _iaTag(type) {
+    const [cls, label] = _IA_TAG[type] || ['ia-tag--new', type || '—'];
+    return `<span class="ia-tag ${cls}">${label}</span>`;
+}
+// Classify a single history row into a transaction type (or null = unchanged).
+function _iaTxType(e) {
+    if (e.isSoldOut)                 return 'exit';
+    if (e.isNew)                     return 'new';
+    if ((e.sharesChange || 0) > 0)   return 'buy';
+    if ((e.sharesChange || 0) < 0)   return 'sell';
+    return null;
+}
+
+function renderInstitutionalActivityPage(data) {
+    data = data || {};
+    const holders  = data.holders || [];
+    const recent   = data.recentTransactions || [];
+    const quarters = data.quarters || [];
+    const major    = holders.filter(h => h.isMajor);
+
+    if (!holders.length) {
+        return '<div class="fp-loading">No institutional ownership data available for this ticker.</div>';
+    }
+
+    const asOf = quarters.length ? quarters[quarters.length - 1].label : '—';
+    const sections = [];
+    const stat = (label, val) =>
+        `<div class="fp-stat"><div class="fp-stat-label">${label}</div><div class="fp-stat-value">${val}</div></div>`;
+
+    // ── Overview tiles ──
+    const tiles = [
+        stat('Latest Quarter', asOf),
+        stat('Major Holders (&gt;5%)', major.length),
+        stat('Institutions Tracked', holders.length),
+        stat('Transactions', recent.length),
+    ].join('');
+    sections.push(`<div class="fp-section fp-section--profile">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Overview</h3></div>
+        <div class="fp-grid">${tiles}</div>
+    </div>`);
+
+    // ── Recent transactions ──
+    let txBody;
+    if (!recent.length) {
+        txBody = '<div class="fp-section-empty">No recent transactions.</div>';
+    } else {
+        const rows = recent.slice(0, 50).map(t => `<tr>
+            <td class="ap-date">${_apDate(t.date)}</td>
+            <td>${escHtml(t.name)}</td>
+            <td>${_iaTag(t.type)}</td>
+            <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
+            <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
+            <td class="ap-num">${_iaPct(t.ownership)}</td>
+            <td class="ap-num">${_iaMoney(t.value)}</td>
+        </tr>`).join('');
+        txBody = `<table class="ap-table ia-table"><thead><tr>
+            <th>Date</th><th>Institution</th><th>Action</th>
+            <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
+            <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
+        </tr></thead><tbody>${rows}</tbody></table>`;
+    }
+    sections.push(`<div class="fp-section fp-section--cashflow">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Transactions</h3>
+        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''}</span></div>
+        ${txBody}</div>`);
+
+    // ── Major holders (>5%) ──
+    sections.push(`<div class="fp-section fp-section--stats">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Major Holders (&gt;5%)</h3>
+        <span style="font-size:11px;color:var(--muted)">Click a holder for history</span></div>
+        ${_iaHoldersTable(major, holders, 'No holders own more than 5% of shares outstanding.')}</div>`);
+
+    // ── All institutional holders ──
+    sections.push(`<div class="fp-section fp-section--balance">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
+        <span style="font-size:11px;color:var(--muted)">Click a holder for history</span></div>
+        ${_iaHoldersTable(holders.slice(0, 100), holders, 'No holders found.')}</div>`);
+
+    return sections.join('');
+}
+
+// Render a clickable holders table. Each row's onclick passes the holder's
+// index in the canonical `all` array (= _iaData.holders) — index avoids any
+// quoting issues an inlined name/CIK could introduce.
+function _iaHoldersTable(list, all, emptyMsg) {
+    if (!list || !list.length) return `<div class="fp-section-empty">${emptyMsg}</div>`;
+    const rows = list.map(h => {
+        const idx = all.indexOf(h);
+        return `<tr class="ia-clickable" onclick="showHolderDetail(${idx})">
+            <td>${escHtml(h.name)}</td>
+            <td class="ap-num">${_iaPct(h.ownership)}</td>
+            <td class="ap-num">${_iaShares(h.shares)}</td>
+            <td class="ap-num">${_iaSignedShares(h.sharesChange)}</td>
+            <td class="ap-num">${_iaMoney(h.value)}</td>
+            <td class="ap-num ia-chevron">›</td>
+        </tr>`;
+    }).join('');
+    return `<table class="ap-table ia-table"><thead><tr>
+        <th>Institution</th><th class="ap-num">Ownership</th><th class="ap-num">Shares</th>
+        <th class="ap-num">Shares Δ</th><th class="ap-num">Value</th><th class="ap-num"></th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function showHolderDetail(idx) {
+    if (!_iaData) return;
+    const h = (_iaData.holders || [])[idx];
+    if (!h) return;
+    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+
+    const hist = h.history || [];
+    // Transaction history table, newest first.
+    const txRows = hist.slice().reverse().map(e => {
+        const type = _iaTxType(e);
+        return `<tr>
+            <td>${escHtml(e.period)}</td>
+            <td>${type ? _iaTag(type) : '<span style="color:var(--muted)">No change</span>'}</td>
+            <td class="ap-num">${_iaShares(e.shares)}</td>
+            <td class="ap-num">${_iaSignedShares(e.sharesChange)}</td>
+            <td class="ap-num">${_iaSignedPct(e.changePct)}</td>
+            <td class="ap-num">${_iaPct(e.ownership)}</td>
+            <td class="ap-num">${_iaMoney(e.value)}</td>
+        </tr>`;
+    }).join('');
+
+    const chartPoints = _iaOwnershipPoints(hist);
+
+    document.getElementById('iaBody').innerHTML = `
+        <button class="ia-back" onclick="renderInstitutionalActivityBack()">← All holders</button>
+        <h2 class="ia-detail-name">${escHtml(h.name)}</h2>
+        <div class="ia-detail-sub">Current ownership ${_iaPct(h.ownership)} · ${_iaShares(h.shares)} shares · ${_iaMoney(h.value)}${h.isMajor ? ' · Major holder' : ''}</div>
+        <div class="fp-section fp-section--profile">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Ownership % Over Time</h3></div>
+            ${chartPoints.length > 1 ? '<div class="ia-chart" id="iaChartContainer"></div>'
+                                     : '<div class="fp-section-empty">Not enough history to chart.</div>'}
+        </div>
+        <div class="fp-section fp-section--stats">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Transaction History</h3></div>
+            <table class="ap-table ia-table"><thead><tr>
+                <th>Quarter</th><th>Action</th><th class="ap-num">Shares</th>
+                <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
+                <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
+            </tr></thead><tbody>${txRows}</tbody></table>
+        </div>`;
+    document.getElementById('iaScrollOuter').scrollTop = 0;
+
+    if (chartPoints.length > 1) _iaRenderOwnershipChart(chartPoints);
+}
+
+function renderInstitutionalActivityBack() {
+    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    if (!_iaData) return;
+    document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(_iaData);
+    document.getElementById('iaScrollOuter').scrollTop = 0;
+}
+
+// History rows → ascending, de-duplicated {time, value} ownership-% points.
+function _iaOwnershipPoints(hist) {
+    const seen = new Set();
+    return (hist || [])
+        .filter(e => e.ownership != null && e.date)
+        .map(e => ({ time: e.date, value: Number(e.ownership) }))
+        .filter(p => { if (seen.has(p.time)) return false; seen.add(p.time); return true; })
+        .sort((a, b) => (a.time < b.time ? -1 : 1));
+}
+
+function _iaRenderOwnershipChart(points) {
+    const container = document.getElementById('iaChartContainer');
+    if (!container) return;
+    const chart = createBaseChart(container, {
+        rightPriceScale: { autoScale: true },
+        timeScale:   { fixLeftEdge: true, fixRightEdge: true, timeVisible: false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+        handleScale:  { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    });
+    _iaChart = chart;
+    new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
+
+    const series = chart.addAreaSeries({
+        lineColor:   '#58a6ff',
+        topColor:    'rgba(88,166,255,0.30)',
+        bottomColor: 'rgba(88,166,255,0.02)',
+        lineWidth:   2,
+        priceFormat: { type: 'custom', formatter: v => Number(v).toFixed(2) + '%' },
+    });
+    series.setData(points);
+    chart.timeScale().fitContent();
+}
+
 // Pretty-print an FMP date (either 'YYYY-MM-DD' or an ISO timestamp).
 function _apDate(s) {
     if (!s) return '—';
@@ -9226,6 +9546,7 @@ const _ESCAPE_PAGES = [
     ['transcriptPage',     () => hideTranscriptPage()],
     ['fundamentalsPage',   () => hideFundamentals()],
     ['analystPage',        () => hideAnalystActivity()],
+    ['institutionalPage',  () => hideInstitutionalActivity()],
     ['chartPage',          () => hideChart()],
     ['analyzePage',        () => hideAnalyzePage()],
     ['aiSuggestPage',      () => hideAISuggestions()],
