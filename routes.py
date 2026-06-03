@@ -29,6 +29,8 @@ from fmp import (
     _fmp_to_finnhub_quote, _fmp_to_finnhub_profile, _fmp_to_finnhub_metrics,
     _fmp_to_finnhub_news, _fmp_to_finnhub_recommendations, _fmp_to_finnhub_estimates,
     _candles_fmp, _earnings_history, _targets_fmp, _institutional_fmp,
+    _fundamentals_fmp, _analyst_activity_fmp,
+    _earnings_transcript_fmp, _earnings_transcript_data,
 )
 import ai
 import analyze
@@ -483,10 +485,10 @@ def _ep_metrics(ticker):
     return json_ok(_fmp_to_finnhub_metrics(ratios, keymet, quote, prof))
 
 def _ep_news(ticker):
-    # 90 days back. FMP uses 'from'/'to' YYYY-MM-DD.
+    # 180 days back. FMP uses 'from'/'to' YYYY-MM-DD.
     from datetime import datetime, timedelta
     today_str = datetime.utcnow().strftime('%Y-%m-%d')
-    from_str  = (datetime.utcnow() - timedelta(days=90)).strftime('%Y-%m-%d')
+    from_str  = (datetime.utcnow() - timedelta(days=180)).strftime('%Y-%m-%d')
     raw = (_fmp_get('/news/stock', symbols=ticker, from_=from_str, to=today_str, limit=50)
            or _fmp_get('/news/stock', symbols=ticker, limit=50)
            or [])
@@ -508,6 +510,37 @@ def _ep_summarize(ticker):
 def _ep_candles(ticker):
     return _candles_fmp(ticker, request.args.get('range', '1mo'))
 
+def _ep_company_description(ticker):
+    """Claude-reformatted version of the company's profile.description.
+    Loaded separately from /fundamentals so the page renders fast and the
+    formatted prose swaps in a few seconds later. Falls back to the raw
+    FMP description if Claude is unavailable or returns empty."""
+    profile = _first(_fmp_get_profile(ticker)) or {}
+    raw = (profile.get('description') or '').strip()
+    if not raw:
+        return json_ok({'description': '', 'source': 'fmp'})
+    # Skip Claude for very short descriptions — nothing to reformat.
+    if len(raw) < 200:
+        return json_ok({'description': raw, 'source': 'fmp'})
+    formatted, err = ai.format_company_description(ticker, raw)
+    if err or not formatted:
+        return json_ok({'description': raw, 'source': 'fmp'})
+    return json_ok({'description': formatted, 'source': 'claude'})
+
+
+def _ep_earnings_transcript(ticker):
+    """Fetch the latest earnings-call transcript and add a Claude-generated
+    bullet summary. The raw `content` field is always included so the frontend
+    can open a full-transcript page without a second round-trip."""
+    t = _earnings_transcript_data(ticker)
+    if not t:
+        return json_ok({'transcript': None})
+    summary_points = ai.summarize_earnings_transcript(
+        ticker, t.get('date', ''), t['content']
+    )
+    t['summary_points'] = summary_points
+    return json_ok({'transcript': t})
+
 
 _API_ROUTES = {
     # Lightweight: 1 FMP call → translate → return.
@@ -519,17 +552,22 @@ _API_ROUTES = {
     'estimates':        _ep_estimates,
     # Composite / multi-call endpoints.
     'targets':          _targets_fmp,
+    'analyst-activity': _analyst_activity_fmp,
     'institutional':    _institutional_fmp,
     'candles':          _ep_candles,
     'earnings-history': _earnings_history,
+    'fundamentals':     _fundamentals_fmp,
+    'earnings-transcript': _ep_earnings_transcript,
     # Claude-backed.
-    'summarize':        _ep_summarize,
-    'events':           ai.upcoming_events,
+    'summarize':           _ep_summarize,
+    'events':              ai.upcoming_events,
+    'company-description': _ep_company_description,
 }
 
 # Endpoints that hit FMP (so they need FMP_KEY). `summarize` is excluded
 # because it can still answer from no-news → fallback line.
 _API_FMP_REQUIRED = {
     'quote', 'profile', 'metrics', 'news', 'recommendations', 'estimates',
-    'targets', 'institutional', 'candles', 'earnings-history', 'events',
+    'targets', 'analyst-activity', 'institutional', 'candles', 'earnings-history', 'fundamentals',
+    'earnings-transcript', 'events', 'company-description',
 }

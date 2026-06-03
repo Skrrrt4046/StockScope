@@ -1373,6 +1373,512 @@
         }
         .qat-input:focus { border-color: var(--blue); }
 
+        /* ── Fundamentals page ────────────────────────────────────
+           Full-screen overlay launched from the "View Fundamentals" button.
+           Color-accented section cards, pill-styled categorical stats,
+           zebra-striped statement tables with emphasis on key rows. */
+        #fundamentalsPage {
+            position: fixed; inset: 0;
+            background: var(--bg);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+        }
+        #fundamentalsPage.active { display: flex; }
+
+        /* ── Analyst Activity page ───────────────────────────────
+           Reuses the fundamentals page shell (.fp-topbar / .fp-scroll-outer /
+           .fp-body / .fp-section / .fp-grid / .fp-stat) — only the table and
+           grade-pill styling below is page-specific. */
+        #transcriptPage {
+            position: fixed; inset: 0;
+            background: var(--bg);
+            z-index: 101;
+            display: none;
+            flex-direction: column;
+        }
+        #transcriptPage.active { display: flex; }
+
+        #analystPage {
+            position: fixed; inset: 0;
+            background: var(--bg);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+        }
+        #analystPage.active { display: flex; }
+        .ap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .ap-table th {
+            text-align: left; font-size: 10px; font-weight: 700;
+            text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+            padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
+        }
+        .ap-table td {
+            padding: 9px 10px; border-bottom: 1px solid var(--border);
+            color: var(--text); vertical-align: middle;
+        }
+        .ap-table tr:last-child td { border-bottom: none; }
+        .ap-table tbody tr {
+            transition: background .12s;
+        }
+        .ap-table tbody tr:hover td {
+            background: rgba(88, 166, 255, 0.06);
+        }
+        .ap-table td.ap-num { text-align: right; font-variant-numeric: tabular-nums; }
+        .ap-table th.ap-num { text-align: right; }
+        .ap-date { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .ap-grade {
+            display: inline-block; padding: 2px 8px; border-radius: 6px;
+            font-size: 11px; font-weight: 700; line-height: 1.5;
+        }
+        .ap-arrow { color: var(--muted); margin: 0 6px; }
+        .ap-action {
+            display: inline-block; padding: 1px 7px; border-radius: 5px;
+            font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+        }
+        .ap-action--up      { background: rgba(63,185,80,0.16);  color: #3fb950; }
+        .ap-action--down    { background: rgba(248,81,73,0.16);  color: #f85149; }
+        .ap-action--neutral { background: rgba(110,118,129,0.18); color: var(--muted); }
+        .ap-link { color: var(--blue); text-decoration: none; }
+        .ap-link:hover { text-decoration: underline; }
+
+        /* ── Recent Price Targets chart (stock price vs. analyst targets) ──
+           SVG chart with two lines; each analyst target is a clickable dot
+           that populates the detail panel. The full list lives below a
+           collapsible "View list" toggle. */
+        .pt-chart { margin-top: 6px; }
+        .pt-dot { transition: r 0.08s ease; }
+        .pt-dot:hover { r: 6; }
+        .pt-detail {
+            margin-top: 10px; padding: 10px 12px;
+            background: rgba(110,118,129,0.08);
+            border: 1px solid var(--border); border-radius: 8px;
+            font-size: 13px;
+        }
+        .pt-detail--empty { color: var(--muted); font-size: 12px; text-align: center; }
+        .pt-detail-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+        .pt-detail-date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+        .pt-detail-who { font-weight: 600; }
+        .pt-detail-grid { display: flex; flex-wrap: wrap; gap: 18px; }
+        .pt-detail-grid > div { display: flex; flex-direction: column; gap: 2px; }
+        .pt-detail-label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+        .pt-detail-val { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .pt-detail-news { margin-top: 8px; font-size: 12px; }
+        .pt-list-toggle {
+            margin-top: 12px; background: transparent; color: var(--blue);
+            border: 1px solid var(--border); border-radius: 6px;
+            padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+        }
+        .pt-list-toggle:hover { background: rgba(88,166,255,0.08); }
+        .pt-list-wrap { margin-top: 10px; }
+
+        /* ── Rating History stacked bar chart ────────────────────
+           Each column = one consensus snapshot; the bar is split into five
+           colour-coded rating-type segments. Hovering a column reveals an
+           absolutely-positioned tooltip with the exact per-rating counts. */
+        .rh-chart {
+            display: grid;
+            grid-template-columns: 36px 1fr;
+            column-gap: 8px;
+            margin-top: 6px;
+        }
+        .rh-yaxis { position: relative; height: 240px; }
+        .rh-ytick {
+            position: absolute; right: 0; transform: translateY(-50%);
+            font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
+        }
+        .rh-plot {
+            position: relative; height: 240px;
+            border-left: 1px solid var(--border);
+            border-bottom: 1px solid var(--border);
+        }
+        .rh-grid {
+            position: absolute; left: 0; right: 0;
+            border-top: 1px dashed rgba(255,255,255,0.06);
+        }
+        .rh-cols {
+            position: absolute; inset: 0;
+            display: flex; align-items: flex-end;
+            gap: 6px; padding: 0 4px;
+        }
+        .rh-col {
+            position: relative; flex: 1 1 0; height: 100%; min-width: 0;
+            display: flex; flex-direction: column;
+            justify-content: flex-end; align-items: center;
+        }
+        .rh-bar {
+            width: 100%; max-width: 46px;
+            display: flex; flex-direction: column;
+            border-radius: 4px 4px 0 0;
+            overflow: hidden;
+            transition: filter .12s;
+        }
+        .rh-col:hover .rh-bar { filter: brightness(1.2); }
+        .rh-seg { width: 100%; }
+        .rh-tip {
+            position: absolute; bottom: calc(100% + 8px); left: 50%;
+            transform: translateX(-50%);
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 11px; min-width: 158px;
+            box-shadow: 0 6px 22px rgba(0,0,0,0.55);
+            opacity: 0; visibility: hidden; pointer-events: none;
+            transition: opacity .12s;
+            z-index: 6;
+        }
+        .rh-tip--left  { left: 0;    transform: none; }
+        .rh-tip--right { left: auto; right: 0; transform: none; }
+        .rh-col:hover .rh-tip { opacity: 1; visibility: visible; }
+        .rh-tip-title {
+            font-size: 11px; font-weight: 700; color: var(--text);
+            margin-bottom: 7px; white-space: nowrap;
+            padding-bottom: 6px; border-bottom: 1px solid var(--border);
+        }
+        .rh-tip-row {
+            display: flex; align-items: center; gap: 7px;
+            font-size: 11px; color: var(--muted); padding: 2px 0;
+            white-space: nowrap;
+        }
+        .rh-tip-row .rh-tip-n {
+            margin-left: auto; color: var(--text); font-weight: 700;
+            font-variant-numeric: tabular-nums; padding-left: 14px;
+        }
+        .rh-dot { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+        .rh-xaxis { display: flex; gap: 6px; padding: 7px 4px 0; }
+        .rh-xlabel {
+            flex: 1 1 0; min-width: 0; text-align: center;
+            font-size: 10px; color: var(--muted); white-space: nowrap;
+        }
+        .rh-legend {
+            display: flex; flex-wrap: wrap; gap: 16px;
+            justify-content: center; margin-top: 16px;
+        }
+        .rh-legend-item {
+            display: flex; align-items: center; gap: 6px;
+            font-size: 11px; color: var(--muted);
+        }
+        .fp-topbar {
+            display: flex; align-items: center; gap: 14px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--border);
+            background: linear-gradient(180deg, var(--panel) 0%, rgba(22,27,34,0.95) 100%);
+            backdrop-filter: blur(8px);
+            flex-shrink: 0;
+        }
+        .fp-title {
+            font-size: 17px; font-weight: 700; color: var(--text);
+            letter-spacing: -0.01em;
+        }
+        /* Full-viewport scroll shell — scrollbar sits at the right edge of the screen */
+        .fp-scroll-outer {
+            flex: 1; overflow-y: auto;
+        }
+        .fp-body {
+            padding: 28px 24px 60px;
+            max-width: 1240px; width: 100%; margin: 0 auto;
+            box-sizing: border-box;
+        }
+        .fp-loading, .fp-section-empty {
+            color: var(--muted); font-size: 13px;
+            text-align: center; padding: 40px 20px;
+        }
+
+        /* ── Section card ────────────────────────────────────────
+           Each section has a coloured accent — left border + matching
+           title color + matching icon dot — so the eye can navigate the
+           dense page by colour as well as text. */
+        .fp-section {
+            margin-bottom: 22px;
+            background: linear-gradient(180deg, var(--panel) 0%, rgba(22,27,34,0.6) 100%);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--fp-accent, var(--blue));
+            border-radius: 10px;
+            padding: 20px 22px;
+            box-shadow: 0 1px 0 rgba(0,0,0,0.2);
+        }
+        .fp-section--profile     { --fp-accent: #58a6ff; }
+        .fp-section--stats       { --fp-accent: #a371f7; }
+        .fp-section--income      { --fp-accent: #3fb950; }
+        .fp-section--balance     { --fp-accent: #58a6ff; }
+        .fp-section--cashflow    { --fp-accent: #f0883e; }
+        .fp-section--growth      { --fp-accent: #3fb950; }
+        .fp-section--dividends   { --fp-accent: #d29922; }
+        .fp-section--splits      { --fp-accent: #58a6ff; }
+        .fp-section--executives  { --fp-accent: #a371f7; }
+        .fp-section--insiders    { --fp-accent: #f97316; }
+
+        .fp-section-title-row {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 16px; padding-bottom: 12px;
+            border-bottom: 1px solid var(--border);
+        }
+        .fp-section-title {
+            font-size: 15px; font-weight: 700;
+            color: var(--fp-accent, var(--text));
+            letter-spacing: -0.005em;
+            display: flex; align-items: center; gap: 10px;
+            margin: 0;
+        }
+        /* Glowing dot before the section title — picks up `currentColor` from
+           .fp-section-title so it matches the accent automatically. */
+        .fp-section-title::before {
+            content: '';
+            width: 9px; height: 9px;
+            border-radius: 50%;
+            background: currentColor;
+            box-shadow: 0 0 10px currentColor;
+            flex-shrink: 0;
+        }
+        /* When the title-row already has the title + a toggle / actions, drop
+           the bottom border on the inner title itself. */
+        .fp-section-title-row .fp-section-title { padding: 0; border: none; }
+
+        /* ── Stat grid (Profile + Key Statistics) ────────────────
+           Each stat tile gets a soft gradient background, larger value text,
+           uppercased label with extra tracking. Hover bumps the border to
+           the section accent colour. */
+        .fp-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 10px;
+        }
+        .fp-stat {
+            padding: 12px 14px;
+            background: linear-gradient(135deg, rgba(255,255,255,0.025) 0%, rgba(255,255,255,0) 60%), var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            transition: border-color .15s, transform .15s;
+        }
+        .fp-stat:hover {
+            border-color: var(--fp-accent, var(--blue));
+            transform: translateY(-1px);
+        }
+        .fp-stat-label {
+            font-size: 10px; color: var(--muted);
+            text-transform: uppercase; letter-spacing: 0.08em;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+        .fp-stat-value {
+            font-size: 16px; font-weight: 700; color: var(--text);
+            font-variant-numeric: tabular-nums;
+            word-break: break-word;
+            letter-spacing: -0.01em;
+        }
+        /* Pill-style value — for categorical fields like Exchange, Sector,
+           Industry, Currency. Reads more like a tag than a data point. */
+        .fp-stat-value.fp-pill {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 6px;
+            background: rgba(88, 166, 255, 0.12);
+            color: var(--blue);
+            border: 1px solid rgba(88, 166, 255, 0.25);
+            font-size: 13px;
+            font-weight: 600;
+        }
+        .fp-stat-value.fp-pill-violet {
+            background: rgba(163, 113, 247, 0.12);
+            color: #a371f7;
+            border-color: rgba(163, 113, 247, 0.25);
+        }
+        .fp-stat-value.fp-pill-amber {
+            background: rgba(210, 153, 34, 0.14);
+            color: #d29922;
+            border-color: rgba(210, 153, 34, 0.3);
+        }
+
+        /* ── Company description ─────────────────────────────────
+           Sits inside the Profile section under the stat grid. */
+        .fp-desc {
+            font-size: 14px; line-height: 1.7; color: var(--text);
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border);
+        }
+        .fp-desc p { margin: 0 0 12px 0; }
+        .fp-desc p:last-child { margin-bottom: 0; }
+        .fp-desc-list { margin: 10px 0 14px 0; padding-left: 22px; }
+        .fp-desc-list li {
+            margin-bottom: 6px; line-height: 1.55;
+            padding-left: 4px;
+        }
+        .fp-desc-list li::marker { color: var(--fp-accent, var(--blue)); }
+        .fp-desc-list li:last-child { margin-bottom: 0; }
+        .fp-desc-list:last-child { margin-bottom: 0; }
+        .fp-desc-loading {
+            color: var(--muted); font-style: italic; font-size: 12px;
+            text-align: center; padding: 10px 0;
+        }
+
+        /* ── Earnings Transcript (card summary + full-page view) ──
+           The Fundamentals card shows a bullet summary; the full transcript
+           page reuses .fp-transcript-content for the raw speaker turns. */
+        .fp-transcript-meta {
+            display: flex; align-items: center; gap: 10px;
+            margin-bottom: 14px; flex-wrap: wrap;
+        }
+        .fp-transcript-date {
+            font-size: 15px; font-weight: 700; color: var(--text);
+        }
+        .fp-transcript-quarter {
+            font-size: 11px; font-weight: 600; letter-spacing: .04em;
+            color: var(--fp-accent, var(--blue));
+            background: rgba(88,166,255,0.12);
+            padding: 2px 9px; border-radius: 999px;
+        }
+        /* Summary bullet list (shown in the Fundamentals card) */
+        .fp-transcript-summary-list {
+            margin: 0 0 16px 0; padding-left: 18px;
+            font-size: 13.5px; line-height: 1.7; color: var(--text);
+        }
+        .fp-transcript-summary-list li { margin-bottom: 8px; padding-left: 4px; }
+        .fp-transcript-summary-list li:last-child { margin-bottom: 0; }
+        .fp-transcript-summary-list li::marker { color: var(--fp-accent, var(--blue)); }
+        /* Footer row: right-aligned "Read Transcript" button */
+        .fp-transcript-footer {
+            display: flex; justify-content: flex-end;
+            margin-top: 12px; padding-top: 12px;
+            border-top: 1px solid var(--border);
+        }
+        /* Raw speaker-turn content (shown on the full transcript page) */
+        .fp-transcript-content {
+            font-size: 13.5px; line-height: 1.7; color: var(--text);
+        }
+        .fp-transcript-content p { margin: 0 0 12px 0; }
+        .fp-transcript-content p:last-child { margin-bottom: 0; }
+        .fp-transcript-speaker { font-weight: 700; color: var(--fp-accent, var(--blue)); }
+        .fp-transcript-loading, .fp-transcript-empty {
+            color: var(--muted); font-style: italic; font-size: 12px;
+            text-align: center; padding: 14px 0;
+        }
+
+        /* ── Statement tables ────────────────────────────────────
+           Wider rows, zebra striping (subtle), accent hover, key-row
+           emphasis (Total Revenue, Net Income, etc.), positive/negative
+           number coloring in the Growth section. */
+        .fp-table-wrap {
+            overflow-x: auto; margin: 0 -4px;
+            scrollbar-width: thin;
+            scrollbar-color: var(--border) rgba(255,255,255,0.04);
+        }
+        .fp-table-wrap::-webkit-scrollbar { height: 7px; }
+        .fp-table-wrap::-webkit-scrollbar-track {
+            background: rgba(255,255,255,0.04); border-radius: 4px;
+        }
+        .fp-table-wrap::-webkit-scrollbar-thumb {
+            background: var(--border); border-radius: 4px;
+        }
+        .fp-table-wrap::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+        .fp-table {
+            width: 100%; border-collapse: separate; border-spacing: 0;
+            font-size: 13px; font-variant-numeric: tabular-nums;
+        }
+        .fp-table thead th {
+            background: var(--bg);
+            position: sticky; top: 0;
+            font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+            color: var(--muted); text-align: right; font-weight: 700;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border);
+        }
+        .fp-table thead th:first-child {
+            text-align: left;
+            position: sticky; left: 0; z-index: 2;
+            background: var(--bg);
+            box-shadow: 2px 0 0 var(--border);
+        }
+        .fp-table tbody td {
+            padding: 9px 14px;
+            border-bottom: 1px solid rgba(48, 54, 61, 0.4);
+            text-align: right; color: var(--text);
+            white-space: nowrap;
+        }
+        .fp-table tbody td:first-child {
+            text-align: left;
+            color: var(--muted);
+            font-weight: 500;
+            position: sticky; left: 0; z-index: 1;
+            background: var(--bg);
+            box-shadow: 2px 0 0 var(--border);
+        }
+        .fp-table tbody tr:nth-child(even) td:first-child { background: #131920; }
+        .fp-table tbody tr.fp-row-emphasis td:first-child { background: #111a24; }
+        .fp-table tbody tr:nth-child(even) td { background: rgba(255,255,255,0.018); }
+        .fp-table tbody tr:hover td {
+            background: rgba(88, 166, 255, 0.06);
+        }
+        .fp-table tbody tr:last-child td { border-bottom: none; }
+        /* Key-row emphasis — used on rows like Total Revenue, Net Income,
+           Total Assets, Free Cash Flow. Heavier weight + left accent. */
+        .fp-table tbody tr.fp-row-emphasis td {
+            font-weight: 700;
+            color: var(--text);
+            background: rgba(88, 166, 255, 0.045);
+        }
+        .fp-table tbody tr.fp-row-emphasis td:first-child {
+            color: var(--text);
+            box-shadow: inset 3px 0 0 var(--fp-accent, var(--blue));
+        }
+        .fp-num-positive { color: #3fb950; }
+        .fp-num-negative { color: #f85149; }
+
+        /* ── Lists (dividends, splits, executives, insiders) ─────
+           Card-style row blocks with hover accent. */
+        .fp-list {
+            list-style: none; padding: 0; margin: 0;
+            font-size: 13px;
+            display: flex; flex-direction: column; gap: 6px;
+        }
+        .fp-list li {
+            padding: 11px 14px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            display: grid;
+            grid-template-columns: 120px 1fr auto;
+            gap: 14px;
+            align-items: center;
+            transition: border-color .12s, transform .12s;
+        }
+        .fp-list li:hover {
+            border-color: var(--fp-accent, var(--blue));
+            transform: translateX(2px);
+        }
+        .fp-list-date {
+            color: var(--muted); font-variant-numeric: tabular-nums;
+            font-weight: 500; font-size: 12px;
+        }
+        .fp-list-amount {
+            color: var(--text); font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        .fp-link { color: var(--blue); text-decoration: none; }
+        .fp-link:hover { text-decoration: underline; }
+
+        /* ── Annual / Quarterly toggle ───────────────────────────
+           Pill group, picks up the active accent on the selected option. */
+        .fp-period-toggle {
+            display: inline-flex; gap: 2px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 3px;
+        }
+        .fp-period-btn {
+            background: transparent; border: none;
+            color: var(--muted); border-radius: 5px;
+            padding: 4px 12px; font-size: 11px; font-weight: 700;
+            cursor: pointer; transition: all .12s;
+            text-transform: uppercase; letter-spacing: 0.05em;
+        }
+        .fp-period-btn:hover { color: var(--text); }
+        .fp-period-btn.active {
+            background: var(--fp-accent, var(--blue));
+            color: #0d1117;
+        }
+
         /* ── Split layout ── */
         .tt-split {
             display: flex;
@@ -2187,6 +2693,45 @@
     </div>
 </div>
 
+<!-- Full-screen fundamentals page -->
+<div id="fundamentalsPage">
+    <div class="fp-topbar">
+        <button class="btn-ghost" onclick="hideFundamentals()">← Back</button>
+        <div class="fp-title" id="fpTitle"></div>
+    </div>
+    <div class="fp-scroll-outer" id="fpScrollOuter">
+        <div class="fp-body" id="fpBody">
+            <div class="fp-loading">Loading fundamentals…</div>
+        </div>
+    </div>
+</div>
+
+<!-- Full-screen earnings transcript page -->
+<div id="transcriptPage">
+    <div class="fp-topbar">
+        <button class="btn-ghost" onclick="hideTranscriptPage()">← Back</button>
+        <div class="fp-title" id="txpTitle"></div>
+    </div>
+    <div class="fp-scroll-outer" id="txpScrollOuter">
+        <div class="fp-body" id="txpBody">
+            <div class="fp-loading">Loading transcript…</div>
+        </div>
+    </div>
+</div>
+
+<!-- Full-screen analyst activity page -->
+<div id="analystPage">
+    <div class="fp-topbar">
+        <button class="btn-ghost" onclick="hideAnalystActivity()">← Back</button>
+        <div class="fp-title" id="apTitle"></div>
+    </div>
+    <div class="fp-scroll-outer" id="apScrollOuter">
+        <div class="fp-body" id="apBody">
+            <div class="fp-loading">Loading analyst activity…</div>
+        </div>
+    </div>
+</div>
+
 <!-- Full-screen chart page -->
 <div id="chartPage">
     <div class="chart-page-topbar">
@@ -2352,7 +2897,6 @@ function goHome() {
 
 // ── Track Trades ─────────────────────────────────────────────
 const _livePrices       = {};    // { TICKER: latestPrice }
-let   _ttAutoCloseTimer = null;  // setInterval handle for auto-close polling
 
 // ── Toast notification ────────────────────────────────────────
 function _showAutoCloseToast(ticker, reason, price) {
@@ -2371,13 +2915,19 @@ function _showAutoCloseToast(ticker, reason, price) {
     }, 6000);
 }
 
-// ── Auto-close polling ────────────────────────────────────────
-async function _autoCheckTrades() {
-    let trades = Store.getActiveTrades();
-    if (!trades.length) { _stopAutoCheck(); return; }
+// ── Folder-scoped price refresh + auto-close ──────────────────
+// Runs on demand when a folder is *visited* (Track Trades opened or a folder
+// tab selected) — NOT on a background timer. Fetches fresh quotes for only the
+// tickers in `folderId` (defaults to the current folder), auto-closes any trade
+// that hit its TP/SL, and re-renders if the page is open. Trades in other
+// folders are left untouched until their folder is visited.
+async function _autoCheckTrades(folderId = _getCurrentFolderId()) {
+    const inFolder = t => (t.folderId || DEFAULT_FOLDER_ID) === folderId;
+    const watched  = Store.getActiveTrades().filter(inFolder);
+    if (!watched.length) return;
 
-    // Fetch fresh prices for every tracked ticker
-    const tickers = [...new Set(trades.map(t => t.ticker))];
+    // Fetch fresh prices for this folder's tickers only.
+    const tickers = [...new Set(watched.map(t => t.ticker))];
     await Promise.all(tickers.map(async ticker => {
         try {
             const q = await fi(`/api/quote/${ticker}`);
@@ -2385,13 +2935,14 @@ async function _autoCheckTrades() {
         } catch (_) {}
     }));
 
-    // Re-read in case a concurrent action changed storage
-    trades = Store.getActiveTrades();
+    // Re-read in case a concurrent action changed storage.
     const closed    = Store.getClosedTrades();
     const remaining = [];
     let   anyHit    = false;
 
-    for (const t of trades) {
+    for (const t of Store.getActiveTrades()) {
+        // Only auto-close trades in the folder we just refreshed prices for.
+        if (!inFolder(t)) { remaining.push(t); continue; }
         const price = _livePrices[t.ticker];
         let reason  = null;
         if (price != null && t.tp != null && t.sl != null) {
@@ -2423,23 +2974,10 @@ async function _autoCheckTrades() {
     if (anyHit) {
         Store.saveActiveTrades(remaining);
         Store.saveClosedTrades(closed);
-        if (document.getElementById('trackTradesPage')?.classList.contains('active')) {
-            renderTrackedTradesTable();
-        }
-        if (!remaining.length) _stopAutoCheck();
     }
-}
-
-function _startAutoCheck() {
-    if (_ttAutoCloseTimer) return;                                    // already running
-    if (!Store.getActiveTrades().length) return; // nothing to watch
-    _autoCheckTrades();                                               // run immediately
-    _ttAutoCloseTimer = setInterval(_autoCheckTrades, 60_000);       // then every 60 s
-}
-
-function _stopAutoCheck() {
-    clearInterval(_ttAutoCloseTimer);
-    _ttAutoCloseTimer = null;
+    if (document.getElementById('trackTradesPage')?.classList.contains('active')) {
+        renderTrackedTradesTable();
+    }
 }
 
 // ── Folders ───────────────────────────────────────────────────
@@ -2482,6 +3020,9 @@ function selectFolder(id) {
     _setCurrentFolderId(id);
     renderFolderBar();
     renderTrackedTradesTable();
+    // Refresh live prices + auto-close for the folder being visited, then
+    // re-render with the fresh quotes.
+    _autoCheckTrades(id).then(() => renderTrackedTradesTable());
     // Show the "what you missed" popup for the newly-selected strategy too.
     _checkAndShowAutoCloseSummary(id);
 }
@@ -2577,7 +3118,9 @@ function confirmFolderPicker(folderId) {
     const notesEl = document.getElementById('vtNotes');
     if (notesEl) notesEl.value = '';
 
-    _startAutoCheck();
+    // Fetch a live price for the new trade's folder once (user action, not a
+    // background poll) so it shows a current P&L and is checked against TP/SL.
+    _autoCheckTrades(folderId).then(() => renderTrackedTradesTable());
 
     const flash = document.getElementById('ttFlash');
     if (flash) {
@@ -2809,7 +3352,9 @@ function confirmQuickAddTrade() {
         const activeList = Store.getActiveTrades();
         activeList.unshift(trade);
         Store.saveActiveTrades(activeList);
-        _startAutoCheck();   // start polling if it wasn't already
+        // One live-price fetch + TP/SL check for this trade's folder (user
+        // action). Re-render happens below once the table is shown.
+        _autoCheckTrades(folderId).then(() => renderTrackedTradesTable());
     }
 
     // ── Close modal + re-render so the user sees their new trade ──
@@ -2829,17 +3374,6 @@ function confirmQuickAddTrade() {
         flash.classList.add('show');
         setTimeout(() => flash.classList.remove('show'), 1800);
     }
-}
-
-async function _fetchLivePrices() {
-    const trades  = Store.getActiveTrades();
-    const tickers = [...new Set(trades.map(t => t.ticker))];
-    await Promise.all(tickers.map(async ticker => {
-        try {
-            const q = await fi(`/api/quote/${ticker}`);
-            if (q?.c) _livePrices[ticker] = q.c;
-        } catch (_) {}
-    }));
 }
 
 // ── View Trade page ──────────────────────────────────────────
@@ -4573,15 +5107,19 @@ function _renderViewTradeChart(trade, candles) {
     const tpTitle = closedAtTp ? 'Closed · Take Profit' : 'Take Profit';
     const slTitle = closedAtSl ? 'Closed · Stop Loss'   : 'Stop Loss';
 
-    if (trade.tp    != null) series.createPriceLine({ price: trade.tp,    color: '#3fb950', axisLabelColor: 'rgba(63,185,80,0.55)',  title: tpTitle, ...lineCfg });
-    if (trade.entry != null) series.createPriceLine({ price: trade.entry, color: '#58a6ff', axisLabelColor: 'rgba(88,166,255,0.55)', title: 'Entry', ...lineCfg });
-    if (trade.sl    != null) series.createPriceLine({ price: trade.sl,    color: '#f85149', axisLabelColor: 'rgba(248,81,73,0.55)',  title: slTitle, ...lineCfg });
+    // axisLabelColor at 0.15 alpha — labels are clearly readable but candles
+    // behind them remain visible. The solid `color` keeps the actual price
+    // line on the chart at full opacity so the line's position stays obvious;
+    // only the badge that floats by the price axis is dimmed.
+    if (trade.tp    != null) series.createPriceLine({ price: trade.tp,    color: '#3fb950', axisLabelColor: 'rgba(63,185,80,0.15)',  title: tpTitle, ...lineCfg });
+    if (trade.entry != null) series.createPriceLine({ price: trade.entry, color: '#58a6ff', axisLabelColor: 'rgba(88,166,255,0.15)', title: 'Entry', ...lineCfg });
+    if (trade.sl    != null) series.createPriceLine({ price: trade.sl,    color: '#f85149', axisLabelColor: 'rgba(248,81,73,0.15)',  title: slTitle, ...lineCfg });
 
     if (isClosed && closedPrice != null && !closedAtTp && !closedAtSl) {
         series.createPriceLine({
             price: closedPrice,
             color: '#f0883e',
-            axisLabelColor: 'rgba(240,136,62,0.55)',
+            axisLabelColor: 'rgba(240,136,62,0.15)',
             title: 'Closed',
             ...lineCfg,
         });
@@ -4818,7 +5356,10 @@ function showTrackedTrades() {
     renderFolderBar();
     renderTrackedTradesTable();
     document.getElementById('trackTradesPage').classList.add('active');
-    _fetchLivePrices().then(() => renderTrackedTradesTable());
+    // Refresh live prices + auto-close for the current folder only, then
+    // re-render. This is the sole trigger for quote fetches now — there is no
+    // background polling.
+    _autoCheckTrades().then(() => renderTrackedTradesTable());
     // After the page is up, surface anything that auto-closed in the current
     // strategy folder since the last time the user viewed it.
     _checkAndShowAutoCloseSummary(_getCurrentFolderId());
@@ -5765,7 +6306,10 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
 
         <!-- Key Metrics -->
         <div class="card">
-            <div class="card-title">Key Metrics</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Key Metrics</div>
+                <button class="btn" onclick="showFundamentals()" title="View company profile, financial statements, and more">View Fundamentals</button>
+            </div>
             <div class="grid">
                 ${met('Market Cap', fmtCap(profile.marketCapitalization))}
                 ${met('Avg Vol (3M)',  avgVol3m  != null ? fmtVolRaw(avgVol3m)  : fmtVol(m['3MonthAverageTradingVolume']))}
@@ -5779,7 +6323,10 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
 
         <!-- Analyst Recommendations -->
         <div class="card">
-            <div class="card-title">Analyst Recommendations</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Analyst Recommendations</div>
+                <button class="btn" onclick="showAnalystActivity()" title="View recent analyst grades, price targets, and rating history">Analyst Activity</button>
+            </div>
             ${renderAnalystSection(recommendations, targets, estimates, quote.c, candles)}
         </div>
 
@@ -5794,8 +6341,8 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
         <!-- News -->
         <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-                <div class="card-title" style="margin-bottom:0">News — Past 6 Months</div>
-                <button class="btn" onclick="showChart()">On Chart</button>
+                <div class="card-title" style="margin-bottom:0">News</div>
+                <button class="btn" onclick="showChart()">News On Chart</button>
             </div>
             <div class="news-note">${newsItems.length} article${newsItems.length !== 1 ? 's' : ''} found</div>
             ${newsItems.length === 0
@@ -6149,11 +6696,27 @@ async function loadVtEvents(ticker) {
             container.innerHTML = '<div class="vt-events-empty">No upcoming events found.</div>';
             return;
         }
+
+        // Safety-net filter: server already strips past dates, but if the
+        // backend's in-memory cache straddles midnight (or the server is in
+        // a different timezone than the user) a yesterday-event could slip
+        // through. Compare in YYYY-MM-DD form so timezone math can't bite us.
+        const today = new Date();
+        const todayIso = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+        const upcoming = events.filter(ev =>
+            typeof ev?.date === 'string' && ev.date.slice(0, 10) >= todayIso
+        );
+
+        if (!upcoming.length) {
+            container.innerHTML = '<div class="vt-events-empty">No upcoming events found.</div>';
+            return;
+        }
+
         const fmt = (dateStr) => {
             const d = new Date(dateStr + 'T00:00:00');
             return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
         };
-        container.innerHTML = events.map(ev => `
+        container.innerHTML = upcoming.map(ev => `
             <div class="vt-event-item">
                 <span class="vt-event-date">${fmt(ev.date)}</span>
                 <span class="vt-event-title">${ev.event}</span>
@@ -7184,6 +7747,1023 @@ function hideChart() {
     document.body.style.overflow = '';
 }
 
+// ── Fundamentals page ────────────────────────────────────────
+// Full-screen overlay launched from the Key Metrics "View Fundamentals"
+// button. One backend round-trip fetches everything in parallel; the
+// renderer below picks fields off each FMP section and lays them out.
+let _fundamentalsData = null;          // last loaded payload, kept for period-toggle re-renders
+let _fundamentalsPeriodIncome   = 'annual';  // 'annual' | 'quarter'
+let _fundamentalsPeriodBalance  = 'annual';
+let _fundamentalsPeriodCashflow = 'annual';
+// Company description state — the formatted version arrives separately from
+// the bulk fundamentals payload (Claude reformat takes a few extra seconds).
+// We render a "Loading description…" placeholder until this resolves, never
+// the FMP raw text — surfacing the raw version for a moment before it gets
+// replaced is visually jarring.
+let _fpDescPending = false;            // true while Claude is reformatting
+let _fpDescResult  = null;             // resolved formatted (or raw fallback) text, null if absent
+// Latest earnings-call transcript — loaded separately from the bulk payload
+// (it's a two-step FMP fetch and the content can be tens of KB). We render a
+// loading placeholder until the parallel fetch resolves.
+let _fpTranscriptPending = false;      // true while the transcript fetch is in flight
+let _fpTranscriptResult  = null;       // resolved {date, period, year, content}, null if absent
+
+async function showFundamentals() {
+    if (!_chartTicker) return;
+    const ticker = _chartTicker;   // capture for late-arriving description swap
+    document.getElementById('fpTitle').textContent = `${ticker} — Fundamentals`;
+    document.getElementById('fpBody').innerHTML = '<div class="fp-loading">Loading fundamentals…</div>';
+    document.getElementById('fundamentalsPage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+
+    // Reset description state — first render will show a loading placeholder
+    // instead of the FMP raw text, so the user never sees the dense paragraph.
+    _fpDescPending = true;
+    _fpDescResult  = null;
+
+    // Reset transcript state — same loading-placeholder pattern as the
+    // description, since the transcript also arrives after the bulk payload.
+    _fpTranscriptPending = true;
+    _fpTranscriptResult  = null;
+
+    // Fire the description reformat in parallel with the bulk fundamentals
+    // fetch. Claude takes a few extra seconds — we don't want to block the
+    // page render on it. .catch keeps the chain alive on failure.
+    const descPromise = fi(`/api/company-description/${ticker}`).catch(() => null);
+
+    // Same deal for the latest earnings-call transcript — a two-step FMP
+    // fetch that can return tens of KB. Don't block the page render on it.
+    const transcriptPromise = fi(`/api/earnings-transcript/${ticker}`).catch(() => null);
+
+    try {
+        const data = await fi(`/api/fundamentals/${ticker}`);
+        _fundamentalsData = data;
+        _fundamentalsPeriodIncome   = 'annual';
+        _fundamentalsPeriodBalance  = 'annual';
+        _fundamentalsPeriodCashflow = 'annual';
+        renderFundamentals();
+        // Only on INITIAL open — period toggles inside renderFundamentals
+        // preserve scroll position so the user stays where they're reading.
+        document.getElementById('fpScrollOuter').scrollTop = 0;
+    } catch (e) {
+        document.getElementById('fpBody').innerHTML =
+            `<div class="fp-loading" style="color:#f85149">Failed to load fundamentals: ${escHtml(e.message)}</div>`;
+        return;
+    }
+
+    // ── Description swap, once Claude responds ──
+    // If the user navigated away (different ticker, closed the page) before
+    // Claude returned, we skip the swap — the staleness checks protect us.
+    const descData = await descPromise;
+    if (!_fundamentalsData) return;             // page was closed
+    if (_chartTicker !== ticker) return;        // user switched tickers
+
+    _fpDescPending = false;
+    _fpDescResult  = descData?.description || null;
+
+    // Swap the loading placeholder for the resolved description — targeted
+    // DOM update so the user doesn't get bounced to the top of the page.
+    // Guarded (not early-returned) so a missing block can't also skip the
+    // transcript swap below.
+    const block = document.querySelector('#fpBody .fp-desc');
+    if (block) {
+        if (_fpDescResult) {
+            block.classList.remove('fp-desc-loading');
+            block.innerHTML = _fpRenderDescription(_fpDescResult);
+        } else {
+            block.remove();                     // description couldn't be loaded; hide block entirely
+        }
+    }
+
+    // ── Transcript swap, once the two-step FMP fetch resolves ──
+    const transcriptData = await transcriptPromise;
+    if (!_fundamentalsData) return;             // page was closed
+    if (_chartTicker !== ticker) return;        // user switched tickers
+
+    _fpTranscriptPending = false;
+    _fpTranscriptResult  = transcriptData?.transcript || null;
+
+    // Targeted swap of just the transcript block, so the user isn't bounced
+    // to the top of the page while reading another section.
+    const txBlock = document.querySelector('#fpBody .fp-transcript');
+    if (txBlock) txBlock.outerHTML = _fpTranscriptInner();
+}
+
+// Convert Claude's reformatted plain text into HTML — paragraphs separated
+// by blank lines, bullet lines starting with • / - / * collected into <ul>.
+function _fpRenderDescription(text) {
+    if (!text) return '';
+    const paragraphs = String(text).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+    return paragraphs.map(p => {
+        const lines = p.split('\n').map(l => l.trim()).filter(Boolean);
+        const allBullets = lines.length >= 2 && lines.every(l => /^[•\-\*]\s/.test(l));
+        if (allBullets) {
+            const items = lines.map(l => escHtml(l.replace(/^[•\-\*]\s+/, '')));
+            return `<ul class="fp-desc-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>`;
+        }
+        return `<p>${escHtml(p)}</p>`;
+    }).join('');
+}
+
+// Inner HTML for the Latest Earnings Transcript section. Always wrapped in a
+// single `.fp-transcript` element so the async swap can replace it wholesale
+// regardless of which of the three states (loading / empty / loaded) is shown.
+function _fpTranscriptInner() {
+    if (_fpTranscriptPending) {
+        return `<div class="fp-transcript fp-transcript-loading">Summarizing transcript…</div>`;
+    }
+    if (!_fpTranscriptResult || !_fpTranscriptResult.content) {
+        return `<div class="fp-transcript fp-transcript-empty">No earnings call transcript available for this company.</div>`;
+    }
+    const t = _fpTranscriptResult;
+    const dateStr = _fpFmtDate(t.date) || escHtml(t.date || '—');
+    const label   = [t.period, t.year].filter(Boolean).join(' ');
+
+    const points = Array.isArray(t.summary_points) ? t.summary_points : [];
+    const summaryHtml = points.length
+        ? `<ul class="fp-transcript-summary-list">${points.map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
+        : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`;
+
+    return `<div class="fp-transcript">
+        <div class="fp-transcript-meta">
+            <span class="fp-transcript-date">${dateStr}</span>
+            ${label ? `<span class="fp-transcript-quarter">${escHtml(String(label))}</span>` : ''}
+        </div>
+        ${summaryHtml}
+        <div class="fp-transcript-footer">
+            <button class="btn" onclick="showTranscriptPage()">Read Transcript</button>
+        </div>
+    </div>`;
+}
+
+// Render the raw speaker-turn content of a transcript into paragraphs.
+// FMP delimits speaker turns with single newlines; each line gets its
+// "Speaker Name:" prefix bolded. No meta header — callers render that.
+function _fpRenderTranscriptBody(t) {
+    const turns = String(t.content).split('\n').map(l => l.trim()).filter(Boolean);
+    return `<div class="fp-transcript-content">${turns.map(line => {
+        const m = line.match(/^([^:]{1,60}):\s+([\s\S]*)$/);
+        if (m) {
+            return `<p><span class="fp-transcript-speaker">${escHtml(m[1])}:</span> ${escHtml(m[2])}</p>`;
+        }
+        return `<p>${escHtml(line)}</p>`;
+    }).join('')}</div>`;
+}
+
+function hideFundamentals() {
+    document.getElementById('fundamentalsPage').classList.remove('active');
+    document.body.style.overflow = '';
+    _fundamentalsData = null;
+}
+
+// ── Full transcript page ──────────────────────────────────────
+// Opened from the "Read Transcript" button in the Fundamentals card.
+// Reads _fpTranscriptResult (already fetched) so no extra network call.
+function showTranscriptPage() {
+    const t = _fpTranscriptResult;
+    if (!t || !t.content) return;
+    const label   = [t.period, t.year].filter(Boolean).join(' ');
+    const dateStr = _fpFmtDate(t.date) || escHtml(t.date || '');
+    document.getElementById('txpTitle').textContent =
+        `${_chartTicker} — Earnings Call${label ? ' · ' + label : ''}${dateStr ? ' · ' + dateStr : ''}`;
+    document.getElementById('txpBody').innerHTML = `<div class="fp-section" style="max-width:none">${_fpRenderTranscriptBody(t)}</div>`;
+    document.getElementById('transcriptPage').classList.add('active');
+    document.getElementById('txpScrollOuter').scrollTop = 0;
+}
+
+function hideTranscriptPage() {
+    document.getElementById('transcriptPage').classList.remove('active');
+}
+
+// ── Analyst Activity page ────────────────────────────────────
+// Standalone page reached from the Analyst Recommendations card. Pulls every
+// FMP analyst endpoint (recent grades, per-analyst price targets, consensus,
+// target summary, rating history) via /api/analyst-activity and renders them
+// as a stack of fp-section cards.
+async function showAnalystActivity() {
+    if (!_chartTicker) return;
+    const ticker = _chartTicker;
+    document.getElementById('apTitle').textContent = `${ticker} — Analyst Activity`;
+    document.getElementById('apBody').innerHTML = '<div class="fp-loading">Loading analyst activity…</div>';
+    document.getElementById('analystPage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+
+    try {
+        const data = await fi(`/api/analyst-activity/${ticker}`);
+        if (_chartTicker !== ticker) return;   // user navigated away mid-fetch
+        // Fetch a candle history long enough to span the oldest price target,
+        // so the Recent Price Targets chart can plot the stock-price line
+        // alongside the analyst targets. Non-fatal: chart degrades gracefully.
+        let candles = null;
+        try {
+            candles = await fi(`/api/candles/${ticker}?range=${_ptCandleRange(data.priceTargets)}`);
+        } catch (_) { /* chart will render targets-only */ }
+        if (_chartTicker !== ticker) return;
+        document.getElementById('apBody').innerHTML = renderAnalystActivity(data, candles);
+        document.getElementById('apScrollOuter').scrollTop = 0;
+    } catch (e) {
+        document.getElementById('apBody').innerHTML =
+            `<div class="fp-loading" style="color:#f85149">Failed to load analyst activity: ${escHtml(e.message)}</div>`;
+    }
+}
+
+function hideAnalystActivity() {
+    document.getElementById('analystPage').classList.remove('active');
+    document.body.style.overflow = '';
+}
+
+// Pretty-print an FMP date (either 'YYYY-MM-DD' or an ISO timestamp).
+function _apDate(s) {
+    if (!s) return '—';
+    const d = new Date(String(s).length <= 10 ? s + 'T00:00:00' : s);
+    if (isNaN(d)) return escHtml(String(s).slice(0, 10));
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+// Colour a grade label by its sentiment (buy-ish green, sell-ish red, else grey).
+function _apGradeColor(grade) {
+    const g = String(grade || '').toLowerCase();
+    if (/strong buy|buy|outperform|overweight|accumulate|positive/.test(g)) return '#3fb950';
+    if (/strong sell|sell|underperform|underweight|reduce|negative/.test(g)) return '#f85149';
+    if (/hold|neutral|equal|market perform|in-line|inline/.test(g))         return '#d29922';
+    return 'var(--muted)';
+}
+function _apGradePill(grade) {
+    if (!grade) return '<span style="color:var(--muted)">—</span>';
+    const c = _apGradeColor(grade);
+    return `<span class="ap-grade" style="color:${c};background:${c}22">${escHtml(grade)}</span>`;
+}
+
+// Classify the broker action into up / down / neutral for the coloured tag.
+function _apActionTag(action, prev, next) {
+    let cls = 'ap-action--neutral', label = action || '';
+    const a = String(action || '').toLowerCase();
+    if (/upgrade|initiate.*buy|raise/.test(a))   { cls = 'ap-action--up'; }
+    else if (/downgrade|lower|cut/.test(a))      { cls = 'ap-action--down'; }
+    else if (!action && prev && next) {
+        // No explicit action — infer direction from grade sentiment shift.
+        const order = g => /strong buy/.test(g) ? 5 : /buy|outperform|overweight/.test(g) ? 4
+                         : /hold|neutral|equal|market perform/.test(g) ? 3
+                         : /strong sell/.test(g) ? 1 : /sell|underperform|underweight/.test(g) ? 2 : 3;
+        const dp = order(String(prev).toLowerCase()), dn = order(String(next).toLowerCase());
+        if (dn > dp)      { cls = 'ap-action--up';   label = 'Upgrade'; }
+        else if (dn < dp) { cls = 'ap-action--down'; label = 'Downgrade'; }
+        else              { label = 'Maintains'; }
+    }
+    if (!label) label = '—';
+    return `<span class="ap-action ${cls}">${escHtml(label)}</span>`;
+}
+
+function renderAnalystActivity(data, candles) {
+    data = data || {};
+    const sections = [];
+
+    // ── Consensus summary + price-target summary stat tiles ──
+    const c = data.consensus || {}, pt = data.priceTarget || {}, sum = data.priceTargetSummary || {};
+    const totalRatings = (c.strongBuy||0)+(c.buy||0)+(c.hold||0)+(c.sell||0)+(c.strongSell||0);
+    const stat = (label, val) =>
+        `<div class="fp-stat"><div class="fp-stat-label">${label}</div><div class="fp-stat-value">${val}</div></div>`;
+    const overviewTiles = [
+        stat('Consensus', c.consensus ? escHtml(c.consensus) : '—'),
+        stat('Total Ratings', totalRatings || '—'),
+        stat('Strong Buy / Buy', `${c.strongBuy||0} / ${c.buy||0}`),
+        stat('Hold', `${c.hold||0}`),
+        stat('Sell / Strong Sell', `${c.sell||0} / ${c.strongSell||0}`),
+        stat('Avg Target', fmtP(pt.targetMean)),
+        stat('Target Range', (pt.targetLow!=null||pt.targetHigh!=null) ? `${fmtP(pt.targetLow)} – ${fmtP(pt.targetHigh)}` : '—'),
+        stat('Median Target', fmtP(pt.targetMedian)),
+        stat('# Analysts', pt.numberOfAnalysts != null ? pt.numberOfAnalysts : '—'),
+    ].join('');
+    sections.push(`<div class="fp-section fp-section--profile">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Consensus Overview</h3></div>
+        <div class="fp-grid">${overviewTiles}</div>
+    </div>`);
+
+    // ── Price-target averages by period ──
+    const ptsRows = [
+        ['Last Month',   sum.lastMonthCount,   sum.lastMonthAvgPriceTarget],
+        ['Last Quarter', sum.lastQuarterCount, sum.lastQuarterAvgPriceTarget],
+        ['Last Year',    sum.lastYearCount,    sum.lastYearAvgPriceTarget],
+        ['All Time',     sum.allTimeCount,     sum.allTimeAvgPriceTarget],
+    ].filter(r => r[1] != null || r[2] != null);
+    if (ptsRows.length) {
+        const rows = ptsRows.map(([lbl, cnt, avg]) =>
+            `<tr><td>${lbl}</td><td class="ap-num">${cnt != null ? cnt : '—'}</td><td class="ap-num">${fmtP(avg)}</td></tr>`).join('');
+        sections.push(`<div class="fp-section fp-section--stats">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Price Target Summary</h3></div>
+            <table class="ap-table"><thead><tr><th>Period</th><th class="ap-num"># Targets</th><th class="ap-num">Avg Target</th></tr></thead>
+            <tbody>${rows}</tbody></table>
+        </div>`);
+    }
+
+    // ── Recent grade actions (upgrades / downgrades / initiations) ──
+    const grades = data.grades || [];
+    let gradesBody;
+    if (!grades.length) {
+        gradesBody = '<div class="fp-section-empty">No recent grade actions.</div>';
+    } else {
+        const rows = grades.map(g => `<tr>
+            <td class="ap-date">${_apDate(g.date)}</td>
+            <td>${escHtml(g.company || '—')}</td>
+            <td>${_apActionTag(g.action, g.previousGrade, g.newGrade)}</td>
+            <td>${g.previousGrade ? _apGradePill(g.previousGrade) : '<span style="color:var(--muted)">—</span>'}<span class="ap-arrow">→</span>${_apGradePill(g.newGrade)}</td>
+        </tr>`).join('');
+        gradesBody = `<table class="ap-table"><thead><tr><th>Date</th><th>Firm</th><th>Action</th><th>Grade Change</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+    sections.push(`<div class="fp-section fp-section--insiders">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Grades</h3></div>
+        ${gradesBody}
+    </div>`);
+
+    // ── Recent per-analyst price targets (chart + collapsible list) ──
+    sections.push(buildRecentTargetsSection(data.priceTargets || [], candles));
+
+    // ── Rating consensus history ──
+    const hist = data.historical || [];
+    if (hist.length) {
+        sections.push(`<div class="fp-section fp-section--growth">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Rating History</h3></div>
+            ${buildRatingHistoryChart(hist)}
+        </div>`);
+    }
+
+    return sections.join('');
+}
+
+// ── Recent Price Targets: chart + clickable dots + collapsible list ──
+// Holds the price targets sorted OLDEST → NEWEST. The dot click handlers
+// index into this array, so it must stay in sync with the chart's dot order.
+let _apPtSorted = [];
+const PT_STOCK_COL  = '#58a6ff';   // stock-price line (blue)
+const PT_TARGET_COL = '#f5a623';   // analyst-target line + dots (amber)
+
+// Parse an FMP date (either 'YYYY-MM-DD' or an ISO timestamp) to epoch ms.
+function _ptParseTs(d) {
+    const s = String(d || '');
+    const ts = Date.parse(s.length <= 10 ? s + 'T00:00:00' : s);
+    return isFinite(ts) ? ts : NaN;
+}
+
+// Pick the smallest candle range that spans the oldest price target, so the
+// stock-price line covers every plotted target. Defaults to 1y when empty.
+function _ptCandleRange(targets) {
+    let oldest = Infinity;
+    for (const t of (targets || [])) {
+        const ts = _ptParseTs(t && t.date);
+        if (isFinite(ts) && ts < oldest) oldest = ts;
+    }
+    if (!isFinite(oldest)) return '1y';
+    const days = (Date.now() - oldest) / 86400000;
+    if (days <= 175) return '6mo';
+    if (days <= 360) return '1y';
+    if (days <= 720) return '2y';
+    return '5y';
+}
+
+function buildRecentTargetsSection(targets, candles) {
+    // Sort oldest → newest; this ordering is the index space for dot clicks.
+    const sorted = (targets || [])
+        .map(t => ({ ...t, _ts: _ptParseTs(t.date), _tp: Number(t.priceTarget) }))
+        .filter(t => isFinite(t._ts) && isFinite(t._tp))
+        .sort((a, b) => a._ts - b._ts);
+    _apPtSorted = sorted;
+
+    if (!sorted.length) {
+        return `<div class="fp-section fp-section--cashflow">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Price Targets</h3></div>
+            <div class="fp-section-empty">No recent price-target updates.</div>
+        </div>`;
+    }
+
+    const chart = buildPriceTargetChart(candles, sorted);
+
+    // Collapsible list — newest first, matching the previous table layout.
+    const rows = sorted.slice().reverse().map(t => {
+        const who = [t.analystName, t.analystCompany].filter(Boolean).map(escHtml).join(' · ') || '—';
+        const title = t.newsTitle
+            ? (t.newsURL ? `<a class="ap-link" href="${escHtml(t.newsURL)}" target="_blank" rel="noopener">${escHtml(t.newsTitle)}</a>` : escHtml(t.newsTitle))
+            : '<span style="color:var(--muted)">—</span>';
+        return `<tr>
+            <td class="ap-date">${_apDate(t.date)}</td>
+            <td>${who}</td>
+            <td class="ap-num">${fmtP(t.priceTarget)}</td>
+            <td class="ap-num">${fmtP(t.priceWhenPosted)}</td>
+            <td>${title}</td>
+        </tr>`;
+    }).join('');
+    const listTable = `<table class="ap-table"><thead><tr><th>Date</th><th>Analyst / Firm</th><th class="ap-num">Target</th><th class="ap-num">Price Then</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>`;
+
+    return `<div class="fp-section fp-section--cashflow">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Price Targets</h3></div>
+        ${chart}
+        <div id="apPtDetail" class="pt-detail pt-detail--empty">Click a point on the target line to see that analysis.</div>
+        <button type="button" class="pt-list-toggle" aria-expanded="false" onclick="apTogglePtList(this)">View list ▾</button>
+        <div id="apPtListWrap" class="pt-list-wrap" hidden>${listTable}</div>
+    </div>`;
+}
+
+// SVG line chart: stock price (candles) vs. analyst targets over time.
+// Each target is a clickable dot (→ apShowPtDetail). `pts` must be sorted
+// oldest → newest with numeric `_ts` (epoch ms) and `_tp` (target price).
+function buildPriceTargetChart(candles, pts) {
+    // Pair candle closes with their timestamps (FMP candle t is unix seconds).
+    const closes = (candles && candles.c) || [];
+    const times  = (candles && candles.t) || [];
+    // X domain is anchored to the oldest analyst target date.
+    const tMin = pts.length ? pts[0]._ts : NaN;
+    let tMax = -Infinity;
+    for (const p of pts) { if (p._ts > tMax) tMax = p._ts; }
+    if (!isFinite(tMin) || !isFinite(tMax)) return '<p style="color:var(--muted);font-size:13px">No data available</p>';
+    if (tMin === tMax) tMax = tMin + 86400000;
+
+    // Only include candles that fall on or after the oldest target date.
+    const series = [];
+    for (let i = 0; i < closes.length; i++) {
+        if (closes[i] != null && times[i] != null) {
+            const ts = times[i] * 1000;
+            if (ts >= tMin) series.push([ts, closes[i]]);
+        }
+    }
+    // Extend tMax to cover candle history beyond the last target.
+    for (const [t] of series) { if (t > tMax) tMax = t; }
+
+    // Y domain over all plotted prices, padded ~8%.
+    const ys = [...series.map(s => s[1]), ...pts.map(p => p._tp)];
+    let yMin = Math.min(...ys), yMax = Math.max(...ys);
+    const pad = (yMax - yMin) * 0.08 || Math.abs(yMax) * 0.08 || 1;
+    yMin -= pad; yMax += pad;
+
+    const W = 720, H = 300, PL = 48, PR = 14, PTOP = 26, PB = 30;
+    const plotW = W - PL - PR, plotH = H - PTOP - PB;
+    const xs = ts => PL + (ts - tMin) / (tMax - tMin) * plotW;
+    const ysc = p => PTOP + (1 - (p - yMin) / (yMax - yMin)) * plotH;
+    const f = n => Math.round(n * 100) / 100;
+
+    // Y gridlines + labels.
+    let grid = '', yaxis = '';
+    const TICKS = 5;
+    for (let i = 0; i <= TICKS; i++) {
+        const v = yMin + (yMax - yMin) * (i / TICKS);
+        const y = ysc(v);
+        grid  += `<line x1="${PL}" y1="${f(y)}" x2="${W - PR}" y2="${f(y)}" stroke="#30363d" stroke-width="0.5"/>`;
+        yaxis += `<text x="${PL - 6}" y="${f(y + 3)}" font-size="9" fill="#6b7280" text-anchor="end" font-family="-apple-system,sans-serif">$${v.toFixed(2)}</text>`;
+    }
+
+    // X date labels.
+    let xaxis = '';
+    const XL = 5;
+    for (let i = 0; i <= XL; i++) {
+        const ts = tMin + (tMax - tMin) * (i / XL);
+        const lbl = new Date(ts).toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+        const anchor = i === 0 ? 'start' : i === XL ? 'end' : 'middle';
+        xaxis += `<text x="${f(xs(ts))}" y="${H - 10}" font-size="9" fill="#6b7280" text-anchor="${anchor}" font-family="-apple-system,sans-serif">${lbl}</text>`;
+    }
+
+    // Stock-price line.
+    let stockLine = '';
+    if (series.length >= 2) {
+        const d = series.map(([t, c]) => `${f(xs(t))},${f(ysc(c))}`).join(' ');
+        stockLine = `<polyline points="${d}" fill="none" stroke="${PT_STOCK_COL}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+
+    // Analyst-target line + clickable dots.
+    let targetLine = '';
+    if (pts.length >= 2) {
+        const d = pts.map(p => `${f(xs(p._ts))},${f(ysc(p._tp))}`).join(' ');
+        targetLine = `<polyline points="${d}" fill="none" stroke="${PT_TARGET_COL}" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="4,3" opacity="0.9"/>`;
+    }
+    const dots = pts.map((p, i) => {
+        const who = [p.analystName, p.analystCompany].filter(Boolean).join(' · ');
+        const tip = `${_apDate(p.date)} — ${fmtP(p._tp)}${who ? '\n' + who : ''}`;
+        return `<circle class="pt-dot" cx="${f(xs(p._ts))}" cy="${f(ysc(p._tp))}" r="4" fill="${PT_TARGET_COL}" stroke="#0d1117" stroke-width="1.4" style="cursor:pointer" onclick="apShowPtDetail(${i})"><title>${escHtml(tip)}</title></circle>`;
+    }).join('');
+
+    // Legend (top-left, above the plot).
+    const legend = `<g font-family="-apple-system,sans-serif" font-size="10" fill="#8b949e">
+        <line x1="${PL}" y1="12" x2="${PL + 16}" y2="12" stroke="${PT_STOCK_COL}" stroke-width="2"/>
+        <text x="${PL + 21}" y="15">Stock Price</text>
+        <line x1="${PL + 100}" y1="12" x2="${PL + 116}" y2="12" stroke="${PT_TARGET_COL}" stroke-width="2" stroke-dasharray="4,3"/>
+        <text x="${PL + 121}" y="15">Analyst Target</text>
+    </g>`;
+
+    return `<svg class="pt-chart" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${legend}${stockLine}${targetLine}${dots}${yaxis}${xaxis}</svg>`;
+}
+
+// Populate the detail panel with one analysis when its dot is clicked.
+function apShowPtDetail(i) {
+    const el = document.getElementById('apPtDetail');
+    const p  = _apPtSorted[i];
+    if (!el || !p) return;
+    const who = [p.analystName, p.analystCompany].filter(Boolean).map(escHtml).join(' · ') || '—';
+    const tp = Number(p.priceTarget), pw = Number(p.priceWhenPosted);
+    let impl = '—';
+    if (isFinite(tp) && isFinite(pw) && pw > 0) {
+        const up = (tp - pw) / pw * 100;
+        const col = up >= 0 ? '#3fb950' : '#f85149';
+        impl = `<span style="color:${col};font-weight:700">${up >= 0 ? '+' : ''}${up.toFixed(1)}%</span>`;
+    }
+    const news = p.newsTitle
+        ? (p.newsURL ? `<a class="ap-link" href="${escHtml(p.newsURL)}" target="_blank" rel="noopener">${escHtml(p.newsTitle)}</a>` : escHtml(p.newsTitle))
+        : '';
+    el.classList.remove('pt-detail--empty');
+    el.innerHTML = `
+        <div class="pt-detail-head">
+            <span class="pt-detail-date">${_apDate(p.date)}</span>
+            <span class="pt-detail-who">${who}</span>
+        </div>
+        <div class="pt-detail-grid">
+            <div><span class="pt-detail-label">Price Target</span><span class="pt-detail-val">${fmtP(p.priceTarget)}</span></div>
+            <div><span class="pt-detail-label">Price Then</span><span class="pt-detail-val">${fmtP(p.priceWhenPosted)}</span></div>
+            <div><span class="pt-detail-label">Implied</span><span class="pt-detail-val">${impl}</span></div>
+            ${p.newsPublisher ? `<div><span class="pt-detail-label">Publisher</span><span class="pt-detail-val">${escHtml(p.newsPublisher)}</span></div>` : ''}
+        </div>
+        ${news ? `<div class="pt-detail-news">${news}</div>` : ''}`;
+}
+
+// Expand / collapse the full price-target list below the chart.
+function apTogglePtList(btn) {
+    const wrap = document.getElementById('apPtListWrap');
+    if (!wrap) return;
+    if (wrap.hasAttribute('hidden')) {
+        wrap.removeAttribute('hidden');
+        btn.textContent = 'Hide list ▴';
+        btn.setAttribute('aria-expanded', 'true');
+    } else {
+        wrap.setAttribute('hidden', '');
+        btn.textContent = 'View list ▾';
+        btn.setAttribute('aria-expanded', 'false');
+    }
+}
+
+// ── Rating History stacked bar chart ─────────────────────────
+// Renders the consensus time series as a stacked bar chart: one column per
+// snapshot (x = year/month), bar height = total ratings (y), each bar split
+// into five colour-coded rating-type segments. Hovering a column reveals a
+// CSS-only tooltip with the exact per-rating counts. Returns an HTML string.
+const RH_DEFS = [
+    ['strongBuy',  'Strong Buy',  '#22c55e'],
+    ['buy',        'Buy',         '#4ade80'],
+    ['hold',       'Hold',        '#6b7280'],
+    ['sell',       'Sell',        '#f97316'],
+    ['strongSell', 'Strong Sell', '#ef4444'],
+];
+
+// Round a max value up to a clean axis bound (1-2-5 × 10ⁿ style steps).
+function _rhNiceMax(n) {
+    if (!(n > 0)) return 1;
+    if (n <= 5)  return Math.ceil(n);
+    const pow  = Math.pow(10, Math.floor(Math.log10(n)));
+    const step = pow / 2;
+    return Math.ceil(n / step) * step;
+}
+
+// Compact x-axis label, e.g. "Jun '26".
+function _rhMonthLabel(dateStr) {
+    if (!dateStr) return '—';
+    const d = new Date(String(dateStr).length <= 10 ? dateStr + 'T00:00:00' : dateStr);
+    if (isNaN(d)) return escHtml(String(dateStr).slice(0, 7));
+    const mon = d.toLocaleDateString(undefined, { month: 'short' });
+    return `${mon} '${String(d.getFullYear()).slice(-2)}`;
+}
+
+function buildRatingHistoryChart(hist) {
+    // FMP returns newest-first; reverse to oldest → newest (left → right).
+    const data     = hist.slice().reverse();
+    const totals   = data.map(h => RH_DEFS.reduce((s, [k]) => s + (Number(h[k]) || 0), 0));
+    const niceMax  = _rhNiceMax(Math.max(1, ...totals));
+
+    // Y-axis ticks + matching gridlines, 5 levels from niceMax → 0.
+    const TICKS = 4;
+    let ticks = '', grids = '';
+    for (let i = 0; i <= TICKS; i++) {
+        const topPct = (i / TICKS) * 100;
+        ticks += `<span class="rh-ytick" style="top:${topPct}%">${Math.round(niceMax * (1 - i / TICKS))}</span>`;
+        grids += `<div class="rh-grid" style="top:${topPct}%"></div>`;
+    }
+
+    const cols = data.map((h, idx) => {
+        const total = totals[idx];
+        // Segments sized relative to the bar; bar sized relative to niceMax.
+        const segs = total > 0 ? RH_DEFS.map(([k, , col]) => {
+            const n = Number(h[k]) || 0;
+            return n > 0 ? `<div class="rh-seg" style="height:${(n / total * 100).toFixed(2)}%;background:${col}"></div>` : '';
+        }).join('') : '';
+        const barH = (total / niceMax * 100).toFixed(2);
+        const tipRows = RH_DEFS.map(([k, label, col]) =>
+            `<div class="rh-tip-row"><span class="rh-dot" style="background:${col}"></span>${label}<span class="rh-tip-n">${Number(h[k]) || 0}</span></div>`).join('');
+        // Anchor edge tooltips inward so they don't clip at the plot edges.
+        let tipCls = '';
+        if (data.length > 3) {
+            if (idx <= 1)                     tipCls = ' rh-tip--left';
+            else if (idx >= data.length - 2)  tipCls = ' rh-tip--right';
+        }
+        return `<div class="rh-col">
+            <div class="rh-tip${tipCls}">
+                <div class="rh-tip-title">${_apDate(h.date)} · ${total} rating${total === 1 ? '' : 's'}</div>
+                ${tipRows}
+            </div>
+            <div class="rh-bar" style="height:${barH}%">${segs}</div>
+        </div>`;
+    }).join('');
+
+    const xlabels = data.map(h => `<div class="rh-xlabel">${_rhMonthLabel(h.date)}</div>`).join('');
+    const legend  = RH_DEFS.map(([, label, col]) =>
+        `<div class="rh-legend-item"><span class="rh-dot" style="background:${col}"></span>${label}</div>`).join('');
+
+    return `<div class="rh-chart">
+        <div class="rh-yaxis">${ticks}</div>
+        <div class="rh-plot">${grids}<div class="rh-cols">${cols}</div></div>
+        <div></div>
+        <div class="rh-xaxis">${xlabels}</div>
+    </div>
+    <div class="rh-legend">${legend}</div>`;
+}
+
+function setFundamentalsPeriod(stmt, p) {
+    if (stmt === 'income'   && p === _fundamentalsPeriodIncome)   return;
+    if (stmt === 'balance'  && p === _fundamentalsPeriodBalance)  return;
+    if (stmt === 'cashflow' && p === _fundamentalsPeriodCashflow) return;
+    if (stmt === 'income')   _fundamentalsPeriodIncome   = p;
+    if (stmt === 'balance')  _fundamentalsPeriodBalance  = p;
+    if (stmt === 'cashflow') _fundamentalsPeriodCashflow = p;
+    renderFundamentals();
+}
+
+// ── Formatters used across every fundamentals section ────────
+function _fpFmtBig(n) {
+    if (n == null || !isFinite(Number(n))) return '—';
+    const num  = Number(n);
+    const abs  = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    if (abs >= 1e12) return `${sign}$${(abs/1e12).toFixed(2)}T`;
+    if (abs >= 1e9)  return `${sign}$${(abs/1e9).toFixed(2)}B`;
+    if (abs >= 1e6)  return `${sign}$${(abs/1e6).toFixed(2)}M`;
+    if (abs >= 1e3)  return `${sign}$${(abs/1e3).toFixed(0)}K`;
+    return `${sign}$${abs.toFixed(2)}`;
+}
+function _fpFmtNum(n, dec = 2) {
+    return (n == null || !isFinite(Number(n))) ? '—' : Number(n).toFixed(dec);
+}
+function _fpFmtInt(n) {
+    return (n == null || !isFinite(Number(n))) ? '—' : Math.round(Number(n)).toLocaleString();
+}
+function _fpFmtPct(n) {
+    if (n == null || !isFinite(Number(n))) return '—';
+    // FMP ratios are usually fractions (0.15 = 15%). Multiply by 100 for display.
+    return (Number(n) * 100).toFixed(2) + '%';
+}
+function _fpFmtDate(s) {
+    if (!s || typeof s !== 'string') return '—';
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return s;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// Helpers to safely pluck a single object from "either {…} or [{…}]" FMP shapes.
+function _fpFirst(v) {
+    if (Array.isArray(v)) return v[0] || null;
+    if (v && typeof v === 'object') return v;
+    return null;
+}
+function _fpList(v) { return Array.isArray(v) ? v : []; }
+
+// Render a single stat tile, suppressed entirely when the value is empty.
+// `pillClass` is an optional extra class on the value span — used for
+// categorical fields (Exchange, Sector, etc.) to render as a tag.
+function _fpStatHtml(label, value, pillClass = '') {
+    if (value == null || value === '' || value === '—') return '';
+    const cls = pillClass ? ` ${pillClass}` : '';
+    return `<div class="fp-stat">
+        <div class="fp-stat-label">${escHtml(label)}</div>
+        <div class="fp-stat-value${cls}">${value}</div>
+    </div>`;
+}
+
+// Wrap a value in a colored span based on sign — used in growth tables where
+// positive / negative numbers are the whole story.
+function _fpColorSigned(n, formatted) {
+    if (n == null || !isFinite(Number(n)) || formatted === '—') return formatted;
+    const num = Number(n);
+    if (num > 0) return `<span class="fp-num-positive">${formatted}</span>`;
+    if (num < 0) return `<span class="fp-num-negative">${formatted}</span>`;
+    return formatted;
+}
+
+// Build a financial-statement table.
+//   rows           — array of statement objects, newest first (we reverse for display)
+//   fields         — array of [label, key, formatter]
+//   emphasizeKeys  — Set of keys whose rows get heavier styling (Total
+//                    Revenue, Net Income, Total Assets, FCF, etc.) — these
+//                    are the line items a trader scans for first
+//   colorByKeys    — Set of keys whose values are rendered green/red by sign
+//                    (used for growth-rate tables and similar)
+function _fpStatementTable(rows, fields, emphasizeKeys = null, colorByKeys = null) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+        return '<div class="fp-section-empty">No data available</div>';
+    }
+    const cols = rows.slice();   // newest → oldest reads left-to-right
+    const periodLabel = (r) => {
+        if (r.calendarYear && r.period && r.period !== 'FY')
+            return `${r.calendarYear} ${r.period}`;
+        if (r.calendarYear) return String(r.calendarYear);
+        if (r.date) return String(r.date).slice(0, 10);
+        return '—';
+    };
+    const headerRow = `<th>Line Item</th>${cols.map(r => `<th>${escHtml(periodLabel(r))}</th>`).join('')}`;
+    const bodyRows = fields.map(([label, key, fmt]) => {
+        const emphasized = emphasizeKeys && emphasizeKeys.has(key);
+        const colorize   = colorByKeys   && colorByKeys.has(key);
+        const cells = cols.map(r => {
+            const raw = r[key];
+            const formatted = fmt(raw);
+            const display = colorize ? _fpColorSigned(raw, formatted) : formatted;
+            return `<td>${display}</td>`;
+        }).join('');
+        const rowCls = emphasized ? ' class="fp-row-emphasis"' : '';
+        return `<tr${rowCls}><td>${escHtml(label)}</td>${cells}</tr>`;
+    }).join('');
+    return `<div class="fp-table-wrap"><table class="fp-table">
+        <thead><tr>${headerRow}</tr></thead>
+        <tbody>${bodyRows}</tbody>
+    </table></div>`;
+}
+
+// Render the period (annual/quarter) toggle next to a section title.
+function _fpPeriodToggle(stmt) {
+    const period = stmt === 'income' ? _fundamentalsPeriodIncome
+                 : stmt === 'balance' ? _fundamentalsPeriodBalance
+                 : _fundamentalsPeriodCashflow;
+    const a = period === 'annual'  ? ' active' : '';
+    const q = period === 'quarter' ? ' active' : '';
+    return `<div class="fp-period-toggle">
+        <button class="fp-period-btn${a}" onclick="setFundamentalsPeriod('${stmt}', 'annual')">Annual</button>
+        <button class="fp-period-btn${q}" onclick="setFundamentalsPeriod('${stmt}', 'quarter')">Quarterly</button>
+    </div>`;
+}
+
+function renderFundamentals() {
+    const data = _fundamentalsData || {};
+    const body = document.getElementById('fpBody');
+    if (!body) return;
+
+    const profile = _fpFirst(data.profile)        || {};
+    const km      = _fpFirst(data.key_metrics_ttm) || {};
+    const ratios  = _fpFirst(data.ratios_ttm)     || {};
+    const incomeRows  = _fundamentalsPeriodIncome   === 'annual' ? _fpList(data.income_annual)   : _fpList(data.income_quarter);
+    const balanceRows = _fundamentalsPeriodBalance  === 'annual' ? _fpList(data.balance_annual)  : _fpList(data.balance_quarter);
+    const cashRows    = _fundamentalsPeriodCashflow === 'annual' ? _fpList(data.cashflow_annual) : _fpList(data.cashflow_quarter);
+
+    // ── Income statement field map ──
+    const incomeFields = [
+        ['Revenue',              'revenue',                   _fpFmtBig],
+        ['Cost of Revenue',      'costOfRevenue',             _fpFmtBig],
+        ['Gross Profit',         'grossProfit',               _fpFmtBig],
+        ['R&D Expense',          'researchAndDevelopmentExpenses', _fpFmtBig],
+        ['SG&A Expense',         'sellingGeneralAndAdministrativeExpenses', _fpFmtBig],
+        ['Operating Expenses',   'operatingExpenses',         _fpFmtBig],
+        ['Operating Income',     'operatingIncome',           _fpFmtBig],
+        ['Interest Expense',     'interestExpense',           _fpFmtBig],
+        ['Income Before Tax',    'incomeBeforeTax',           _fpFmtBig],
+        ['Income Tax Expense',   'incomeTaxExpense',          _fpFmtBig],
+        ['Net Income',           'netIncome',                 _fpFmtBig],
+        ['EPS (Basic)',          'eps',                       (n) => _fpFmtNum(n, 2)],
+        ['EPS (Diluted)',        'epsdiluted',                (n) => _fpFmtNum(n, 2)],
+        ['Weighted Avg Shares',  'weightedAverageShsOut',     _fpFmtInt],
+    ];
+
+    // ── Balance sheet field map ──
+    const balanceFields = [
+        ['Cash & Equivalents',       'cashAndCashEquivalents',          _fpFmtBig],
+        ['Short-Term Investments',   'shortTermInvestments',            _fpFmtBig],
+        ['Total Current Assets',     'totalCurrentAssets',              _fpFmtBig],
+        ['Property, Plant & Equip',  'propertyPlantEquipmentNet',       _fpFmtBig],
+        ['Goodwill & Intangibles',   'goodwillAndIntangibleAssets',     _fpFmtBig],
+        ['Total Non-Current Assets', 'totalNonCurrentAssets',           _fpFmtBig],
+        ['Total Assets',             'totalAssets',                     _fpFmtBig],
+        ['Accounts Payable',         'accountPayables',                 _fpFmtBig],
+        ['Short-Term Debt',          'shortTermDebt',                   _fpFmtBig],
+        ['Total Current Liabilities','totalCurrentLiabilities',         _fpFmtBig],
+        ['Long-Term Debt',           'longTermDebt',                    _fpFmtBig],
+        ['Total Non-Current Liab.',  'totalNonCurrentLiabilities',      _fpFmtBig],
+        ['Total Liabilities',        'totalLiabilities',                _fpFmtBig],
+        ['Retained Earnings',        'retainedEarnings',                _fpFmtBig],
+        ['Total Stockholder Equity', 'totalStockholdersEquity',         _fpFmtBig],
+    ];
+
+    // ── Cash flow field map ──
+    const cashFields = [
+        ['Net Income',               'netIncome',                       _fpFmtBig],
+        ['Depreciation & Amort.',    'depreciationAndAmortization',     _fpFmtBig],
+        ['Stock-Based Compensation', 'stockBasedCompensation',          _fpFmtBig],
+        ['Working Capital Change',   'changeInWorkingCapital',          _fpFmtBig],
+        ['Operating Cash Flow',      'operatingCashFlow',               _fpFmtBig],
+        ['CapEx',                    'capitalExpenditure',              _fpFmtBig],
+        ['Investing Cash Flow',      'netCashUsedForInvestingActivites', _fpFmtBig],
+        ['Debt Repayment',           'debtRepayment',                   _fpFmtBig],
+        ['Stock Repurchased',        'commonStockRepurchased',          _fpFmtBig],
+        ['Dividends Paid',           'dividendsPaid',                   _fpFmtBig],
+        ['Financing Cash Flow',      'netCashUsedProvidedByFinancingActivities', _fpFmtBig],
+        ['Net Change in Cash',       'netChangeInCash',                 _fpFmtBig],
+        ['Free Cash Flow',           'freeCashFlow',                    _fpFmtBig],
+    ];
+
+    // Keys flagged as "headline rows" in the statement tables — heavier
+    // type, accent stripe on the row's first cell. These are the lines
+    // a trader scans first to sanity-check a company.
+    const INCOME_EMPHASIS  = new Set(['revenue', 'grossProfit', 'operatingIncome', 'netIncome']);
+    const BALANCE_EMPHASIS = new Set(['totalAssets', 'totalLiabilities', 'totalStockholdersEquity']);
+    const CASH_EMPHASIS    = new Set(['operatingCashFlow', 'freeCashFlow']);
+    const GROWTH_EMPHASIS  = new Set(['revenueGrowth', 'netIncomeGrowth', 'freeCashFlowGrowth']);
+
+    // ── Section 1: Company Profile ──
+    const addressBits = [profile.address, profile.city, profile.state, profile.zip].filter(Boolean).join(', ');
+    const websiteHtml = profile.website
+        ? `<a class="fp-link" href="${escHtml(profile.website)}" target="_blank" rel="noopener">${escHtml(profile.website.replace(/^https?:\/\//,''))}</a>`
+        : null;
+    let html = '';
+    html += `<div class="fp-section fp-section--profile">
+        <div class="fp-section-title-row">
+            <div class="fp-section-title">Company Profile</div>
+        </div>
+        <div class="fp-grid">
+            ${_fpStatHtml('Exchange',  escHtml(profile.exchangeShortName || profile.exchange || ''), 'fp-pill')}
+            ${_fpStatHtml('Sector',    escHtml(profile.sector || ''),                                 'fp-pill fp-pill-violet')}
+            ${_fpStatHtml('Industry',  escHtml(profile.industry || ''),                               'fp-pill fp-pill-violet')}
+            ${_fpStatHtml('Country',   escHtml(profile.country || ''))}
+            ${_fpStatHtml('CEO',       escHtml(profile.ceo || ''))}
+            ${_fpStatHtml('Employees', _fpFmtInt(profile.fullTimeEmployees))}
+            ${_fpStatHtml('IPO Date',  _fpFmtDate(profile.ipoDate))}
+            ${_fpStatHtml('Market Cap',_fpFmtBig(profile.mktCap || profile.marketCap))}
+            ${_fpStatHtml('Currency',  escHtml(profile.currency || ''),                               'fp-pill fp-pill-amber')}
+            ${_fpStatHtml('Beta',      _fpFmtNum(profile.beta, 2))}
+            ${_fpStatHtml('Address',   escHtml(addressBits))}
+            ${_fpStatHtml('Phone',     escHtml(profile.phone || ''))}
+            ${_fpStatHtml('Website',   websiteHtml)}
+        </div>
+        ${_fpDescPending
+            ? `<div class="fp-desc fp-desc-loading">Generating concise summary…</div>`
+            : (_fpDescResult
+                ? `<div class="fp-desc">${_fpRenderDescription(_fpDescResult)}</div>`
+                : '')}
+    </div>`;
+
+    // ── Section 2: Key Statistics (from TTM ratios + key-metrics) ──
+    html += `<div class="fp-section fp-section--stats">
+        <div class="fp-section-title-row">
+            <div class="fp-section-title">Key Statistics (TTM)</div>
+        </div>
+        <div class="fp-grid">
+            ${_fpStatHtml('P/E',                 _fpFmtNum(ratios.peRatioTTM    || ratios.priceEarningsRatioTTM, 2))}
+            ${_fpStatHtml('P/B',                 _fpFmtNum(ratios.priceToBookRatioTTM || ratios.pbRatioTTM, 2))}
+            ${_fpStatHtml('P/S',                 _fpFmtNum(ratios.priceToSalesRatioTTM || ratios.priceSalesRatioTTM, 2))}
+            ${_fpStatHtml('PEG',                 _fpFmtNum(ratios.priceEarningsToGrowthRatioTTM || ratios.pegRatioTTM, 2))}
+            ${_fpStatHtml('EV',                  _fpFmtBig(km.enterpriseValueTTM))}
+            ${_fpStatHtml('EV / Revenue',        _fpFmtNum(km.evToSalesTTM, 2))}
+            ${_fpStatHtml('Gross Margin',        _fpFmtPct(ratios.grossProfitMarginTTM || ratios.grossMarginTTM))}
+            ${_fpStatHtml('Operating Margin',    _fpFmtPct(ratios.operatingProfitMarginTTM || ratios.operatingMarginTTM))}
+            ${_fpStatHtml('Net Profit Margin',   _fpFmtPct(ratios.netProfitMarginTTM || ratios.netIncomeMarginTTM))}
+            ${_fpStatHtml('ROE',                 _fpFmtPct(ratios.returnOnEquityTTM || ratios.roeTTM))}
+            ${_fpStatHtml('ROA',                 _fpFmtPct(ratios.returnOnAssetsTTM || ratios.roaTTM))}
+            ${_fpStatHtml('Current Ratio',       _fpFmtNum(ratios.currentRatioTTM, 2))}
+            ${_fpStatHtml('Quick Ratio',         _fpFmtNum(ratios.quickRatioTTM, 2))}
+            ${_fpStatHtml('Debt / Equity',       _fpFmtNum(ratios.debtToEquityRatioTTM || ratios.debtEquityRatioTTM, 2))}
+            ${_fpStatHtml('Dividend Yield',      _fpFmtPct(ratios.dividendYieldTTM))}
+            ${_fpStatHtml('Payout Ratio',        _fpFmtPct(ratios.payoutRatioTTM))}
+            ${_fpStatHtml('FCF per Share',       _fpFmtNum(km.freeCashFlowPerShareTTM, 2))}
+            ${_fpStatHtml('Book Value per Share',_fpFmtNum(km.bookValuePerShareTTM, 2))}
+            ${_fpStatHtml('Revenue per Share',   _fpFmtNum(km.revenuePerShareTTM, 2))}
+        </div>
+    </div>`;
+
+    // ── Section 2b: Latest Earnings Transcript Summary ──
+    // Inner body is swapped in asynchronously once the transcript fetch
+    // resolves (see showFundamentals); here we render whatever state we have.
+    html += `<div class="fp-section fp-section--transcript">
+        <div class="fp-section-title-row">
+            <div class="fp-section-title">Latest Earnings Transcript Summary</div>
+        </div>
+        ${_fpTranscriptInner()}
+    </div>`;
+
+    // ── Section 3-5: Financial Statements ──
+    const periodTitleRow = (label, stmt) => `<div class="fp-section-title-row">
+        <div class="fp-section-title">${escHtml(label)}</div>
+        ${_fpPeriodToggle(stmt)}
+    </div>`;
+    html += `<div class="fp-section fp-section--income">${periodTitleRow('Income Statement', 'income')}${_fpStatementTable(incomeRows, incomeFields, INCOME_EMPHASIS)}</div>`;
+    html += `<div class="fp-section fp-section--balance">${periodTitleRow('Balance Sheet', 'balance')}${_fpStatementTable(balanceRows, balanceFields, BALANCE_EMPHASIS)}</div>`;
+    html += `<div class="fp-section fp-section--cashflow">${periodTitleRow('Cash Flow Statement', 'cashflow')}${_fpStatementTable(cashRows, cashFields, CASH_EMPHASIS)}</div>`;
+
+    // ── Section 6: Financial Growth (annual only) ──
+    const growth = _fpList(data.financial_growth);
+    if (growth.length) {
+        const growthFields = [
+            ['Revenue Growth',         'revenueGrowth',          _fpFmtPct],
+            ['Gross Profit Growth',    'grossProfitGrowth',      _fpFmtPct],
+            ['EBIT Growth',            'ebitgrowth',             _fpFmtPct],
+            ['Operating Income Growth','operatingIncomeGrowth',  _fpFmtPct],
+            ['Net Income Growth',      'netIncomeGrowth',        _fpFmtPct],
+            ['EPS Growth',             'epsgrowth',              _fpFmtPct],
+            ['EPS Diluted Growth',     'epsdilutedGrowth',       _fpFmtPct],
+            ['FCF Growth',             'freeCashFlowGrowth',     _fpFmtPct],
+            ['Dividends/Share Growth', 'dividendsPerShareGrowth',_fpFmtPct],
+        ];
+        // Every growth row gets the positive/negative coloring — it's the
+        // whole point of looking at a growth table.
+        const allGrowthKeys = new Set(growthFields.map(f => f[1]));
+        html += `<div class="fp-section fp-section--growth">
+            <div class="fp-section-title-row">
+                <div class="fp-section-title">Year-over-Year Growth</div>
+            </div>
+            ${_fpStatementTable(growth, growthFields, GROWTH_EMPHASIS, allGrowthKeys)}
+        </div>`;
+    }
+
+    // ── Section 7: Dividends ──
+    const dividends = _fpList(data.dividends).slice(0, 12);
+    if (dividends.length) {
+        const divItems = dividends.map(d => {
+            const amt = d.dividend != null ? d.dividend : d.adjDividend;
+            const amtStr = (amt != null && isFinite(Number(amt))) ? '$' + Number(amt).toFixed(4) : '—';
+            return `<li>
+                <span class="fp-list-date">${escHtml(_fpFmtDate(d.date || d.recordDate))}</span>
+                <span>${escHtml(d.label || 'Cash Dividend')}</span>
+                <span class="fp-list-amount" style="color:#d29922">${amtStr}</span>
+            </li>`;
+        }).join('');
+        html += `<div class="fp-section fp-section--dividends">
+            <div class="fp-section-title-row">
+                <div class="fp-section-title">Recent Dividends</div>
+            </div>
+            <ul class="fp-list">${divItems}</ul>
+        </div>`;
+    }
+
+    // ── Section 8: Stock Splits ──
+    const splits = _fpList(data.splits).slice(0, 8);
+    if (splits.length) {
+        const splitItems = splits.map(s => `<li>
+            <span class="fp-list-date">${escHtml(_fpFmtDate(s.date))}</span>
+            <span>${s.numerator != null && s.denominator != null
+                ? `<strong>${s.numerator}-for-${s.denominator}</strong> split`
+                : escHtml(s.label || 'Stock split')}</span>
+            <span></span>
+        </li>`).join('');
+        html += `<div class="fp-section fp-section--splits">
+            <div class="fp-section-title-row">
+                <div class="fp-section-title">Stock Splits</div>
+            </div>
+            <ul class="fp-list">${splitItems}</ul>
+        </div>`;
+    }
+
+    // ── Section 9: Executives ──
+    const execs = _fpList(data.executives).slice(0, 12);
+    if (execs.length) {
+        const execItems = execs.map(e => `<li>
+            <span class="fp-list-date">${escHtml(e.titleSince || '—')}</span>
+            <span><strong>${escHtml(e.name || '')}</strong> · <span style="color:var(--muted)">${escHtml(e.title || '')}</span></span>
+            <span class="fp-list-amount" style="color:#a371f7">${e.pay != null ? _fpFmtBig(e.pay) : ''}</span>
+        </li>`).join('');
+        html += `<div class="fp-section fp-section--executives">
+            <div class="fp-section-title-row">
+                <div class="fp-section-title">Key Executives</div>
+            </div>
+            <ul class="fp-list">${execItems}</ul>
+        </div>`;
+    }
+
+    // ── Section 10: Insider Activity ──
+    const insiders = _fpList(data.insider_trading).slice(0, 15);
+    if (insiders.length) {
+        const insiderItems = insiders.map(i => {
+            const isBuy = (i.transactionType || '').toLowerCase().includes('purchase')
+                       || (i.acquisitionOrDisposition || '') === 'A';
+            const color = isBuy ? '#3fb950' : '#f85149';
+            const label = isBuy ? 'Buy' : 'Sell';
+            return `<li>
+                <span class="fp-list-date">${escHtml(_fpFmtDate(i.transactionDate || i.filingDate))}</span>
+                <span><strong>${escHtml(i.reportingName || i.typeOfOwner || '')}</strong> · <span style="color:${color};font-weight:600">${label}</span> <span style="color:var(--muted)">${escHtml(i.transactionType || '')}</span></span>
+                <span class="fp-list-amount" style="color:${color}">${_fpFmtInt(i.securitiesTransacted)}${i.price ? ' @ $' + _fpFmtNum(i.price, 2) : ''}</span>
+            </li>`;
+        }).join('');
+        html += `<div class="fp-section fp-section--insiders">
+            <div class="fp-section-title-row">
+                <div class="fp-section-title">Recent Insider Activity</div>
+            </div>
+            <ul class="fp-list">${insiderItems}</ul>
+        </div>`;
+    }
+
+    if (!html) html = '<div class="fp-loading">No fundamentals data available for this ticker.</div>';
+    body.innerHTML = html;
+    // Note: scroll position is intentionally preserved here so the period
+    // toggle (Annual ↔ Quarterly) doesn't jump the user back to the top.
+    // Initial-open scroll reset happens explicitly in showFundamentals.
+}
+
+
 function renderChart(candles, earningsHistory = []) {
     const { o: opens, h: highs, l: lows, c: closes, t: timestamps, v: volumes } = candles;
     const toDate = t => new Date(t * 1000).toISOString().split('T')[0];
@@ -7499,11 +9079,11 @@ async function analyzeRange() {
         panel.classList.remove('loading');
         panel.innerHTML = `
             <div class="summary-left">
-                <div class="summary-date-range">${fmtDate(_selectionStart)} → ${fmtDate(_selectionEnd)}</div>
+                <div class="summary-date-range">${fmtDate(_selectionStart)} → ${fmtDate(_selectionEnd)} Summary</div>
                 <div class="summary-text">${renderMarkdown(data.summary)}</div>
             </div>
             <div class="summary-right">
-                <div class="summary-date-range" style="padding:0">Related News</div>
+                <div class="summary-date-range" style="padding:0">Related News Articles</div>
                 ${articles.length
                     ? articles.map(renderNews).join('')
                     : '<p style="color:var(--muted);font-size:12px">No articles found for this period.</p>'}
@@ -7643,6 +9223,9 @@ const _ESCAPE_PAGES = [
     // same way the user navigated into it.
     ['visualizeTradePage', () => hideVisualizeTrade()],
     ['viewTradePage',      () => hideViewTrade()],
+    ['transcriptPage',     () => hideTranscriptPage()],
+    ['fundamentalsPage',   () => hideFundamentals()],
+    ['analystPage',        () => hideAnalystActivity()],
     ['chartPage',          () => hideChart()],
     ['analyzePage',        () => hideAnalyzePage()],
     ['aiSuggestPage',      () => hideAISuggestions()],
@@ -7685,9 +9268,6 @@ function _onGlobalEscape(e) {
 }
 document.addEventListener('keydown', _onGlobalEscape);
 
-
-// ── Start auto-close watcher on page load (resumes after refresh) ──
-_startAutoCheck();
 </script>
 </body>
 </html>

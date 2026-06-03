@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 import threading
 
 from config import ANTHROPIC_KEY, HTTP, FMP_SECTORS, json_ok, json_error
-from fmp import _fmp_get, _fmp_to_finnhub_news
+from fmp import _fmp_get, _fmp_to_finnhub_news, _earnings_history_data
 
 
 # ─────────────────────────────────────────────────────────────
@@ -100,31 +100,79 @@ def summarize_news(ticker, from_date, to_date):
     except Exception as e:
         return json_error(502, f'Failed to fetch news: {e}')
 
-    if not articles:
-        return json_ok({'summary': f'No news found for {ticker} between {from_date} and {to_date}.'})
+    # Restrict to the requested window — the fallback fetch has no date filter,
+    # so articles from outside the period must be dropped before returning them.
+    if from_date or to_date:
+        try:
+            from_ts = datetime.strptime(from_date, '%Y-%m-%d').timestamp() if from_date else 0
+            to_ts   = datetime.strptime(to_date,   '%Y-%m-%d').timestamp() if to_date   else float('inf')
+            to_ts  += 86400  # include the full end day
+            articles = [a for a in articles if from_ts <= a.get('datetime', 0) <= to_ts]
+        except ValueError:
+            pass
+
+    # Fetch earnings reports whose report date falls within the range. Reuse the
+    # same source as the chart markers (`_earnings_history_data`) so a window
+    # selected around a visible earnings marker always captures that earnings —
+    # its 'date' is the report date the chart draws, not the raw fiscal period.
+    earnings_lines = []
+    try:
+        for item in _earnings_history_data(ticker):
+            d = item.get('date', '')
+            if not d: continue
+            if from_date and d < from_date: continue
+            if to_date and d > to_date: continue
+            actual   = item.get('actual')
+            estimate = item.get('estimate')
+            if actual is None: continue   # not yet reported
+            surprise = item.get('surprise')
+            if surprise is None and estimate not in (None, 0):
+                try: surprise = (actual - estimate) / abs(estimate) * 100
+                except Exception: pass
+            line = f'[{d}] Earnings report: EPS ${actual:.2f}'
+            if estimate is not None:
+                line += f' vs est ${estimate:.2f}'
+            if surprise is not None:
+                beat = 'beat' if surprise > 0 else ('missed' if surprise < 0 else 'met')
+                line += f' ({surprise:+.1f}% — {beat} estimates)'
+            earnings_lines.append(line)
+    except Exception:
+        pass
+
+    no_news_line = f'No news found for {ticker} between {from_date} and {to_date}.'
+    has_content  = bool(articles) or bool(earnings_lines)
+    if not has_content:
+        return json_ok({'summary': no_news_line, 'articles': []})
 
     lines = []
     for a in articles[:40]:
         dt = datetime.utcfromtimestamp(a.get('datetime', 0)).strftime('%Y-%m-%d')
         lines.append(f'- [{dt}] {a.get("headline", "")} ({a.get("source", "")})')
 
-    no_news_line  = f'No news found for {ticker} between {from_date} and {to_date}.'
+    earnings_section = (
+        'EARNINGS REPORTS IN THIS PERIOD:\n' + '\n'.join(f'- {l}' for l in earnings_lines)
+        if earnings_lines else 'EARNINGS REPORTS IN THIS PERIOD:\nNone'
+    )
+
     prompt = (
         f'TICKER: {ticker}\n'
         f'PERIOD: {from_date} to {to_date}\n\n'
         'CANDIDATE HEADLINES (some may be off-topic — ignore those silently):\n'
-        + '\n'.join(lines) +
-        f'\n\nTASK: From the candidate headlines above, keep only those clearly about {ticker} '
-        '(the company itself, its products, its leadership, its filings, its earnings, or its '
-        'direct parent/subsidiary). Discard headlines about other tickers, generic sector '
-        'commentary, market wraps, or unrelated companies — do not mention that you discarded them.\n\n'
-        'OUTPUT (A) — if at least one headline survives filtering:\n'
+        + ('\n'.join(lines) if lines else '(none)') +
+        f'\n\n{earnings_section}\n\n'
+        f'TASK: From the candidate headlines and any earnings reports above, identify the key '
+        f'events for {ticker} in this period. For headlines, keep only those clearly about '
+        f'{ticker} (the company itself, its products, its leadership, its filings, its earnings, '
+        'or its direct parent/subsidiary) — discard headlines about other tickers, generic sector '
+        'commentary, market wraps, or unrelated companies. Always include earnings reports as a '
+        'bullet if any are listed above.\n\n'
+        'OUTPUT (A) — if at least one headline or earnings report is present:\n'
         'Emit 2–4 markdown bullets, one per key event that meaningfully moved the price. '
         'Format each exactly:\n'
         '- [+] **Event title (date):** One sentence on what happened and how it likely moved the stock.\n'
         '[+] = price-up event, [-] = price-down event, [~] = neutral/mixed. '
         'No intro line, no closing line, no commentary outside the bullets.\n\n'
-        'OUTPUT (B) — if ZERO headlines survive filtering:\n'
+        'OUTPUT (B) — if ZERO headlines survive filtering AND no earnings reports:\n'
         f'Emit this single line verbatim and nothing else:\n{no_news_line}'
     )
 
@@ -242,6 +290,19 @@ def upcoming_events(ticker):
         events = json.loads(text)
     except json.JSONDecodeError as ex:
         return json_error(502, f'Claude returned invalid JSON: {ex}')
+
+    # Filter out past events. Despite the prompt asking for next-90-day
+    # events only, Claude occasionally includes recently-passed catalysts
+    # (an earnings date from last week, etc.). The UI labels this section
+    # "Upcoming Events" — anything with date < today shouldn't appear.
+    # `from_date` is today (UTC) in YYYY-MM-DD form, matching the date
+    # strings Claude emits, so lexical string comparison is correct here.
+    events = [e for e in events
+              if isinstance(e, dict)
+              and isinstance(e.get('date'), str)
+              and e['date'] >= from_date]
+    # Re-sort by date ascending in case Claude didn't.
+    events.sort(key=lambda e: e.get('date', ''))
 
     with _EVENTS_LOCK:
         _EVENTS_CACHE[cache_key] = events
@@ -593,3 +654,159 @@ def generate_filters_from_description(description):
     if not isinstance(filters, dict):
         return None, 'Claude did not return a JSON object'
     return filters, None
+
+
+# ─────────────────────────────────────────────────────────────
+# Feature 7 — Company description reformatter (Fundamentals page)
+# ─────────────────────────────────────────────────────────────
+# FMP's `profile.description` is one dense paragraph (sometimes 500+ words).
+# Claude breaks it into 2-4 short paragraphs + optional bullet lists of
+# segments/products, WITHOUT inventing or omitting facts. Result is cached
+# per-ticker for the lifetime of the process.
+_SYS_COMPANY_DESCRIPTION = (
+    "You are summarizing a company description for display in a stock "
+    "research tool. The source is one dense, exhaustive paragraph. Your "
+    "job is to distill it into a scannable, concise summary.\n\n"
+    "Structure (use this exact pattern):\n"
+    "1. ONE short paragraph (1-2 sentences) — what the company does and "
+    "   who its customers are. Lead with the company name.\n"
+    "2. Bullet list of the company's main business segments / product "
+    "   lines / services. Each bullet on its own line, starting with "
+    "   '• '. Include 3-6 bullets; collapse minor items into 'and others' "
+    "   on the last bullet if needed. Skip this block if the company "
+    "   doesn't have distinct segments.\n"
+    "3. ONE short closing sentence — founding year and headquarters "
+    "   location. Skip if the source doesn't state these.\n\n"
+    "Rules:\n"
+    "- Output PLAIN TEXT only — no markdown headers, no asterisks for "
+    "  bold, no emoji.\n"
+    "- Separate sections with blank lines.\n"
+    "- Target 100-150 words TOTAL across the whole summary. Be ruthless "
+    "  about cutting filler — drop generic phrases like 'a leading "
+    "  provider of', 'innovative solutions', or 'committed to'.\n"
+    "- Preserve key facts as written: company name, segment names, "
+    "  founding year, HQ city. Do not invent or alter them.\n"
+    "- Do not add commentary or interpretation. No 'this makes them a "
+    "  strong competitor' or similar.\n"
+    "- Do not start with 'This company…' or any preamble.\n"
+    "- Output ONLY the summary, nothing else."
+)
+
+# Cache the formatted version per ticker — descriptions don't change often
+# and re-running Claude on every Fundamentals open is wasteful tokens.
+_COMPANY_DESC_CACHE = {}
+_COMPANY_DESC_LOCK  = threading.Lock()
+
+
+def format_company_description(ticker, raw_text):
+    """Reformat a company description via Claude. Cached per-ticker for the
+    process lifetime. Returns (formatted_text, None) on success or
+    (None, error_msg) on failure. Callers should fall back to the raw text
+    on failure rather than showing nothing."""
+    if not ANTHROPIC_KEY:
+        return None, 'ANTHROPIC_KEY not configured'
+    raw = (raw_text or '').strip()
+    if not raw:
+        return None, 'empty description'
+
+    key = ticker.upper()
+    with _COMPANY_DESC_LOCK:
+        cached = _COMPANY_DESC_CACHE.get(key)
+        if cached is not None:
+            return cached, None
+
+    text, err = claude_call(
+        _SYS_COMPANY_DESCRIPTION, raw,
+        max_tokens=800, temperature=0, timeout=30,
+    )
+    if err:
+        return None, err
+    formatted = (text or '').strip()
+    if not formatted:
+        return None, 'Claude returned empty output'
+
+    with _COMPANY_DESC_LOCK:
+        _COMPANY_DESC_CACHE[key] = formatted
+    return formatted, None
+
+
+# ─────────────────────────────────────────────────────────────
+# Feature 8 — Earnings-call transcript summarizer
+# ─────────────────────────────────────────────────────────────
+# Distils a full earnings-call transcript (often 30-50 KB of text) into
+# 4-6 bullet points covering key financials reported, current initiatives,
+# forward guidance, and overall management tone. Returned as a JSON array
+# of strings so the frontend can render each bullet independently.
+_SYS_TRANSCRIPT_SUMMARY = (
+    'You are a financial analyst assistant. You will receive an earnings call '
+    'transcript. Produce a tight summary of the call as a JSON array of '
+    '4-6 bullet strings.\n\n'
+    'Each bullet must cover exactly one of these topics (pick the most '
+    'material ones from the transcript):\n'
+    '- Key financial results reported (revenue, earnings, margins) with '
+    '  specific numbers.\n'
+    '- Products, services, or segments the company is currently focused on '
+    '  or growing.\n'
+    '- Anything the company is building, launching, or planning next.\n'
+    '- Forward guidance, outlook, or targets management gave.\n'
+    '- Overall tone: confident/cautious/mixed, and the primary reason.\n\n'
+    'Rules:\n'
+    '- Output ONLY valid JSON: a bare array of strings. No markdown fences, '
+    '  no keys, no wrapper object.\n'
+    '- Each string is one plain-text sentence or tight two-clause sentence. '
+    '  No sub-bullets, no markdown formatting inside the strings.\n'
+    '- Include specific numbers, percentages, and timeframes when the '
+    '  transcript states them. Do not invent or round figures.\n'
+    '- Do not repeat the company name in every bullet.\n'
+    '- Do not add a preamble, trailing note, or explanation outside the array.'
+)
+
+# Cache summaries per ticker + call date so re-opening Fundamentals doesn't
+# re-run Claude. Key: (ticker, date_str).
+_TRANSCRIPT_SUMMARY_CACHE = {}
+_TRANSCRIPT_SUMMARY_LOCK  = threading.Lock()
+
+# Max characters of transcript content sent to Claude. Full calls can be
+# 50 KB+; the first 20 K chars covers the prepared remarks and Q&A opener,
+# which contain the most information-dense material.
+_TRANSCRIPT_MAX_CHARS = 20_000
+
+
+def summarize_earnings_transcript(ticker, date_str, content):
+    """Summarize an earnings-call transcript into 4-6 bullet strings.
+
+    Returns a list of strings on success, or an empty list on failure. The
+    empty list is the safe fallback — the frontend renders a "not available"
+    note rather than hiding the section entirely.
+    """
+    if not ANTHROPIC_KEY:
+        return []
+
+    key = (ticker.upper(), date_str or '')
+    with _TRANSCRIPT_SUMMARY_LOCK:
+        cached = _TRANSCRIPT_SUMMARY_CACHE.get(key)
+        if cached is not None:
+            return cached
+
+    truncated = (content or '')[:_TRANSCRIPT_MAX_CHARS]
+    user_msg  = f'{ticker} earnings call ({date_str}):\n\n{truncated}'
+
+    text, err = claude_call(
+        _SYS_TRANSCRIPT_SUMMARY, user_msg,
+        max_tokens=700, temperature=0, timeout=45,
+    )
+    if err or not text:
+        return []
+
+    try:
+        points = json.loads(text)
+        if isinstance(points, list):
+            result = [str(p).strip() for p in points if p]
+        else:
+            result = []
+    except Exception:
+        result = []
+
+    with _TRANSCRIPT_SUMMARY_LOCK:
+        _TRANSCRIPT_SUMMARY_CACHE[key] = result
+    return result

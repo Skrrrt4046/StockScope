@@ -16,6 +16,7 @@ Structure inside:
 When you swap FMP for another data provider, this is the only file you need
 to rewrite. Keep it that way: no Flask, no Claude, no statistical math here.
 """
+import concurrent.futures
 import threading, time
 from datetime import datetime, timedelta
 
@@ -371,10 +372,16 @@ def _fmp_fetch_candles_raw(ticker, days):
     return sorted(rows, key=lambda x: x.get('date', ''))
 
 
-def _earnings_history(ticker):
+def _earnings_history_data(ticker):
     """Last ~6 months of earnings reports for a ticker — actuals + estimates +
     surprise %. Cross-references FMP's earnings-historical endpoint with the
-    earnings-calendar to align fiscal quarters with their actual report dates."""
+    earnings-calendar to align fiscal quarters with their actual report dates.
+
+    Returns the raw list of report dicts (or [] on failure). This is the single
+    source of truth for earnings report dates — both the chart markers (via the
+    `earnings-history` route) and the news summary (`ai.summarize_news`) read it,
+    so a window selected around a chart marker always captures the same earnings.
+    """
     try:
         today    = datetime.utcnow()
         to_date  = today.strftime('%Y-%m-%d')
@@ -469,9 +476,15 @@ def _earnings_history(ticker):
                 'surprise': item.get('surprisePercent'),
             })
 
-        return json_ok(results)
+        return results
     except Exception as e:
-        return json_error(502, str(e))
+        print(f'  [earnings-history] {e}')
+        return []
+
+
+def _earnings_history(ticker):
+    """Flask route adapter — wraps `_earnings_history_data` in a JSON response."""
+    return json_ok(_earnings_history_data(ticker))
 
 
 def _targets_fmp(ticker):
@@ -490,6 +503,96 @@ def _targets_fmp(ticker):
         'targetLow':        obj.get('targetLow'),
         'targetMedian':     obj.get('targetMedian'),
         'numberOfAnalysts': obj.get('numberOfAnalysts')  or obj.get('analystCount'),
+    })
+
+
+def _analyst_activity_fmp(ticker):
+    """Aggregate everything FMP exposes about analyst activity into one payload
+    for the standalone Analyst Activity page. Pure pass-through translation —
+    each FMP analyst endpoint maps to one key with field names normalised to
+    the inconsistent aliases FMP uses across tiers. No derivation, no verdicts.
+
+      • consensus          → /grades-consensus      (current buy/hold/sell tally)
+      • priceTarget        → /price-target-consensus (high/low/mean/median)
+      • priceTargetSummary → /price-target-summary   (counts + avg by period)
+      • grades             → /grades                 (recent up/downgrade actions)
+      • priceTargets       → /price-target-news       (recent per-analyst targets)
+      • historical         → /grades-historical       (consensus time series)
+    """
+    consensus = _first(_fmp_get('/grades-consensus', symbol=ticker)) or {}
+    pt        = _first(_fmp_get('/price-target-consensus', symbol=ticker)) or {}
+    summary   = _first(_fmp_get('/price-target-summary', symbol=ticker)) or {}
+
+    grades = []
+    for item in (_fmp_get('/grades', symbol=ticker) or [])[:40]:
+        if not isinstance(item, dict):
+            continue
+        grades.append({
+            'date':          item.get('date', ''),
+            'company':       item.get('gradingCompany') or item.get('analystCompany') or '',
+            'action':        item.get('action', ''),
+            'previousGrade': item.get('previousGrade', ''),
+            'newGrade':      item.get('newGrade', ''),
+        })
+
+    price_targets = []
+    for item in (_fmp_get('/price-target-news', symbol=ticker, limit=75) or [])[:75]:
+        if not isinstance(item, dict):
+            continue
+        price_targets.append({
+            'date':            item.get('publishedDate') or item.get('newsPublishedDate') or '',
+            'analystName':     item.get('analystName', ''),
+            'analystCompany':  item.get('analystCompany', ''),
+            'priceTarget':     item.get('priceTarget'),
+            'priceWhenPosted': item.get('priceWhenPosted'),
+            'newsTitle':       item.get('newsTitle', ''),
+            'newsPublisher':   item.get('newsPublisher', ''),
+            'newsURL':         item.get('newsURL', ''),
+        })
+
+    historical = []
+    for item in (_fmp_get('/grades-historical', symbol=ticker, limit=12) or [])[:12]:
+        if not isinstance(item, dict):
+            continue
+        historical.append({
+            'date':       item.get('date', ''),
+            'strongBuy':  item.get('analystRatingsStrongBuy')  or item.get('strongBuy')  or 0,
+            'buy':        item.get('analystRatingsBuy')        or item.get('buy')        or 0,
+            'hold':       item.get('analystRatingsHold')       or item.get('hold')       or 0,
+            'sell':       item.get('analystRatingsSell')       or item.get('sell')       or 0,
+            'strongSell': item.get('analystRatingsStrongSell') or item.get('strongSell') or 0,
+        })
+
+    return json_ok({
+        'symbol': ticker,
+        'consensus': {
+            'strongBuy':  int(consensus.get('strongBuy')  or 0),
+            'buy':        int(consensus.get('buy')        or 0),
+            'hold':       int(consensus.get('hold')       or 0),
+            'sell':       int(consensus.get('sell')       or 0),
+            'strongSell': int(consensus.get('strongSell') or 0),
+            'consensus':  consensus.get('consensus') or '',
+        },
+        'priceTarget': {
+            'targetMean':       pt.get('targetConsensus') or pt.get('targetMean'),
+            'targetHigh':       pt.get('targetHigh'),
+            'targetLow':        pt.get('targetLow'),
+            'targetMedian':     pt.get('targetMedian'),
+            'numberOfAnalysts': pt.get('numberOfAnalysts') or pt.get('analystCount'),
+        },
+        'priceTargetSummary': {
+            'lastMonthCount':          summary.get('lastMonthCount')          or summary.get('lastMonth'),
+            'lastMonthAvgPriceTarget': summary.get('lastMonthAvgPriceTarget'),
+            'lastQuarterCount':          summary.get('lastQuarterCount')          or summary.get('lastQuarter'),
+            'lastQuarterAvgPriceTarget': summary.get('lastQuarterAvgPriceTarget'),
+            'lastYearCount':          summary.get('lastYearCount')          or summary.get('lastYear'),
+            'lastYearAvgPriceTarget': summary.get('lastYearAvgPriceTarget'),
+            'allTimeCount':          summary.get('allTimeCount')          or summary.get('allTime'),
+            'allTimeAvgPriceTarget': summary.get('allTimeAvgPriceTarget'),
+        },
+        'grades':        grades,
+        'priceTargets':  price_targets,
+        'historical':    historical,
     })
 
 
@@ -612,3 +715,95 @@ def _institutional_fmp(ticker):
         out['nasdaq'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
 
     return json_ok(out)
+
+
+def _fundamentals_fmp(ticker):
+    """Comprehensive fundamentals for the View Fundamentals page. Pulls
+    every relevant FMP endpoint in parallel and returns the raw shapes so
+    the frontend can pick which fields to surface. Endpoints that 404 on
+    the user's tier fall back to None — the frontend handles missing
+    sections cleanly.
+
+    Each parallel call still goes through `_fmp_get`, so the TTL cache
+    de-duplicates anything (profile, ratios-ttm, key-metrics-ttm) that the
+    main research page already fetched within the last 5 seconds.
+    """
+    # (key in response, FMP path, query params). Order doesn't matter — all
+    # fire in parallel; the order here is just for code readability.
+    paths = [
+        ('profile',           '/profile',                   {'symbol': ticker}),
+        ('income_annual',     '/income-statement',          {'symbol': ticker, 'period': 'annual',  'limit': 40}),
+        ('income_quarter',    '/income-statement',          {'symbol': ticker, 'period': 'quarter', 'limit': 120}),
+        ('balance_annual',    '/balance-sheet-statement',   {'symbol': ticker, 'period': 'annual',  'limit': 40}),
+        ('balance_quarter',   '/balance-sheet-statement',   {'symbol': ticker, 'period': 'quarter', 'limit': 120}),
+        ('cashflow_annual',   '/cash-flow-statement',       {'symbol': ticker, 'period': 'annual',  'limit': 40}),
+        ('cashflow_quarter',  '/cash-flow-statement',       {'symbol': ticker, 'period': 'quarter', 'limit': 120}),
+        ('key_metrics_ttm',   '/key-metrics-ttm',           {'symbol': ticker}),
+        ('ratios_ttm',        '/ratios-ttm',                {'symbol': ticker}),
+        ('financial_growth',  '/financial-growth',          {'symbol': ticker, 'period': 'annual', 'limit': 40}),
+        ('enterprise_values', '/enterprise-values',         {'symbol': ticker, 'limit': 5}),
+        ('dividends',         '/dividends',                 {'symbol': ticker, 'limit': 20}),
+        ('splits',            '/splits',                    {'symbol': ticker, 'limit': 10}),
+        ('executives',        '/key-executives',            {'symbol': ticker}),
+        ('insider_trading',   '/insider-trading/latest',    {'symbol': ticker, 'limit': 20}),
+    ]
+
+    out = {}
+    # Wrap _fmp_get in a per-call lambda so we capture path/params correctly
+    # at submission time (avoids the classic late-binding-in-loop bug).
+    def _call(path, params):
+        return _fmp_get(path, **params)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        futures = {key: ex.submit(_call, path, params) for key, path, params in paths}
+        for key, fut in futures.items():
+            try:
+                out[key] = fut.result()
+            except Exception as e:
+                print(f'  [fundamentals/{ticker}] {key} failed: {e}')
+                out[key] = None
+
+    return json_ok(out)
+
+
+def _earnings_transcript_data(ticker):
+    """Return {date, period, year, content} for the latest earnings-call
+    transcript, or None when the ticker has no transcript on this tier.
+
+    Internal helper — callers that need a Flask response use
+    `_earnings_transcript_fmp`; callers that need to enrich the payload
+    (e.g. adding a Claude summary) call this directly.
+    """
+    dates = _fmp_get('/earning-call-transcript-dates', symbol=ticker) or []
+    if not dates:
+        return None
+
+    # FMP returns newest-first, but sort defensively so a reordered response
+    # can't surface a stale call.
+    def _recency(d):
+        return (d.get('fiscalYear') or d.get('year') or 0, d.get('quarter') or 0)
+
+    latest  = max(dates, key=_recency)
+    year    = latest.get('fiscalYear') or latest.get('year')
+    quarter = latest.get('quarter')
+    if not (year and quarter):
+        return None
+
+    row     = _first(_fmp_get('/earning-call-transcript',
+                               symbol=ticker, year=year, quarter=quarter)) or {}
+    content = (row.get('content') or '').strip()
+    if not content:
+        return None
+
+    return {
+        'date':    row.get('date') or latest.get('date'),
+        'period':  row.get('period') or f'Q{quarter}',
+        'year':    row.get('year') or year,
+        'content': content,
+    }
+
+
+def _earnings_transcript_fmp(ticker):
+    """Flask wrapper around `_earnings_transcript_data`. Returns
+    `{transcript: {...}}` or `{transcript: None}` as a JSON response."""
+    return json_ok({'transcript': _earnings_transcript_data(ticker)})
