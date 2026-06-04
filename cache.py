@@ -41,8 +41,10 @@ _LOCK_TRIES = 80           # ~8s max wait before giving up and fetching ourselve
 def get_or_fetch(key, ttl, producer, *, miss_ttl=600):
     """Return the cached value for `key`; on a miss, call `producer()` exactly
     once ACROSS ALL WORKERS (single-flight) and cache its result for `ttl`
-    seconds. Falsy producer results (None / []) are cached only briefly
-    (`miss_ttl`) so a transient upstream failure isn't remembered for long.
+    seconds. A `None` result means the fetch FAILED and is deliberately NOT
+    cached, so the next call retries it instead of serving a stale gap. A
+    non-None-but-empty result (e.g. `[]`) is a valid "no data here" answer and
+    is cached only briefly (`miss_ttl`).
 
     Degrades to a plain `producer()` call whenever Redis is unavailable, so the
     caller gets correct data either way — just without the cache speed-up."""
@@ -61,6 +63,14 @@ def get_or_fetch(key, ttl, producer, *, miss_ttl=600):
         if REDIS.set(key + ':lock', '1', nx=True, ex=_LOCK_TTL):
             try:
                 data = producer()
+                if data is None:
+                    # None means the fetch FAILED (e.g. a read timeout that used
+                    # up its retries). Do NOT cache failures — otherwise the gap
+                    # would be served from cache for the whole miss_ttl window.
+                    # Leaving it uncached means the next load retries the quarter.
+                    return None
+                # A real answer — including a legitimately empty [] — IS cached:
+                # truthy data for the full `ttl`, an empty value only briefly.
                 REDIS.set(key, json.dumps(data) if data else _MISS,
                           ex=ttl if data else miss_ttl)
                 return data
