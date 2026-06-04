@@ -27,10 +27,38 @@ ANTHROPIC_KEY = os.environ.get('ANTHROPIC_KEY', '')
 # 2025-08-31 and now return a "Legacy Endpoint" error.
 FMP           = 'https://financialmodelingprep.com/stable'
 FMP_KEY       = os.environ.get('FMP_KEY',       '')
-APP_PASSWORD  = os.environ.get('APP_PASSWORD',  '')
 SECRET_KEY    = os.environ.get('SECRET_KEY',    secrets.token_hex(32))
 PORT          = int(os.environ.get('PORT', 5000))
 HTML          = os.path.join(os.path.dirname(__file__), 'stock_research.html')
+
+# ── Accounts / database (db.py) ───────────────────────────────
+# StockScope is multi-tenant: every user has an email+password account and
+# their own private data (history, trades, folders, watchlists). That data
+# lives in a SQL database via db.py.
+#
+#   DATABASE_URL  — SQLAlchemy connection URL. UNLIKE Redis, the database is
+#                   load-bearing (accounts can't degrade to a no-op), so when
+#                   unset we fall back to a LOCAL SQLite file so `python
+#                   stock_server.py` works on a dev box with no DB server.
+#                   PRODUCTION MUST SET THIS to a Postgres URL — gunicorn's
+#                   multiple workers would hit SQLite "database is locked"
+#                   errors. On Railway: add a Postgres service and reference it.
+#   OPEN_SIGNUP   — "1" lets anyone self-register; "0" (default) is invite-only
+#                   (a valid unused invite code is required to register). Flip
+#                   to "1" later to open public sign-up — no code change needed.
+#   ADMIN_EMAIL /
+#   ADMIN_PASSWORD — bootstrap admin seeded at startup if no such user exists.
+#                   The admin can mint invite codes (POST /api/admin/invite).
+SQLITE_DEFAULT = 'sqlite:///' + os.path.join(os.path.dirname(__file__), 'stockscope.db')
+DATABASE_URL   = os.environ.get('DATABASE_URL', '') or SQLITE_DEFAULT
+OPEN_SIGNUP    = os.environ.get('OPEN_SIGNUP', '0').strip().lower() in ('1', 'true', 'yes', 'on')
+ADMIN_EMAIL    = os.environ.get('ADMIN_EMAIL', '').strip().lower()
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
+
+# Session cookie hardening (applied to the Flask app in routes.py). Secure
+# cookies are ON by default (production is HTTPS); the local dev runner in
+# stock_server.py turns this OFF so login works over plain http://localhost.
+COOKIE_SECURE  = os.environ.get('COOKIE_SECURE', '1').strip().lower() in ('1', 'true', 'yes', 'on')
 
 # ── Redis (shared cache — optional, used by cache.py) ─────────
 # Powers the cross-worker cache + the shared FMP rate-limit counter. When
@@ -87,16 +115,22 @@ FMP_SECTORS = [
 ]
 
 
-# ── Login page HTML ───────────────────────────────────────────
-# Rendered by /login (POST + GET). `{error}` is the one substitution point —
-# either an empty string or the "incorrect password" notice.
-LOGIN_PAGE = """\
+# ── Auth page HTML (login + register) ─────────────────────────
+# Both pages share one chrome via `_AUTH_PAGE`. Substitution points:
+#   {title}   — browser tab + heading subtitle
+#   {error}   — empty string or a red notice line
+#   {fields}  — the form's <input>s (login = email+password; register adds
+#               an invite-code field when sign-up is invite-only)
+#   {action}  — form POST target (/login or /register)
+#   {button}  — submit button label
+#   {footer}  — the cross-link ("Need an account? Register" / "Have one? Sign in")
+_AUTH_PAGE = """\
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>StockScope — Sign in</title>
+  <title>StockScope — {title}</title>
   <style>
     *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{
@@ -108,13 +142,14 @@ LOGIN_PAGE = """\
       background: #161b22; border: 1px solid #30363d; border-radius: 12px;
       padding: 40px 36px; width: 340px;
     }}
-    h1 {{ font-size: 22px; font-weight: 700; text-align: center; margin-bottom: 28px; }}
-    input[type=password] {{
+    h1 {{ font-size: 22px; font-weight: 700; text-align: center; margin-bottom: 6px; }}
+    .sub {{ font-size: 13px; color: #8b949e; text-align: center; margin-bottom: 24px; }}
+    input {{
       width: 100%; padding: 10px 14px; margin-bottom: 14px;
       background: #0d1117; border: 1px solid #30363d; border-radius: 6px;
       color: #e6edf3; font-size: 14px; outline: none; transition: border-color .15s;
     }}
-    input[type=password]:focus {{ border-color: #58a6ff; }}
+    input:focus {{ border-color: #58a6ff; }}
     button {{
       width: 100%; padding: 10px; background: #238636; border: none;
       border-radius: 6px; color: #fff; font-size: 14px; font-weight: 600;
@@ -122,20 +157,38 @@ LOGIN_PAGE = """\
     }}
     button:hover {{ background: #2ea043; }}
     .error {{ color: #f85149; font-size: 13px; text-align: center; margin-bottom: 14px; }}
+    .footer {{ font-size: 13px; color: #8b949e; text-align: center; margin-top: 18px; }}
+    .footer a {{ color: #58a6ff; text-decoration: none; }}
+    .footer a:hover {{ text-decoration: underline; }}
   </style>
 </head>
 <body>
   <div class="card">
     <h1>StockScope</h1>
+    <div class="sub">{title}</div>
     {error}
-    <form method="POST" action="/login">
-      <input type="password" name="password" placeholder="Password" autofocus>
-      <button type="submit">Sign in</button>
+    <form method="POST" action="{action}">
+      {fields}
+      <button type="submit">{button}</button>
     </form>
+    <div class="footer">{footer}</div>
   </div>
 </body>
 </html>
 """
+
+# Field blocks reused by the route handlers (which fill the rest of _AUTH_PAGE).
+LOGIN_FIELDS = (
+    '<input type="email" name="email" placeholder="Email" autocomplete="email" autofocus required>'
+    '<input type="password" name="password" placeholder="Password" autocomplete="current-password" required>'
+)
+REGISTER_FIELDS_BASE = (
+    '<input type="email" name="email" placeholder="Email" autocomplete="email" autofocus required>'
+    '<input type="password" name="password" placeholder="Password (min 8 characters)" '
+    'autocomplete="new-password" minlength="8" required>'
+)
+# Shown only when sign-up is invite-only (OPEN_SIGNUP is false).
+INVITE_FIELD = '<input type="text" name="invite" placeholder="Invite code" required>'
 
 
 # ── Threading primitives ──────────────────────────────────────

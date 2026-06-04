@@ -6,3 +6,5 @@ numpy
 scipy
 redis
 tzdata
+SQLAlchemy
+psycopg2-binary

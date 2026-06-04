@@ -139,3 +139,45 @@ def fmp_call_allowed():
         return n <= _MAX_FMP_CALLS_PER_MIN
     except Exception:
         return True                      # fail open — never block on a limiter error
+
+
+# ── Login brute-force throttle ────────────────────────────────
+# Counts FAILED login attempts per identifier (email|IP) in a rolling window.
+# Defense-in-depth for the auth gate; like fmp_call_allowed it's shared across
+# all workers and fails OPEN when Redis is absent (so local dev with no Redis is
+# unaffected). Successful logins clear the counter.
+_LOGIN_MAX_FAILS = 10        # block after this many fails…
+_LOGIN_WINDOW    = 900       # …within 15 minutes
+
+
+def login_attempt_ok(identifier):
+    """False once `identifier` has exceeded the recent failed-login budget."""
+    if REDIS is None:
+        return True
+    try:
+        n = REDIS.get(f'login:fail:{identifier}')
+        return (int(n) if n else 0) < _LOGIN_MAX_FAILS
+    except Exception:
+        return True
+
+
+def record_login_failure(identifier):
+    """Increment the failed-login counter for `identifier` (15-min expiry)."""
+    if REDIS is None:
+        return
+    try:
+        key = f'login:fail:{identifier}'
+        if REDIS.incr(key) == 1:
+            REDIS.expire(key, _LOGIN_WINDOW)
+    except Exception:
+        pass
+
+
+def clear_login_failures(identifier):
+    """Reset the counter after a successful login."""
+    if REDIS is None:
+        return
+    try:
+        REDIS.delete(f'login:fail:{identifier}')
+    except Exception:
+        pass

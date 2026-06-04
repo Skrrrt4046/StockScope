@@ -16,13 +16,14 @@ metrics, …) share auth + FMP_KEY gating + ticker normalisation. The dict
 lets each handler be a one-arg(ticker) callable and keeps the route body
 to ~6 lines. Adding a new endpoint is a one-liner in _API_ROUTES.
 """
-import os, json, re, concurrent.futures
+import json, re, datetime, concurrent.futures
 from flask import Flask, request, redirect, Response, send_file, session
 from functools import wraps
 
 from config import (
-    ANTHROPIC_KEY, FMP_KEY, APP_PASSWORD, SECRET_KEY, HTML,
-    LOGIN_PAGE, json_ok, json_error,
+    ANTHROPIC_KEY, FMP_KEY, SECRET_KEY, HTML, OPEN_SIGNUP, COOKIE_SECURE,
+    _AUTH_PAGE, LOGIN_FIELDS, REGISTER_FIELDS_BASE, INVITE_FIELD,
+    json_ok, json_error,
 )
 from fmp import (
     _fmp_get, _fmp_get_quote, _fmp_get_profile, _first, _to_ms_per_share,
@@ -36,6 +37,8 @@ from fmp import (
 import ai
 import analyze
 import strategy
+import db
+import cache
 
 
 # ── Flask app ─────────────────────────────────────────────────
@@ -44,33 +47,148 @@ app.secret_key = SECRET_KEY
 # If SECRET_KEY is not fixed in .env, sessions expire on server restart.
 # Add SECRET_KEY=<random hex> to .env for sessions that survive restarts.
 
+# Session-cookie hardening. HttpOnly keeps JS from reading the cookie; SameSite
+# blocks it on cross-site requests (mitigates CSRF); Secure restricts it to
+# HTTPS. Secure defaults ON (production is HTTPS) — the local dev runner in
+# stock_server.py turns it OFF so login works over http://localhost.
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=COOKIE_SECURE,
+    PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=30),
+)
+
+_EMAIL_RE  = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+_KV_KEY_RE = re.compile(r'^[A-Za-z0-9_.\-]{1,128}$')   # Store keys: known + ss_*_<id>
+
 
 # ── Auth ──────────────────────────────────────────────────────
+def current_user_id():
+    """The signed-in user's id, or None. The session cookie is signed with
+    SECRET_KEY, so a forged user_id can't pass Flask's signature check."""
+    return session.get('user_id')
+
+
 def requires_auth(f):
+    """Gate every page + API route. No bypass: with accounts there is no
+    "open site" mode anymore. API routes get a 401 JSON (so the SPA's fetch
+    wrapper can redirect); page routes redirect to /login."""
     @wraps(f)
     def decorated(*args, **kwargs):
-        if not APP_PASSWORD or session.get('authenticated'):
+        if current_user_id():
             return f(*args, **kwargs)
+        if request.path.startswith('/api/'):
+            return json_error(401, 'Authentication required — please sign in.')
         return redirect('/login')
     return decorated
 
 
+def requires_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not current_user_id():
+            return json_error(401, 'Authentication required.')
+        if not session.get('is_admin'):
+            return json_error(403, 'Admin only.')
+        return f(*args, **kwargs)
+    return decorated
+
+
+def _login_user(user):
+    """Establish the signed-in session for a user dict."""
+    session.permanent  = True
+    session['user_id']  = user['id']
+    session['email']    = user['email']
+    session['is_admin'] = user['is_admin']
+
+
+def _render_auth(*, title, error, fields, action, button, footer):
+    err_html = f'<p class="error">{error}</p>' if error else ''
+    html = _AUTH_PAGE.format(title=title, error=err_html, fields=fields,
+                             action=action, button=button, footer=footer)
+    return Response(html, content_type='text/html; charset=utf-8')
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    footer = '<a href="/register">Need an account? Register</a>'
     if request.method == 'POST':
-        if APP_PASSWORD and request.form.get('password') == APP_PASSWORD:
-            session.permanent = True
-            session['authenticated'] = True
+        email    = (request.form.get('email') or '').strip().lower()
+        password = request.form.get('password') or ''
+        # Throttle brute force per email+IP (no-op without Redis).
+        throttle_id = f'{email}|{request.remote_addr}'
+        if not cache.login_attempt_ok(throttle_id):
+            return _render_auth(
+                title='Sign in', action='/login', fields=LOGIN_FIELDS,
+                button='Sign in', footer=footer,
+                error='Too many attempts — please wait a few minutes and try again.')
+        user = db.verify_user(email, password)
+        if user:
+            cache.clear_login_failures(throttle_id)
+            _login_user(user)
             return redirect('/')
-        error_html = '<p class="error">Incorrect password — please try again.</p>'
-        return Response(LOGIN_PAGE.format(error=error_html), content_type='text/html; charset=utf-8')
-    return Response(LOGIN_PAGE.format(error=''), content_type='text/html; charset=utf-8')
+        cache.record_login_failure(throttle_id)
+        return _render_auth(
+            title='Sign in', action='/login', fields=LOGIN_FIELDS,
+            button='Sign in', footer=footer,
+            error='Incorrect email or password.')
+    return _render_auth(title='Sign in', action='/login', fields=LOGIN_FIELDS,
+                        button='Sign in', footer=footer, error='')
+
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    # Invite field shown only when sign-up is invite-only.
+    fields = REGISTER_FIELDS_BASE + ('' if OPEN_SIGNUP else INVITE_FIELD)
+    footer = '<a href="/login">Already have an account? Sign in</a>'
+
+    def page(error=''):
+        return _render_auth(title='Create account', action='/register',
+                            fields=fields, button='Create account',
+                            footer=footer, error=error)
+
+    if request.method != 'POST':
+        return page()
+
+    email    = (request.form.get('email') or '').strip().lower()
+    password = request.form.get('password') or ''
+    invite   = (request.form.get('invite') or '').strip()
+
+    if not _EMAIL_RE.match(email):
+        return page('Enter a valid email address.')
+    if len(password) < 8:
+        return page('Password must be at least 8 characters.')
+    if not OPEN_SIGNUP and not db.invite_is_open(invite):
+        return page('A valid, unused invite code is required.')
+
+    try:
+        user = db.create_user(email, password)
+    except ValueError:
+        return page('An account with that email already exists.')
+
+    # Atomically claim the invite now; if we lost a race for it, undo the user.
+    if not OPEN_SIGNUP and not db.consume_invite(invite, user['id']):
+        db.delete_user(user['id'])
+        return page('That invite code was just used. Ask for a new one.')
+
+    _login_user(user)
+    return redirect('/')
 
 
 @app.route('/logout')
 def logout():
     session.clear()
     return redirect('/login')
+
+
+# ── Admin ─────────────────────────────────────────────────────
+@app.route('/api/admin/invite', methods=['POST'])
+@requires_admin
+def api_admin_invite():
+    """Mint a single-use invite code (admin only). Bootstrap admin is seeded
+    from ADMIN_EMAIL/ADMIN_PASSWORD at startup (see db.init_db)."""
+    code = db.create_invite(current_user_id())
+    return json_ok({'invite': code})
 
 
 # ── Main page ─────────────────────────────────────────────────
@@ -125,20 +243,16 @@ def api_analyze():
 
     metrics['ai_summary'] = ai.analysis_summary(metrics, closed)
 
-    analyze.save_snapshot(folder_name, metrics, request_id=request_id)
+    analyze.save_snapshot(current_user_id(), folder_name, metrics, request_id=request_id)
     return json_ok(analyze.json_safe(metrics))
 
 
 @app.route('/api/analyze-history')
 @requires_auth
 def api_analyze_history():
-    """Compact snapshot list for the History view (newest first)."""
+    """Compact snapshot list for the History view (newest first), THIS user only."""
     try:
-        if not os.path.exists(analyze.ANALYSIS_HISTORY_FILE):
-            return json_ok([])
-        with open(analyze.ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        data = sorted(data, key=lambda s: s.get('timestamp', ''), reverse=True)
+        data = db.list_history(current_user_id())   # already newest-first
         return json_ok([analyze.compact_snapshot(s) for s in data])
     except Exception as e:
         return json_error(500, str(e))
@@ -148,28 +262,18 @@ def api_analyze_history():
 @requires_auth
 def api_analyze_cancel():
     """User clicked Back during analysis. Mark the requestId as cancelled so
-    save_snapshot drops it if it gets there later; also wipe any matching
-    snapshot already on disk in case the server beat the cancel signal."""
+    save_snapshot drops it if it gets there later; also delete any matching
+    snapshot already saved in case the server beat the cancel signal."""
     body = request.get_json(silent=True) or {}
     rid  = (body.get('requestId') or '').strip()
     if not rid:
         return json_ok({'cancelled': 0, 'removed': 0})
 
     analyze.mark_cancelled(rid)
-
-    removed = 0
     try:
-        if os.path.exists(analyze.ANALYSIS_HISTORY_FILE):
-            with open(analyze.ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            before = len(data)
-            data   = [s for s in data if s.get('requestId') != rid]
-            removed = before - len(data)
-            if removed:
-                with open(analyze.ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=2)
+        removed = db.delete_history_by_request(current_user_id(), rid)
     except Exception:
-        pass
+        removed = 0
     return json_ok({'cancelled': 1, 'removed': removed})
 
 
@@ -179,11 +283,7 @@ def api_analyze_history_entry(timestamp):
     """Full saved analysis for a single timestamp — used by the 'View' button
     in the History table so the user can re-display any past run."""
     try:
-        if not os.path.exists(analyze.ANALYSIS_HISTORY_FILE):
-            return json_error(404, 'No history')
-        with open(analyze.ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        match = next((s for s in data if s.get('timestamp') == timestamp), None)
+        match = db.get_history_entry(current_user_id(), timestamp)
         if not match:
             return json_error(404, 'Snapshot not found')
         return json_ok(match)
@@ -194,26 +294,59 @@ def api_analyze_history_entry(timestamp):
 @app.route('/api/analyze-history/delete', methods=['POST'])
 @requires_auth
 def api_analyze_history_delete():
-    """Remove a snapshot by `timestamp`, or wipe the whole file with `{all: true}`."""
+    """Remove a snapshot by `timestamp`, or wipe this user's history with {all: true}."""
     body = request.get_json(silent=True) or {}
     try:
         if body.get('all'):
-            with open(analyze.ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
-                json.dump([], f)
+            db.delete_history(current_user_id(), wipe=True)
             return json_ok({'removed': 'all'})
 
         ts = body.get('timestamp')
         if not ts:
             return json_error(400, 'Provide `timestamp` (or {"all": true}).')
-        if not os.path.exists(analyze.ANALYSIS_HISTORY_FILE):
-            return json_ok({'removed': 0})
-        with open(analyze.ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        before = len(data)
-        data   = [s for s in data if s.get('timestamp') != ts]
-        with open(analyze.ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2)
-        return json_ok({'removed': before - len(data)})
+        removed = db.delete_history(current_user_id(), timestamp=ts)
+        return json_ok({'removed': removed})
+    except Exception as e:
+        return json_error(500, str(e))
+
+
+# ── Per-user Store (backs the frontend localStorage replacement) ──
+@app.route('/api/store', methods=['GET'])
+@requires_auth
+def api_store_get():
+    """All of this user's key→value data, for the frontend to hydrate once on
+    page load."""
+    try:
+        return json_ok(db.get_all_kv(current_user_id()))
+    except Exception as e:
+        return json_error(500, str(e))
+
+
+@app.route('/api/store/<key>', methods=['PUT'])
+@requires_auth
+def api_store_put(key):
+    """Upsert one Store key for this user. Body: {"value": <any JSON>}."""
+    if not _KV_KEY_RE.match(key or ''):
+        return json_error(400, 'Invalid store key.')
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or 'value' not in body:
+        return json_error(400, 'Body must be {"value": ...}.')
+    try:
+        db.set_kv(current_user_id(), key, body['value'])
+        return json_ok({'ok': True})
+    except Exception as e:
+        return json_error(500, str(e))
+
+
+@app.route('/api/store/<key>', methods=['DELETE'])
+@requires_auth
+def api_store_delete(key):
+    """Remove one Store key for this user (e.g. clearSetups)."""
+    if not _KV_KEY_RE.match(key or ''):
+        return json_error(400, 'Invalid store key.')
+    try:
+        db.delete_kv(current_user_id(), key)
+        return json_ok({'ok': True})
     except Exception as e:
         return json_error(500, str(e))
 

@@ -1,9 +1,13 @@
 # StockScope — codebase guide
 
 A single-page Flask + HTML stock research app. The frontend is a single SPA
-(`stock_research.html`). The backend is split into 7 modules by concern.
+(`stock_research.html`). The backend is split into 8 modules by concern.
 **When adding features, place new code in the module matching its concern —
 do not pile everything into `routes.py`.**
+
+It is **multi-tenant**: every user has an email+password account and their own
+private data (history, trades, folders, watchlists), persisted server-side in a
+SQL database via `db.py`. There is no "open" mode — auth is mandatory.
 
 ---
 
@@ -14,11 +18,30 @@ stock_server.py    # Entrypoint. Re-exports `app` so `gunicorn stock_server:app`
                    # keeps working. Local dev: `python stock_server.py`.
                    # Don't add logic here.
 
-config.py          # Env vars (FMP_KEY, ANTHROPIC_KEY, REDIS_URL, …), the
+config.py          # Env vars (FMP_KEY, ANTHROPIC_KEY, REDIS_URL, DATABASE_URL,
+                   # OPEN_SIGNUP, ADMIN_EMAIL/PASSWORD, COOKIE_SECURE, …), the
                    # shared HTTP session, the optional `REDIS` client,
                    # `json_ok`/`json_error` Flask helpers, the `FMP_SECTORS`
-                   # whitelist, and the login-page HTML.
+                   # whitelist, and the auth-page HTML (`_AUTH_PAGE` + the
+                   # login/register field blocks).
                    # No domain knowledge. Leaf of the import graph.
+
+db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
+                   # talks to the SQL database — routes/analyze delegate to it,
+                   # the way fmp.py is the only FMP file.
+                   #   • Engine from DATABASE_URL (Postgres in prod; SQLite file
+                   #     fallback for local dev). LOAD-BEARING — unlike Redis it
+                   #     has no no-op fallback. Prod MUST use Postgres (gunicorn's
+                   #     workers would hit SQLite lock errors).
+                   #   • Schema: users, invites, analysis_history, user_kv.
+                   #   • Passwords hashed via werkzeug.security (salted scrypt);
+                   #     never stored/logged in plaintext.
+                   #   • Functions: create_user / verify_user / get_user_by_*,
+                   #     create_invite / invite_is_open / consume_invite,
+                   #     save_snapshot_row / list_history / get_history_entry /
+                   #     delete_history(_by_request), get_all_kv / set_kv /
+                   #     delete_kv. `init_db()` creates tables + seeds the
+                   #     bootstrap admin, and runs at import.
 
 cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #   • `get_or_fetch(key, ttl, producer)` — single-flight
@@ -36,6 +59,10 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     keyed per call date and immutable, so it uses a long TTL.)
                    #   • `fmp_call_allowed()` — shared per-minute FMP rate-limit
                    #     gate, called inside `fmp._fmp_get`
+                   #   • `login_attempt_ok` / `record_login_failure` /
+                   #     `clear_login_failures` — shared failed-login throttle
+                   #     used by the /login route (brute-force defense). Like the
+                   #     FMP gate it fails OPEN when Redis is absent.
                    # The ONE deliberate exception to the "no shared cache" rule
                    # (see Things NOT to do #3), added for multi-worker / public
                    # scale. Degrades to no-op when `config.REDIS` is None, so
@@ -72,9 +99,13 @@ analyze.py         # Statistical evaluator (port of Trade_Analysis.py).
                    #   • Core stats, equity/risk, PSR/DSR, drop-N, Monte
                    #     Carlo, stability, concentration, SPY benchmark,
                    #     deterministic heuristic verdict
-                   #   • `save_snapshot` / `compact_snapshot` / `json_safe`
+                   #   • `save_snapshot(user_id, folder, metrics, …)` — shapes
+                   #     the snapshot and persists it for ONE user via
+                   #     db.save_snapshot_row. `compact_snapshot` / `json_safe`
                    #   • Cancellation set (`mark_cancelled`)
-                   # No Flask, no Claude. Pure math + history I/O.
+                   # No Flask, no Claude. Pure math + snapshot shaping; the
+                   # actual history I/O lives in db.py (per-user DB rows, not a
+                   # shared file — so concurrent users can't corrupt each other).
 
 strategy.py        # Chart pattern detection + Find Setups pipeline.
                    #   • `_detect_chart_patterns`, `_compute_volume_metrics`
@@ -91,10 +122,16 @@ strategy.py        # Chart pattern detection + Find Setups pipeline.
                    #     pipeline
 
 routes.py          # Flask surface. Every `@app.route` lives here.
-                   #   • Auth decorator + login/logout/index
+                   #   • Auth: `requires_auth` / `requires_admin` decorators +
+                   #     `current_user_id()`; login / register / logout / index.
+                   #     Session cookie hardening is applied to `app` here.
+                   #   • `/api/admin/invite` (admin-only) — mint invite codes
+                   #   • `/api/store` (GET) + `/api/store/<key>` (PUT/DELETE) —
+                   #     the per-user key/value API backing the frontend Store
                    #   • `/api/<endpoint>/<ticker>` dispatcher + `_API_ROUTES`
                    #     dict + `_ep_*` adapters
                    #   • `/api/analyze`, `/api/analyze-history` family
+                   #     (user-scoped via db.* + current_user_id())
                    #   • `/api/strategy/{describe,find,find-auto}`
                    # Routes are deliberately thin: parse, delegate, return.
                    # Business logic does NOT live in this file.
@@ -103,7 +140,10 @@ stock_research.html  # Single-file SPA frontend (~9,300 lines). The backend
                      # makes no assumptions about its structure beyond the
                      # endpoints it calls.
 
-analysis_history.json  # Auto-generated by /api/analyze. Gitignored.
+analysis_history.json  # LEGACY. History is now per-user DB rows (db.py);
+                       # this file is no longer read or written. Gitignored.
+stockscope.db          # Local SQLite database (dev fallback when DATABASE_URL
+                       # is unset). Gitignored. Prod uses Postgres, not this.
 .env                   # Secrets. NEVER commit. NEVER modify without explicit
                        # user instruction.
 Procfile               # `web: gunicorn stock_server:app --workers 2
@@ -112,7 +152,8 @@ Procfile               # `web: gunicorn stock_server:app --workers 2
                        # (the app mostly waits on FMP) without gevent's
                        # monkey-patching gotchas.
 requirements.txt       # Runtime deps: flask, gunicorn, requests,
-                       # python-dotenv, numpy, scipy, redis.
+                       # python-dotenv, numpy, scipy, redis, tzdata,
+                       # SQLAlchemy, psycopg2-binary (Postgres driver).
 StockScope_Caching_Reference.docx
                        # Human-readable Word reference of every cached feature
                        # (where it appears, TTL, update trigger, probes).
@@ -130,18 +171,20 @@ build_caching_doc.py   # Generator (python-docx) for the .docx above, and the
 
 ```
 stock_server  →  routes, config
-routes        →  ai, analyze, strategy, fmp, config
+routes        →  ai, analyze, strategy, fmp, db, cache, config
 strategy      →  ai, fmp, config
-analyze       →  fmp                  (config only transitively, via fmp)
+analyze       →  fmp, db              (config only transitively)
 ai            →  cache, fmp, config    (fmp: _fmp_get, news translator, earnings-history helper)
 fmp           →  cache, config
 cache         →  config               (config.REDIS client)
-config        →  (stdlib + flask + dotenv + requests + redis only)
+db            →  config               (config.DATABASE_URL + admin-seed vars)
+config        →  (stdlib + flask + dotenv + requests + redis + sqlalchemy)
 ```
 
-No cycles. `config` is the leaf, `routes` is the root, the three feature
-modules sit in between. `cache` sits just above `config` (it only needs the
-Redis client); `fmp` and `ai` are its consumers.
+No cycles. `config` is the leaf, `routes` is the root, the feature modules sit
+in between. `cache` and `db` both sit just above `config` (they only need the
+Redis client / DATABASE_URL respectively); `fmp`, `ai`, and `analyze` are their
+consumers.
 
 One special case: `ai._build_metrics_brief` does `from analyze import
 ANALYSIS_RUIN_THRESHOLD` inside the function body. This is a local import,
@@ -162,6 +205,8 @@ top of the file.
 | A new chart pattern flag | `strategy._detect_chart_patterns` (and document the flag in `ai._SYS_STRATEGY_TRIAGE`) |
 | A new screener filter | `strategy._apply_technical_filters` + add the key to `ai._SYS_STRATEGY_FILTERS` |
 | A new HTTP endpoint | `routes.py` — add the `@app.route` handler, keep it thin |
+| A new table / query / account feature | `db.py` — add the table + data-access function; routes call it |
+| A new piece of per-user client data | add a `Store` method in `stock_research.html` (it auto-persists via `/api/store`) — don't invent a new endpoint |
 
 **Do not** add a new `@app.route` AND its business logic in the same place.
 The route parses + delegates; the work happens in one of the feature modules.
@@ -175,13 +220,18 @@ Read once in `config.py` (via `python-dotenv`); nothing else touches
 |---|---|
 | `FMP_KEY` | Financial Modeling Prep key — powers every data endpoint. Data routes return **503** when unset. |
 | `ANTHROPIC_KEY` | Anthropic key — powers all `ai.py` features. Each returns an error string (callers fall back) when unset. |
-| `APP_PASSWORD` | Login password enforced by `requires_auth`. **If unset, the login gate is disabled and the app is open.** |
+| `DATABASE_URL` | SQL database for accounts + all per-user data (`db.py`). **LOAD-BEARING — no graceful fallback.** When unset, falls back to a local SQLite file (`stockscope.db`) for dev. **Production MUST set this to a Postgres URL** — gunicorn's multiple workers would hit SQLite lock errors. (`postgres://` is auto-normalised to `postgresql://`.) |
+| `OPEN_SIGNUP` | `"1"` = anyone can self-register; `"0"`/unset = **invite-only** (a valid unused invite code is required). Flip to `"1"` to open public sign-up — no code change. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Bootstrap admin, seeded at startup if that account doesn't exist. The admin mints invite codes via `POST /api/admin/invite`. Set both to create the first account; leave unset once it exists. |
 | `SECRET_KEY` | Flask session-signing key. Defaults to a random per-boot value, so logins drop on restart unless set. **Must be set to a fixed value once you run more than one worker/host**, or cookies signed by one don't validate on another. |
+| `COOKIE_SECURE` | `"1"`/unset = session cookie is HTTPS-only (production default). The local dev runner (`stock_server.py __main__`) forces it OFF so login works over `http://localhost`. |
 | `REDIS_URL` | Connection URL for the shared cache (`cache.py`). **If unset or unreachable, `config.REDIS` is None and the cache layer no-ops — the app runs identically without it.** On Railway, add a Redis service and reference its URL here. |
 | `PORT` | Dev-server port (`stock_server.py`). Defaults to `5000`. |
 
-`FINNHUB_KEY` may still sit in `.env` — it's legacy from the pre-FMP data
-source and is read nowhere in the code. Safe to delete.
+`APP_PASSWORD` is **retired** — the single shared-password gate was replaced by
+real per-user accounts (`db.py`). `requires_auth` now checks the signed-in
+`user_id`; there is no "open" mode. `FINNHUB_KEY` may still sit in `.env` —
+legacy from the pre-FMP data source, read nowhere. Safe to delete both.
 
 ### Naming
 
@@ -236,8 +286,10 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
    **The one shared store is `cache.py` (Redis).** It's the deliberate
    exception, added for multi-worker / public scale — gunicorn workers are
    separate processes, so per-process dicts can't dedupe work across workers or
-   users. `cache.get_or_fetch` (cross-worker single-flight) and
-   `cache.fmp_call_allowed` (shared per-minute FMP budget) are its members.
+   users. `cache.get_or_fetch` (cross-worker single-flight),
+   `cache.fmp_call_allowed` (shared per-minute FMP budget), and the
+   `login_attempt_ok`/`record_login_failure`/`clear_login_failures` trio (shared
+   brute-force throttle on /login) are its members.
    Reach for it ONLY for data that is (a) identical across users and (b)
    expensive or quota-consuming to refetch. Current consumers:
      • `fmp._institutional_activity_fmp` — per-quarter 13F data, one cache key
@@ -313,10 +365,19 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
 
 ## Frontend notes (`stock_research.html`)
 
-- All localStorage access goes through the `Store` object near the top of the
+- All per-user data access goes through the `Store` object near the top of the
   inline `<script>`. Keys: `recent_tickers`, `ss_trades`, `ss_closed_trades`,
   `ss_folders`, `ss_current_folder`, `ss_pnl_mode`, plus per-folder
   `ss_strategy_<id>`, `ss_watchlist_<id>`, `ss_setups_<id>`, `ss_last_viewed_<id>`.
+  `Store` is **server-backed**, not localStorage: it holds a synchronous
+  in-memory cache hydrated once from `GET /api/store` on load (the boot awaits
+  `Store._hydrate()` before first render), getters read it synchronously, and
+  setters write the cache + debounce a `PUT /api/store/<key>` (DELETE for
+  `clearSetups`). So this data is private per account and follows the user
+  across devices. **Keep `Store`'s method signatures synchronous** — that's what
+  lets the rest of the SPA stay unchanged. A one-time import migrates any old
+  localStorage data up on first login. A `fetch` wrapper redirects to `/login`
+  on any `401` (expired session).
 - All three lightweight-charts instances use `createBaseChart(container,
   overrides)` for the shared config and `createOhlcHoverBar(container, chart,
   series, data)` for the OHLC hover pill. Don't duplicate that setup inline.

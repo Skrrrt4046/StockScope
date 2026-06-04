@@ -13,26 +13,27 @@ Computes:
 
 What lives where:
   • compute_metrics()  — top-level orchestrator the /api/analyze route calls
-  • save_snapshot()    — appends a full snapshot to analysis_history.json,
-                          per-folder cap = ANALYSIS_HISTORY_CAP_PER_FOLDER
+  • save_snapshot()    — shapes a full snapshot and persists it for ONE user
+                          via db.save_snapshot_row (per-user, per-folder cap).
+                          History is per-user DB rows now, NOT a shared file.
   • compact_snapshot() — projection used by the History list view
   • json_safe()        — NaN/Inf → None + numpy scalar coercion for JSON
 
 No Flask, no Claude in this module. The route layer wraps the result with
 ai.analysis_summary() before returning it. Keep the math here pure.
 """
-import json, math, os, threading
+import json, math, threading
 from datetime import datetime, timedelta
 
 import numpy as np
 from scipy import stats as scipy_stats
 
 from fmp import _fmp_fetch_candles_raw
+import db
 
 
 # ── Tunables ──────────────────────────────────────────────────
 EULER_GAMMA              = 0.5772156649015329
-ANALYSIS_HISTORY_FILE    = os.path.join(os.path.dirname(__file__), 'analysis_history.json')
 ANALYSIS_RUIN_THRESHOLD  = 0.50    # 50% drawdown = "ruin"
 ANALYSIS_MC_ITERATIONS   = 3000
 ANALYSIS_BLOCK_SIZE      = 5
@@ -40,7 +41,6 @@ ANALYSIS_DROP_N          = 5
 ANALYSIS_BOOTSTRAP_N     = 5000
 ANALYSIS_RF_ANNUAL_PCT   = 4.5
 ANALYSIS_SEED            = 42
-ANALYSIS_HISTORY_CAP_PER_FOLDER = 10
 
 
 # ── Cancellation set ──────────────────────────────────────────
@@ -634,10 +634,14 @@ def compute_metrics(closed_trades, num_trials, benchmark_ticker, folder_name):
 
 
 # ── History persistence ───────────────────────────────────────
-def save_snapshot(folder_name, metrics, request_id=None):
-    """Save the FULL analysis to analysis_history.json (so the History view can
-    re-display any past run in full). Older entries beyond the 10-most-recent
-    per strategy folder are pruned to keep the file from growing without bound."""
+def save_snapshot(user_id, folder_name, metrics, request_id=None):
+    """Shape the FULL analysis into a snapshot and persist it for THIS user so
+    the History view can re-display any past run in full. Per-user, per-folder
+    pruning (keep the most recent N) is handled by db.save_snapshot_row.
+
+    History is now per-user DB rows, not a shared file — so concurrent users
+    can never corrupt each other's history (the old analysis_history.json race),
+    and one user never sees another's runs."""
     # If the user already clicked Back, drop this snapshot on the floor.
     if request_id:
         with _CANCEL_LOCK:
@@ -646,31 +650,13 @@ def save_snapshot(folder_name, metrics, request_id=None):
                 return
 
     try:
-        existing = []
-        if os.path.exists(ANALYSIS_HISTORY_FILE):
-            with open(ANALYSIS_HISTORY_FILE, 'r', encoding='utf-8') as f:
-                existing = json.load(f)
-
         snap = {
             'timestamp':  datetime.utcnow().isoformat() + 'Z',
             'folderName': folder_name,
             'requestId':  request_id,
             **json_safe(metrics),
         }
-        existing.append(snap)
-
-        # Prune per-folder, keeping the most recent N.
-        by_folder = {}
-        for s in existing:
-            by_folder.setdefault(s.get('folderName', ''), []).append(s)
-        kept = []
-        for snaps in by_folder.values():
-            snaps.sort(key=lambda s: s.get('timestamp', ''), reverse=True)
-            kept.extend(snaps[:ANALYSIS_HISTORY_CAP_PER_FOLDER])
-        kept.sort(key=lambda s: s.get('timestamp', ''), reverse=True)
-
-        with open(ANALYSIS_HISTORY_FILE, 'w', encoding='utf-8') as f:
-            json.dump(kept, f, indent=2)
+        db.save_snapshot_row(user_id, folder_name, snap, request_id=request_id)
     except Exception as e:
         print(f"  [snapshot save] {e}")
 

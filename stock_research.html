@@ -2346,6 +2346,7 @@
         <button class="btn" onclick="searchStock()">Search</button>
     </div>
     <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
+    <a class="btn" href="/logout" style="border: 1px solid transparent; text-decoration: none; margin-left: auto;" title="Sign out">Sign out</a>
 </div>
 
 <!-- Full-screen Visualize Trade page (independent from the News chart page) -->
@@ -2815,11 +2816,28 @@
 <div class="main" id="main"></div>
 
 <script>
-// ── localStorage namespace ───────────────────────────────────
-// Every persisted client-side value flows through Store. One place to
-// audit / migrate / rename keys, and call sites stay JSON-parse free.
+// ── Session guard ────────────────────────────────────────────
+// Wrap fetch once so an expired/absent session (HTTP 401 from any API) bounces
+// the user to the login page instead of failing silently. All API call sites +
+// the Store below go through this automatically.
+(() => {
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+        const resp = await _origFetch(...args);
+        if (resp.status === 401) { window.location.href = '/login'; }
+        return resp;
+    };
+})();
+
+// ── Server-backed Store ──────────────────────────────────────
+// Personal data now lives in the signed-in user's ACCOUNT (server database),
+// not in localStorage — so it follows the user across devices and is private
+// per account. Store keeps a synchronous in-memory cache (_cache) hydrated once
+// from GET /api/store on page load; getters read it synchronously (so the
+// existing call sites throughout this file are unchanged), and setters update
+// _cache immediately AND debounce a PUT /api/store/<key> to persist it.
 //
-// Layout:
+// Layout (key → value stored):
 //   recent_tickers                  — array, last 8 searched
 //   ss_trades / ss_closed_trades    — trade arrays
 //   ss_folders / ss_current_folder  — strategy-folder list + selection
@@ -2828,58 +2846,119 @@
 //   ss_watchlist_<folderId>         — CSV string of tickers
 //   ss_setups_<folderId>            — JSON cache of last Find-Setups run
 //   ss_last_viewed_<folderId>       — ISO timestamp (closed-trade badge)
-const Store = {
-    // Tickers
-    getRecentTickers() {
-        try { return JSON.parse(localStorage.getItem('recent_tickers') || '[]'); }
-        catch { return []; }
-    },
-    saveRecentTickers(list)    { localStorage.setItem('recent_tickers', JSON.stringify(list)); },
+const Store = (() => {
+    const _cache   = {};      // key → native (already JSON-decoded) value
+    const _pending = {};      // key → debounce timer id for the write-through
+    let   _hydrated = false;
+    const DEBOUNCE_MS = 500;
 
-    // Trades
-    getActiveTrades() {
-        try { return JSON.parse(localStorage.getItem('ss_trades') || '[]'); }
-        catch { return []; }
-    },
-    saveActiveTrades(list)     { localStorage.setItem('ss_trades', JSON.stringify(list)); },
+    // Native getter (arrays / objects): returns the stored value or `fallback`.
+    function _get(key, fallback) {
+        const v = _cache[key];
+        return (v === undefined || v === null) ? fallback : v;
+    }
+    // String getter: coerces to String on read, mimicking localStorage's old
+    // always-a-string behavior so id/mode comparisons elsewhere are unchanged.
+    function _getStr(key, fallback) {
+        const v = _cache[key];
+        return (v === undefined || v === null) ? fallback : String(v);
+    }
+    function _put(key, value) {
+        _cache[key] = value;
+        if (_pending[key]) clearTimeout(_pending[key]);
+        _pending[key] = setTimeout(() => _flushKey(key), DEBOUNCE_MS);
+    }
+    function _flushKey(key, keepalive = false) {
+        if (_pending[key]) { clearTimeout(_pending[key]); delete _pending[key]; }
+        return fetch(`/api/store/${encodeURIComponent(key)}`, {
+            method:  'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ value: _cache[key] }),
+            keepalive,
+        }).catch(() => {});
+    }
+    function _del(key) {
+        delete _cache[key];
+        if (_pending[key]) { clearTimeout(_pending[key]); delete _pending[key]; }
+        return fetch(`/api/store/${encodeURIComponent(key)}`, { method: 'DELETE' }).catch(() => {});
+    }
+    function _flushAll() { for (const k of Object.keys(_pending)) _flushKey(k, true); }
+    // Persist any debounced writes before the tab is hidden/closed.
+    window.addEventListener('pagehide', _flushAll);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') _flushAll();
+    });
 
-    getClosedTrades() {
-        try { return JSON.parse(localStorage.getItem('ss_closed_trades') || '[]'); }
-        catch { return []; }
-    },
-    saveClosedTrades(list)     { localStorage.setItem('ss_closed_trades', JSON.stringify(list)); },
+    // One-time courtesy import: a pre-migration browser may hold this user's
+    // old localStorage data. If the account's server store is empty, push that
+    // up once. Guarded by a per-browser flag so a SECOND account signing in on
+    // the same browser never inherits the first account's leftover data.
+    function _importLocalStorage() {
+        const KNOWN = ['recent_tickers', 'ss_trades', 'ss_closed_trades',
+                       'ss_folders', 'ss_current_folder', 'ss_pnl_mode'];
+        const PREFIXES = ['ss_strategy_', 'ss_watchlist_', 'ss_setups_', 'ss_last_viewed_'];
+        const tryParse = (raw) => { try { return JSON.parse(raw); } catch { return raw; } };
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k || k === 'ss_server_migrated') continue;
+            if (!KNOWN.includes(k) && !PREFIXES.some(p => k.startsWith(p))) continue;
+            _cache[k] = tryParse(localStorage.getItem(k));
+            _flushKey(k);
+        }
+    }
 
-    // Folders
-    getFolders() {
-        try { return JSON.parse(localStorage.getItem('ss_folders') || 'null'); }
-        catch { return null; }
-    },
-    saveFolders(list)          { localStorage.setItem('ss_folders', JSON.stringify(list)); },
+    async function hydrate() {
+        if (_hydrated) return;
+        let server = {};
+        try {
+            const resp = await fetch('/api/store');
+            if (resp.ok) server = await resp.json();
+        } catch { /* offline → start empty; writes will retry on next save */ }
+        Object.assign(_cache, server);
+        try {
+            if (Object.keys(server).length === 0 && !localStorage.getItem('ss_server_migrated')) {
+                _importLocalStorage();
+            }
+            localStorage.setItem('ss_server_migrated', '1');
+        } catch {}
+        _hydrated = true;
+    }
 
-    getCurrentFolderId()       { return localStorage.getItem('ss_current_folder'); },
-    saveCurrentFolderId(id)    { localStorage.setItem('ss_current_folder', id); },
+    return {
+        _hydrate: hydrate,
 
-    // P&L display mode
-    getPnlMode()               { return localStorage.getItem('ss_pnl_mode'); },
-    savePnlMode(mode)          { localStorage.setItem('ss_pnl_mode', mode); },
+        // Tickers
+        getRecentTickers()           { return _get('recent_tickers', []); },
+        saveRecentTickers(list)      { _put('recent_tickers', list); },
 
-    // Per-folder data
-    getStrategy(folderId)      { return localStorage.getItem(`ss_strategy_${folderId}`) || ''; },
-    saveStrategy(folderId, t)  { localStorage.setItem(`ss_strategy_${folderId}`, t); },
+        // Trades
+        getActiveTrades()            { return _get('ss_trades', []); },
+        saveActiveTrades(list)       { _put('ss_trades', list); },
+        getClosedTrades()            { return _get('ss_closed_trades', []); },
+        saveClosedTrades(list)       { _put('ss_closed_trades', list); },
 
-    getWatchlist(folderId)     { return localStorage.getItem(`ss_watchlist_${folderId}`) || ''; },
-    saveWatchlist(folderId, csv){ localStorage.setItem(`ss_watchlist_${folderId}`, csv); },
+        // Folders
+        getFolders()                 { return _get('ss_folders', null); },
+        saveFolders(list)            { _put('ss_folders', list); },
+        getCurrentFolderId()         { return _getStr('ss_current_folder', null); },
+        saveCurrentFolderId(id)      { _put('ss_current_folder', id); },
 
-    getSetups(folderId) {
-        try { return JSON.parse(localStorage.getItem(`ss_setups_${folderId}`) || 'null'); }
-        catch { return null; }
-    },
-    saveSetups(folderId, obj)  { localStorage.setItem(`ss_setups_${folderId}`, JSON.stringify(obj)); },
-    clearSetups(folderId)      { localStorage.removeItem(`ss_setups_${folderId}`); },
+        // P&L display mode
+        getPnlMode()                 { return _getStr('ss_pnl_mode', null); },
+        savePnlMode(mode)            { _put('ss_pnl_mode', mode); },
 
-    getLastViewed(folderId)    { return localStorage.getItem(`ss_last_viewed_${folderId}`); },
-    saveLastViewed(folderId, iso){ localStorage.setItem(`ss_last_viewed_${folderId}`, iso); },
-};
+        // Per-folder data
+        getStrategy(folderId)        { return _getStr(`ss_strategy_${folderId}`, ''); },
+        saveStrategy(folderId, t)    { _put(`ss_strategy_${folderId}`, t); },
+        getWatchlist(folderId)       { return _getStr(`ss_watchlist_${folderId}`, ''); },
+        saveWatchlist(folderId, csv) { _put(`ss_watchlist_${folderId}`, csv); },
+        getSetups(folderId)          { return _get(`ss_setups_${folderId}`, null); },
+        saveSetups(folderId, obj)    { _put(`ss_setups_${folderId}`, obj); },
+        clearSetups(folderId)        { _del(`ss_setups_${folderId}`); },
+        getLastViewed(folderId)      { return _getStr(`ss_last_viewed_${folderId}`, null); },
+        saveLastViewed(folderId, iso){ _put(`ss_last_viewed_${folderId}`, iso); },
+    };
+})();
 
 
 // ── Init ─────────────────────────────────────────────────────
@@ -2932,7 +3011,12 @@ if (window.location.protocol === 'file:') {
             </span>
         </div>`;
 } else {
-    renderWelcome();
+    // Hydrate the account's data from the server BEFORE first render, so the
+    // welcome screen (and everything after) reads a populated Store. A 401
+    // during hydrate is caught by the fetch guard above and redirects to login.
+    document.getElementById('main').innerHTML =
+        '<div class="welcome"><p style="margin-top:40px;color:var(--text-dim)">Loading your workspace…</p></div>';
+    Store._hydrate().then(renderWelcome);
 }
 
 document.getElementById('tickerInput').addEventListener('keydown', e => {
