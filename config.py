@@ -66,18 +66,46 @@ COOKIE_SECURE  = os.environ.get('COOKIE_SECURE', '1').strip().lower() in ('1', '
 # server is unreachable, REDIS stays None and cache.py degrades to "no cache" —
 # the app then behaves EXACTLY as it did before Redis existed. This is what
 # makes the cache layer safe to ship before Redis is actually provisioned.
-# On Railway: add a Redis service and reference its URL into this var.
+# On Railway: add a Redis service and reference its (private) URL into this var.
 REDIS_URL = os.environ.get('REDIS_URL', '')
 REDIS     = None
 if REDIS_URL:
+    # The whole block is wrapped so ANY failure — a missing `redis` package, a
+    # bad URL, or a connection that never comes up — degrades to "no cache"
+    # rather than crashing the app at import. Redis is never load-bearing.
     try:
+        import time as _time
         import redis as _redis
-        # decode_responses → str in/out (cache.py json-encodes values itself).
-        # Short socket timeouts so a Redis hiccup degrades fast instead of
-        # hanging a request thread.
-        REDIS = _redis.from_url(REDIS_URL, decode_responses=True,
-                                socket_connect_timeout=3, socket_timeout=3)
-        REDIS.ping()
+        # Connection tuning:
+        #   • decode_responses → str in/out (cache.py json-encodes values itself).
+        #   • short socket timeouts so a Redis hiccup degrades fast instead of
+        #     hanging a request thread.
+        #   • socket_keepalive + health_check_interval keep pooled connections
+        #     warm and validate them before use, so idle connections aren't
+        #     recycled into reconnect churn (the TCP_INVALID_SYN flow-log noise).
+        #   • retry_on_timeout lets a transient blip self-heal instead of erroring.
+        REDIS = _redis.from_url(
+            REDIS_URL, decode_responses=True,
+            socket_connect_timeout=3, socket_timeout=3,
+            socket_keepalive=True, health_check_interval=30, retry_on_timeout=True,
+        )
+        # Railway's PRIVATE network comes up a moment AFTER the container starts,
+        # and this runs at import (early in each worker's boot). A single ping
+        # here could lose that race and wrongly mark Redis unavailable for the
+        # worker's whole life. So retry briefly before giving up — this is what
+        # lets us keep the fast private URL without the boot-timing risk.
+        _connected = False
+        _last_err  = None
+        for _attempt in range(10):             # ~10 tries × 1.5s ≈ up to 15s
+            try:
+                REDIS.ping()
+                _connected = True
+                break
+            except Exception as e:
+                _last_err = e
+                _time.sleep(1.5)
+        if not _connected:
+            raise _last_err                    # → outer except sets REDIS = None
         print('  [config] Redis connected — shared cache enabled')
     except Exception as e:
         print(f'  [config] Redis unavailable ({e}) — running without shared cache')

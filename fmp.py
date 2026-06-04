@@ -909,7 +909,8 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
     results = {}
     for i, period in enumerate(periods):
         y, q = period
-        if i < _INST_RECENT_QUARTERS:
+        is_recent = i < _INST_RECENT_QUARTERS
+        if is_recent:
             tag = _inst_quarter_tag(ticker, y, q)
             if tag == 'na':                                  # probe unavailable → 12h fallback
                 key, ttl = f'instholder:{ticker}:{y}Q{q}', _INST_RECENT_TTL
@@ -922,7 +923,27 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
             lambda y=y, q=q: _fmp_get('/institutional-ownership/extract-analytics/holder',
                                       symbol=ticker, year=y, quarter=q, page=0, limit=100,
                                       _retries=2))
-        results[period] = rows if isinstance(rows, list) else []
+        rows = rows if isinstance(rows, list) else []
+
+        # Last-good fallback for the volatile RECENT quarters. Their probe-keyed
+        # cache key rolls on every new/amended 13F filing (and can flap to the
+        # untagged key on a transient probe miss), each time forcing a COLD
+        # re-fetch of the heavy holder endpoint. If that re-fetch transiently
+        # fails (read timeout, 429, or the shared per-minute FMP budget), the
+        # quarter would otherwise vanish from the response — the newest quarter
+        # "blinking" in and out between page loads. So we keep a stable
+        # per-quarter 'last good' snapshot under a fixed key: refresh it on every
+        # NON-EMPTY result, and fall back to it when a fetch comes back empty, so
+        # the quarter persists once it has ever loaded (failures never clobber
+        # it). Closed quarters are already frozen, so they need none of this.
+        if is_recent:
+            last_key = f'instholder:{ticker}:{y}Q{q}:last'
+            if rows:
+                cache.put(last_key, rows, _INST_IMMUTABLE_TTL)
+            else:
+                rows = cache.peek(last_key) or []
+
+        results[period] = rows
 
     _QEND = {1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31'}
     def _qlabel(y, q): return f'Q{q} {y}'

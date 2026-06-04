@@ -90,6 +90,32 @@ def get_or_fetch(key, ttl, producer):
         return producer()
 
 
+# ── Plain get/set (companions to get_or_fetch) ────────────────
+# For "last-good" fallbacks: a value that should survive even when its volatile
+# primary cache entry is cold/missing. `peek` reads without a producer; `put`
+# writes directly. Both degrade to a safe no-op when Redis is unavailable (peek
+# → None, put → nothing), so they never become load-bearing.
+def peek(key):
+    """Return the cached value for `key`, or None if absent / Redis is down."""
+    if REDIS is None:
+        return None
+    try:
+        cached = REDIS.get(key)
+        return json.loads(cached) if cached is not None else None
+    except Exception:
+        return None
+
+
+def put(key, value, ttl):
+    """Store `value` (JSON-encoded) under `key` for `ttl` seconds. No-op without Redis."""
+    if REDIS is None:
+        return
+    try:
+        REDIS.set(key, json.dumps(value), ex=ttl)
+    except Exception:
+        pass
+
+
 # ── TTL helper: expire at the end of the US/Eastern day ───────
 # Loaded at import but wrapped so a missing IANA tz database can never crash the
 # whole app — it just falls back to a fixed offset below. The `tzdata` package

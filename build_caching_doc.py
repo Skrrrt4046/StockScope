@@ -245,6 +245,8 @@ add_table(
          'Immutable once filed. One cache key per (ticker, quarter). A new quarter enters via the date window as a brand-new key (one incremental fetch) and the oldest drops out. The 90-day timer is absolute — reads do not extend it.'],
         ['Newest 2 quarters (still receiving 13F filings)', 'Frozen per filing state (~90d backstop)', 'Yes — filing-state probe',
          'Probe-keyed on the institution count + size (symbol-positions-summary). A new or amended 13F filing rolls the key, so new data appears on the very next load — no waiting for a timer. Falls back to a 12-hour refresh if the probe is unavailable.'],
+        ['Newest-quarter “last-good” fallback', '90 days', 'No (companion to the probe)',
+         'Because the probe key rolls on every new/amended filing, each recent quarter is re-fetched cold often; if that fetch transiently fails (timeout, rate-limit), the quarter would otherwise vanish from the page. A stable :last copy of each recent quarter is refreshed on every successful fetch and served when a refetch fails, so the newest quarter never blinks in and out between visits. Source: cache.put/peek in _institutional_activity_fmp.'],
     ],
     [1.9, 1.35, 1.05, 2.2])
 body('A full 20-quarter “cold load” happens only the first time a ticker is ever viewed '

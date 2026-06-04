@@ -53,6 +53,12 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     price targets (keyed on the latest item), and earnings
                    #     history; and by ai.py for the three Claude features
                    #     (company desc, transcript, events).
+                   #   • `peek(key)` / `put(key, value, ttl)` — plain get/set
+                   #     companions to get_or_fetch, for "last-good" fallbacks
+                   #     (serve a stable copy when a volatile primary key is
+                   #     cold). Used by `fmp._institutional_activity_fmp` to keep
+                   #     the newest quarter from blinking out on a failed refetch.
+                   #     Both no-op safely without Redis.
                    #   • `seconds_until_eod_eastern()` — TTL helper used by the
                    #     events + company-desc caches so they reset at the end of
                    #     each US/Eastern day. (The transcript-summary cache is
@@ -298,6 +304,11 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
        state (`_inst_quarter_tag` — filer count + size from positions-summary), so
        a new/amended 13F filing rolls the key and shows on the very next load
        (falls back to a 12h time-based refresh if the probe is unavailable).
+       Because that probe key rolls often (and can flap to the untagged key),
+       each recent quarter ALSO keeps a stable `:last` last-good copy (via
+       `cache.put`/`cache.peek`, ~90d): refreshed on every non-empty fetch, and
+       served when a cold refetch transiently fails — so the newest quarter
+       never blinks out of the response on a one-off fetch failure.
      • `fmp._fundamentals_fmp` — two cache tiers:
          – Statements (income / balance / cash flow, annual + quarter) + YoY
            growth: cached long (`_FUNDAMENTALS_TTL`, ~180d) but keyed per ticker
