@@ -153,6 +153,13 @@ def init_db():
     """Create tables if absent and seed the bootstrap admin from
     ADMIN_EMAIL/ADMIN_PASSWORD when that account doesn't exist yet. Idempotent
     and safe to call once per worker process at startup."""
+    # Report which backend we're actually on (password masked) so a silent
+    # SQLite fallback — vs the intended Postgres — is obvious in the logs.
+    print(f'  [db] engine: {ENGINE.url.render_as_string(hide_password=True)}')
+    if _IS_SQLITE:
+        print('  [db] WARNING: using local SQLite - set DATABASE_URL to Postgres '
+              'for production (multi-worker SQLite hits lock errors).')
+
     META.create_all(ENGINE)
 
     if config.ADMIN_EMAIL and config.ADMIN_PASSWORD:
@@ -167,6 +174,9 @@ def init_db():
             with ENGINE.begin() as conn:
                 conn.execute(update(USERS).where(USERS.c.id == existing['id'])
                              .values(is_admin=True))
+    else:
+        print('  [db] ADMIN_EMAIL/ADMIN_PASSWORD not set - no bootstrap admin '
+              'seeded (invite-only signup will have no one to mint invites).')
 
 
 # ── Users / auth ──────────────────────────────────────────────
