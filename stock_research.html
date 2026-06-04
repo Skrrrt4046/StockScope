@@ -180,6 +180,37 @@
         }
         @keyframes spin { to { transform: rotate(360deg); } }
 
+        /* ── Skeleton loaders ────────────────────────────────────────
+           Shimmering placeholders shown WHILE data loads, so the page
+           keeps its shape instead of flashing a bare spinner / "Loading…"
+           text. Emit them with the JS helpers (skelLine / skelTiles /
+           skelTable / skeletonPage / skeletonBody) or use the classes
+           directly. See CLAUDE.md → "Loading states (skeletons)". */
+        .skel {
+            position: relative;
+            overflow: hidden;
+            background: var(--surface2);
+            border-radius: 6px;
+        }
+        .skel::after {
+            content: "";
+            position: absolute; inset: 0;
+            transform: translateX(-100%);
+            background: linear-gradient(90deg, transparent,
+                        rgba(255,255,255,0.06), transparent);
+            animation: skel-shimmer 1.2s infinite;
+        }
+        @keyframes skel-shimmer { 100% { transform: translateX(100%); } }
+        .skel-line   { height: 12px; margin-bottom: 8px; }
+        .skel-line:last-child { margin-bottom: 0; }
+        .skel-title  { height: 16px; width: 38%; margin-bottom: 16px; }
+        .skel-tile   { height: 62px;  border-radius: 10px; }
+        .skel-block  { height: 100px; border-radius: 10px; }
+        .skel-chart  { height: 300px; border-radius: 10px; }
+        .skel-circle { border-radius: 50%; }
+        /* Respect users who ask for less motion — show static placeholders. */
+        @media (prefers-reduced-motion: reduce) { .skel::after { animation: none; } }
+
         .error-box {
             background: rgba(248,81,73,0.08);
             border: 1px solid var(--red);
@@ -4866,7 +4897,7 @@ function renderAnalysis(m) {
 // currently selected strategy.
 async function showAnalyzeHistory(filterFolderName) {
     const body = document.getElementById('anBody');
-    body.innerHTML = '<div class="an-status">Loading history…</div>';
+    body.innerHTML = '<div class="card"><div class="skel skel-title"></div>' + skelTable(8, 6) + '</div>';
     // The History button is meaningless on the History page itself — hide it.
     // The Analyze button only makes sense when scoped to a specific strategy.
     const histBtn = document.getElementById('anHistoryBtn');
@@ -4945,7 +4976,7 @@ async function showAnalyzeHistory(filterFolderName) {
 // every section look identical to the day it was generated.
 async function viewSavedAnalysis(timestamp) {
     const body = document.getElementById('anBody');
-    body.innerHTML = '<div class="an-status">Loading saved analysis…</div>';
+    body.innerHTML = skeletonBody();
     document.getElementById('anHistoryBtn').style.display = 'none';
     document.getElementById('anAnalyzeBtn').style.display = 'none';
     try {
@@ -6173,6 +6204,73 @@ function deleteClosedTrade(id) {
 // ── Search ───────────────────────────────────────────────────
 let _searchController = null;
 
+// ── Skeleton loaders ─────────────────────────────────────────
+// Reusable shimmer placeholders. Prefer these over a bare spinner or
+// "Loading…" text for any async data area, so the layout holds its shape
+// while fetching. (Convention is documented in CLAUDE.md → "Loading states";
+// keep these helpers + the .skel* CSS in sync when you add new loading UI.)
+function skelLine(width = '100%', extra = '') {
+    return `<div class="skel skel-line" style="width:${width};${extra}"></div>`;
+}
+function skelLines(n, widths = []) {
+    let out = '';
+    for (let i = 0; i < n; i++) {
+        out += skelLine(widths[i] || (i === n - 1 ? '65%' : '100%'));
+    }
+    return out;
+}
+function skelTiles(n) {
+    return Array.from({ length: n }, () => `<div class="skel skel-tile"></div>`).join('');
+}
+function skelBlocks(n, height = 110) {
+    return Array.from({ length: n },
+        () => `<div class="skel skel-block" style="height:${height}px"></div>`).join('');
+}
+function skelTable(rows = 6, cols = 4) {
+    const cells = Array.from({ length: cols }, (_, i) =>
+        `<td><div class="skel skel-line" style="width:${i === 0 ? '75%' : '50%'};margin:0"></div></td>`).join('');
+    const body = Array.from({ length: rows }, () => `<tr>${cells}</tr>`).join('');
+    return `<table class="ap-table"><tbody>${body}</tbody></table>`;
+}
+// A titled "card" with N body lines — the app's most common container.
+function skelCard(lines = 3, title = true) {
+    return `<div class="card">${title ? '<div class="skel skel-title"></div>' : ''}${skelLines(lines)}</div>`;
+}
+// Full skeleton for the main research page — mirrors renderPage's layout
+// (header, Key-Metrics grid, two info cards, a news grid).
+function skeletonPage() {
+    return `
+        <div class="stock-header">
+            <div class="company-left">
+                <div class="skel skel-circle" style="width:46px;height:46px;flex-shrink:0"></div>
+                <div style="flex:1">
+                    <div class="skel skel-line" style="width:240px;height:20px;margin-bottom:10px"></div>
+                    <div class="skel skel-line" style="width:170px;height:12px;margin:0"></div>
+                </div>
+            </div>
+            <div class="price-right">
+                <div class="skel skel-block" style="width:170px;height:60px"></div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="skel skel-title"></div>
+            <div class="grid">${skelTiles(7)}</div>
+        </div>
+        ${skelCard(4)}
+        ${skelCard(4)}
+        <div class="card">
+            <div class="skel skel-title"></div>
+            <div class="news-grid">${skelBlocks(4, 120)}</div>
+        </div>`;
+}
+// Generic skeleton for the full-screen sub-pages (fundamentals, analyst,
+// institutional, transcript): an intro card, a data table, another card.
+function skeletonBody() {
+    return `${skelCard(3)}
+        <div class="card"><div class="skel skel-title"></div>${skelTable(6, 4)}</div>
+        ${skelCard(2)}`;
+}
+
 async function searchStock() {
     const input = document.getElementById('tickerInput');
     const ticker = input.value.trim().toUpperCase();
@@ -6183,11 +6281,9 @@ async function searchStock() {
     _searchController = new AbortController();
     const { signal } = _searchController;
 
-    document.getElementById('main').innerHTML = `
-        <div class="spinner-wrap">
-            <div class="spinner"></div>
-            <p>Loading ${ticker}…</p>
-        </div>`;
+    // Skeleton of the research page (shimmer placeholders that hold the page's
+    // shape) instead of a bare centered spinner, swapped out by renderPage.
+    document.getElementById('main').innerHTML = skeletonPage();
 
     try {
         const abort = fallback => e => { if (e.name === 'AbortError') throw e; return fallback; };
@@ -6828,7 +6924,7 @@ function attachVtDragListeners() {
 async function loadVtEvents(ticker) {
     const container = document.getElementById('vtEventsContainer');
     if (!container) return;
-    container.innerHTML = '<div class="vt-events-loading">Loading events…</div>';
+    container.innerHTML = '<div class="vt-events-loading">' + skelLines(4) + '</div>';
     try {
         const data = await fi(`/api/events/${ticker}`);
         const events = data?.events;
@@ -7912,7 +8008,7 @@ async function showFundamentals() {
     if (!_chartTicker) return;
     const ticker = _chartTicker;   // capture for late-arriving description swap
     document.getElementById('fpTitle').textContent = `${ticker} — Fundamentals`;
-    document.getElementById('fpBody').innerHTML = '<div class="fp-loading">Loading fundamentals…</div>';
+    document.getElementById('fpBody').innerHTML = skeletonBody();
     document.getElementById('fundamentalsPage').classList.add('active');
     document.body.style.overflow = 'hidden';
 
@@ -8010,7 +8106,7 @@ function _fpRenderDescription(text) {
 // regardless of which of the three states (loading / empty / loaded) is shown.
 function _fpTranscriptInner() {
     if (_fpTranscriptPending) {
-        return `<div class="fp-transcript fp-transcript-loading">Summarizing transcript…</div>`;
+        return `<div class="fp-transcript fp-transcript-loading">${skelLines(3)}</div>`;
     }
     if (!_fpTranscriptResult || !_fpTranscriptResult.content) {
         return `<div class="fp-transcript fp-transcript-empty">No earnings call transcript available for this company.</div>`;
@@ -8084,7 +8180,7 @@ async function showAnalystActivity() {
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     document.getElementById('apTitle').textContent = `${ticker} — Analyst Activity`;
-    document.getElementById('apBody').innerHTML = '<div class="fp-loading">Loading analyst activity…</div>';
+    document.getElementById('apBody').innerHTML = skeletonBody();
     document.getElementById('analystPage').classList.add('active');
     document.body.style.overflow = 'hidden';
 
@@ -8128,7 +8224,7 @@ async function showInstitutionalActivity() {
     _iaTicker = ticker;
     _iaData   = null;
     document.getElementById('iaTitle').textContent = `${ticker} — Institutional Activity`;
-    document.getElementById('iaBody').innerHTML = '<div class="fp-loading">Loading institutional activity…</div>';
+    document.getElementById('iaBody').innerHTML = skeletonBody();
     document.getElementById('institutionalPage').classList.add('active');
     document.body.style.overflow = 'hidden';
 
@@ -9005,7 +9101,7 @@ function renderFundamentals() {
             ${_fpStatHtml('Website',   websiteHtml)}
         </div>
         ${_fpDescPending
-            ? `<div class="fp-desc fp-desc-loading">Generating concise summary…</div>`
+            ? `<div class="fp-desc fp-desc-loading">${skelLines(4, ['100%','100%','92%','55%'])}</div>`
             : (_fpDescResult
                 ? `<div class="fp-desc">${_fpRenderDescription(_fpDescResult)}</div>`
                 : '')}

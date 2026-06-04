@@ -213,6 +213,7 @@ top of the file.
 | A new HTTP endpoint | `routes.py` — add the `@app.route` handler, keep it thin |
 | A new table / query / account feature | `db.py` — add the table + data-access function; routes call it |
 | A new piece of per-user client data | add a `Store` method in `stock_research.html` (it auto-persists via `/api/store`) — don't invent a new endpoint |
+| A new async data view / loading state | use the skeleton helpers (`skeletonPage` / `skeletonBody` / `skelTable` / `skelCard` / `skelTiles`) — never a bare spinner or "Loading…" text for content (see Frontend notes → "Loading states") |
 
 **Do not** add a new `@app.route` AND its business logic in the same place.
 The route parses + delegates; the work happens in one of the feature modules.
@@ -389,6 +390,22 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
   lets the rest of the SPA stay unchanged. A one-time import migrates any old
   localStorage data up on first login. A `fetch` wrapper redirects to `/login`
   on any `401` (expired session).
+- **Loading states (skeletons).** Any async area that will be REPLACED by fetched
+  content must show a shimmer **skeleton** while it loads — never a bare spinner or
+  bare "Loading…" text. Use the reusable helpers near `searchStock` in the inline
+  `<script>` (and the `.skel*` CSS next to `.spinner`): `skelLine`, `skelLines(n)`,
+  `skelTiles(n)`, `skelBlocks(n)`, `skelTable(rows, cols)`, `skelCard(lines)`,
+  `skeletonPage()` (the main research page), and `skeletonBody()` (the generic
+  full-screen sub-page: fundamentals / analyst / institutional / transcript).
+  **When you add a new data view or a new fetch-and-render path, give it a skeleton
+  too** — match the real layout's shape (a grid of tiles → `skelTiles`, a table →
+  `skelTable`, a card → `skelCard`). Keep the helpers + the `.skel*` CSS in sync.
+  The deliberate EXCEPTIONS (keep their spinner/progress, NOT a skeleton): active
+  *computations* whose result isn't a fixed-shape layout — the `/api/analyze`
+  Monte-Carlo run and the AI "Find Setups" triage — and the lightweight-charts
+  canvases (`chartStatus` / `vtStatus` / `vwStatus`), which manage their own
+  draw lifecycle. Skeletons are for content that appears in place; spinners are
+  for "working on it."
 - All three lightweight-charts instances use `createBaseChart(container,
   overrides)` for the shared config and `createOhlcHoverBar(container, chart,
   series, data)` for the OHLC hover pill. Don't duplicate that setup inline.
