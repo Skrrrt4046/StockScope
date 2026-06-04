@@ -27,8 +27,8 @@ from config import (
 from fmp import (
     _fmp_get, _fmp_get_quote, _fmp_get_profile, _first, _to_ms_per_share,
     _fmp_to_finnhub_quote, _fmp_to_finnhub_profile, _fmp_to_finnhub_metrics,
-    _fmp_to_finnhub_news, _fmp_to_finnhub_recommendations, _fmp_to_finnhub_estimates,
-    _candles_fmp, _earnings_history, _targets_fmp, _institutional_fmp,
+    _fmp_to_finnhub_news,
+    _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
     _institutional_activity_fmp,
     _fundamentals_fmp, _analyst_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
@@ -495,14 +495,6 @@ def _ep_news(ticker):
            or [])
     return json_ok(_fmp_to_finnhub_news(raw))
 
-def _ep_recommendations(ticker):
-    grades = _fmp_get('/grades-consensus', symbol=ticker) or []
-    return json_ok(_fmp_to_finnhub_recommendations(grades))
-
-def _ep_estimates(ticker):
-    est = _fmp_get('/analyst-estimates', symbol=ticker, period='quarter', limit=8) or []
-    return json_ok(_fmp_to_finnhub_estimates(est))
-
 def _ep_summarize(ticker):
     return ai.summarize_news(ticker,
                              request.args.get('from', ''),
@@ -549,8 +541,7 @@ _API_ROUTES = {
     'profile':          _ep_profile,
     'metrics':          _ep_metrics,
     'news':             _ep_news,
-    'recommendations':  _ep_recommendations,
-    'estimates':        _ep_estimates,
+    'recommendations':  _recommendations_fmp,
     # Composite / multi-call endpoints.
     'targets':          _targets_fmp,
     'analyst-activity': _analyst_activity_fmp,
@@ -569,7 +560,7 @@ _API_ROUTES = {
 # Endpoints that hit FMP (so they need FMP_KEY). `summarize` is excluded
 # because it can still answer from no-news → fallback line.
 _API_FMP_REQUIRED = {
-    'quote', 'profile', 'metrics', 'news', 'recommendations', 'estimates',
+    'quote', 'profile', 'metrics', 'news', 'recommendations',
     'targets', 'analyst-activity', 'institutional', 'institutional-activity',
     'candles', 'earnings-history', 'fundamentals',
     'earnings-transcript', 'events', 'company-description',

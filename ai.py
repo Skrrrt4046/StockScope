@@ -17,8 +17,8 @@ Swap models, add retry logic, log token usage → one file to change.
 """
 import json
 from datetime import datetime, timedelta
-import threading
 
+import cache
 from config import ANTHROPIC_KEY, HTTP, FMP_SECTORS, json_ok, json_error
 from fmp import _fmp_get, _fmp_to_finnhub_news, _earnings_history_data
 
@@ -192,15 +192,13 @@ _SYS_EVENTS_EXTRACT = (
     'If nothing is found output the empty array [].'
 )
 
-# Per-day, per-ticker cache so a refresh inside the same trading day doesn't
-# re-charge tokens. Cleared automatically on date rollover via the (ticker, date) key.
-_EVENTS_CACHE = {}
-_EVENTS_LOCK  = threading.Lock()
-
-
 def upcoming_events(ticker):
     """Combine confirmed earnings/dividend calendar entries with recent news,
-    ask Claude to list catalysts in the next 90 days. Returns a Flask response."""
+    ask Claude to list catalysts in the next 90 days. Returns a Flask response.
+
+    The result is cached in the shared Redis store (cache.get_or_fetch) so a
+    refresh within the same Eastern day doesn't re-charge tokens; the entry
+    resets at the end of each US/Eastern day."""
     if not ANTHROPIC_KEY:
         return json_error(503, 'Set ANTHROPIC_KEY to enable Upcoming Events')
 
@@ -208,104 +206,109 @@ def upcoming_events(ticker):
     from_date = today.strftime('%Y-%m-%d')
     to_date   = (today + timedelta(days=90)).strftime('%Y-%m-%d')
 
-    cache_key = (ticker, from_date)
-    with _EVENTS_LOCK:
-        if cache_key in _EVENTS_CACHE:
-            return json_ok({'events': _EVENTS_CACHE[cache_key]})
+    def _produce():
+        """Do the FMP + Claude work. Returns the events list (possibly empty —
+        a valid 'no catalysts' answer) on success, or None on failure so the
+        failure isn't cached and the next request retries."""
+        earnings_lines = []
+        # FMP earnings calendar (next 90 days, filtered to this ticker).
+        try:
+            cal = _fmp_get('/earnings-calendar', **{'from': from_date, 'to': to_date}) or []
+            for e in cal:
+                if not isinstance(e, dict): continue
+                if e.get('symbol', '').upper() != ticker.upper(): continue
+                d  = e.get('date', '')
+                if not d or not (from_date <= d <= to_date): continue
+                # Derive quarter / year from fiscalDateEnding if present.
+                fisc = e.get('fiscalDateEnding') or d
+                try:
+                    y = int(fisc[:4]); m = int(fisc[5:7]); q = (m - 1) // 3 + 1
+                except Exception:
+                    y, q = '', ''
+                time_hint = e.get('time') or ''   # FMP gives 'amc'/'bmo' in `time`
+                when = ('Before Market Open' if time_hint == 'bmo'
+                        else 'After Market Close' if time_hint == 'amc' else '')
+                earnings_lines.append(
+                    f"- CONFIRMED {d}: Q{q} {y} Earnings"
+                    + (f' ({when})' if when else ''))
+        except Exception as ex:
+            print(f'  [events fmp earnings] {ex}')
 
-    earnings_lines = []
-    # FMP earnings calendar (next 90 days, filtered to this ticker).
-    try:
-        cal = _fmp_get('/earnings-calendar', **{'from': from_date, 'to': to_date}) or []
-        for e in cal:
-            if not isinstance(e, dict): continue
-            if e.get('symbol', '').upper() != ticker.upper(): continue
-            d  = e.get('date', '')
-            if not d or not (from_date <= d <= to_date): continue
-            # Derive quarter / year from fiscalDateEnding if present.
-            fisc = e.get('fiscalDateEnding') or d
-            try:
-                y = int(fisc[:4]); m = int(fisc[5:7]); q = (m - 1) // 3 + 1
-            except Exception:
-                y, q = '', ''
-            time_hint = e.get('time') or ''   # FMP gives 'amc'/'bmo' in `time`
-            when = ('Before Market Open' if time_hint == 'bmo'
-                    else 'After Market Close' if time_hint == 'amc' else '')
-            earnings_lines.append(
-                f"- CONFIRMED {d}: Q{q} {y} Earnings"
-                + (f' ({when})' if when else ''))
-    except Exception as ex:
-        print(f'  [events fmp earnings] {ex}')
+        # FMP dividends calendar — ex-dividend + payment dates inside window.
+        try:
+            divs = _fmp_get('/dividends-calendar', **{'from': from_date, 'to': to_date}) or []
+            for d in divs:
+                if not isinstance(d, dict): continue
+                if d.get('symbol', '').upper() != ticker.upper(): continue
+                ex_d  = d.get('date') or d.get('exDate') or ''
+                pay_d = d.get('paymentDate') or ''
+                if ex_d and from_date <= ex_d <= to_date:
+                    earnings_lines.append(f'- CONFIRMED {ex_d}: Ex-Dividend Date')
+                if pay_d and from_date <= pay_d <= to_date:
+                    earnings_lines.append(f'- CONFIRMED {pay_d}: Dividend Payment Date')
+        except Exception as ex:
+            print(f'  [events fmp dividends] {ex}')
 
-    # FMP dividends calendar — ex-dividend + payment dates inside window.
-    try:
-        divs = _fmp_get('/dividends-calendar', **{'from': from_date, 'to': to_date}) or []
-        for d in divs:
-            if not isinstance(d, dict): continue
-            if d.get('symbol', '').upper() != ticker.upper(): continue
-            ex_d  = d.get('date') or d.get('exDate') or ''
-            pay_d = d.get('paymentDate') or ''
-            if ex_d and from_date <= ex_d <= to_date:
-                earnings_lines.append(f'- CONFIRMED {ex_d}: Ex-Dividend Date')
-            if pay_d and from_date <= pay_d <= to_date:
-                earnings_lines.append(f'- CONFIRMED {pay_d}: Dividend Payment Date')
-    except Exception as ex:
-        print(f'  [events fmp dividends] {ex}')
+        # Recent news headlines (last 60d) for inferring future catalysts.
+        news_lines = []
+        try:
+            news_from = (today - timedelta(days=60)).strftime('%Y-%m-%d')
+            raw = _fmp_get('/news/stock', symbols=ticker, **{'from': news_from, 'to': from_date}, limit=25) or []
+            articles = _fmp_to_finnhub_news(raw)[:25]
+            for a in articles:
+                dt = datetime.utcfromtimestamp(a.get('datetime', 0)).strftime('%Y-%m-%d')
+                news_lines.append(f'- [{dt}] {a.get("headline", "")}')
+        except Exception as ex:
+            print(f'  [events news] {ex}')
 
-    # Recent news headlines (last 60d) for inferring future catalysts.
-    news_lines = []
-    try:
-        news_from = (today - timedelta(days=60)).strftime('%Y-%m-%d')
-        raw = _fmp_get('/news/stock', symbols=ticker, **{'from': news_from, 'to': from_date}, limit=25) or []
-        articles = _fmp_to_finnhub_news(raw)[:25]
-        for a in articles:
-            dt = datetime.utcfromtimestamp(a.get('datetime', 0)).strftime('%Y-%m-%d')
-            news_lines.append(f'- [{dt}] {a.get("headline", "")}')
-    except Exception as ex:
-        print(f'  [events news] {ex}')
+        prompt = (
+            f'TICKER: {ticker}\n'
+            f'TODAY: {from_date}\n'
+            f'WINDOW: next 90 days (until {to_date})\n\n'
+            'CONFIRMED CALENDAR EVENTS:\n'
+            + ('\n'.join(earnings_lines) if earnings_lines else '(none)') +
+            '\n\nRECENT NEWS HEADLINES (last 60 days — use for inferring upcoming catalysts):\n'
+            + ('\n'.join(news_lines) if news_lines else '(none)') +
+            f'\n\nTASK: List every upcoming event specific to {ticker} in the next 90 days '
+            'that could materially move its stock price. '
+            'Always include confirmed earnings above. '
+            'Also include any likely upcoming events you can infer from the news: '
+            'FDA PDUFA/AdCom dates, clinical trial readouts, product launches, '
+            'investor days, major conferences, regulatory decisions, lock-up expirations, '
+            'index additions/removals. '
+            'Exclude generic market or sector events unrelated to this company. '
+            'Sort by date ascending. Output ONLY the JSON array.'
+        )
 
-    prompt = (
-        f'TICKER: {ticker}\n'
-        f'TODAY: {from_date}\n'
-        f'WINDOW: next 90 days (until {to_date})\n\n'
-        'CONFIRMED CALENDAR EVENTS:\n'
-        + ('\n'.join(earnings_lines) if earnings_lines else '(none)') +
-        '\n\nRECENT NEWS HEADLINES (last 60 days — use for inferring upcoming catalysts):\n'
-        + ('\n'.join(news_lines) if news_lines else '(none)') +
-        f'\n\nTASK: List every upcoming event specific to {ticker} in the next 90 days '
-        'that could materially move its stock price. '
-        'Always include confirmed earnings above. '
-        'Also include any likely upcoming events you can infer from the news: '
-        'FDA PDUFA/AdCom dates, clinical trial readouts, product launches, '
-        'investor days, major conferences, regulatory decisions, lock-up expirations, '
-        'index additions/removals. '
-        'Exclude generic market or sector events unrelated to this company. '
-        'Sort by date ascending. Output ONLY the JSON array.'
-    )
+        text, err = claude_call(_SYS_EVENTS_EXTRACT, prompt, max_tokens=600, temperature=0, timeout=30)
+        if err:
+            print(f'  [events] Claude error: {err}')
+            return None
+        try:
+            events = json.loads(text)
+        except json.JSONDecodeError as ex:
+            print(f'  [events] Claude returned invalid JSON: {ex}')
+            return None
 
-    text, err = claude_call(_SYS_EVENTS_EXTRACT, prompt, max_tokens=600, temperature=0, timeout=30)
-    if err:
-        return json_error(502, err)
-    try:
-        events = json.loads(text)
-    except json.JSONDecodeError as ex:
-        return json_error(502, f'Claude returned invalid JSON: {ex}')
+        # Filter out past events. Despite the prompt asking for next-90-day
+        # events only, Claude occasionally includes recently-passed catalysts
+        # (an earnings date from last week, etc.). The UI labels this section
+        # "Upcoming Events" — anything with date < today shouldn't appear.
+        # `from_date` is today (UTC) in YYYY-MM-DD form, matching the date
+        # strings Claude emits, so lexical string comparison is correct here.
+        events = [e for e in events
+                  if isinstance(e, dict)
+                  and isinstance(e.get('date'), str)
+                  and e['date'] >= from_date]
+        # Re-sort by date ascending in case Claude didn't.
+        events.sort(key=lambda e: e.get('date', ''))
+        return events
 
-    # Filter out past events. Despite the prompt asking for next-90-day
-    # events only, Claude occasionally includes recently-passed catalysts
-    # (an earnings date from last week, etc.). The UI labels this section
-    # "Upcoming Events" — anything with date < today shouldn't appear.
-    # `from_date` is today (UTC) in YYYY-MM-DD form, matching the date
-    # strings Claude emits, so lexical string comparison is correct here.
-    events = [e for e in events
-              if isinstance(e, dict)
-              and isinstance(e.get('date'), str)
-              and e['date'] >= from_date]
-    # Re-sort by date ascending in case Claude didn't.
-    events.sort(key=lambda e: e.get('date', ''))
-
-    with _EVENTS_LOCK:
-        _EVENTS_CACHE[cache_key] = events
+    # Shared cross-worker cache, reset at the end of the Eastern day.
+    events = cache.get_or_fetch(f'events:{ticker.upper()}',
+                                cache.seconds_until_eod_eastern(), _produce)
+    if events is None:
+        return json_error(502, 'Failed to load upcoming events')
     return json_ok({'events': events})
 
 
@@ -692,41 +695,36 @@ _SYS_COMPANY_DESCRIPTION = (
     "- Output ONLY the summary, nothing else."
 )
 
-# Cache the formatted version per ticker — descriptions don't change often
-# and re-running Claude on every Fundamentals open is wasteful tokens.
-_COMPANY_DESC_CACHE = {}
-_COMPANY_DESC_LOCK  = threading.Lock()
+# Cache the formatted version per ticker in the shared Redis store — descriptions
+# don't change often, so re-running Claude on every Fundamentals open is wasteful
+# tokens. Resets at the end of each US/Eastern day.
 
 
 def format_company_description(ticker, raw_text):
-    """Reformat a company description via Claude. Cached per-ticker for the
-    process lifetime. Returns (formatted_text, None) on success or
-    (None, error_msg) on failure. Callers should fall back to the raw text
-    on failure rather than showing nothing."""
+    """Reformat a company description via Claude. Cached per-ticker in Redis
+    (reset at the end of the Eastern day). Returns (formatted_text, None) on
+    success or (None, error_msg) on failure. Callers should fall back to the raw
+    text on failure rather than showing nothing."""
     if not ANTHROPIC_KEY:
         return None, 'ANTHROPIC_KEY not configured'
     raw = (raw_text or '').strip()
     if not raw:
         return None, 'empty description'
 
-    key = ticker.upper()
-    with _COMPANY_DESC_LOCK:
-        cached = _COMPANY_DESC_CACHE.get(key)
-        if cached is not None:
-            return cached, None
+    def _produce():
+        text, err = claude_call(
+            _SYS_COMPANY_DESCRIPTION, raw,
+            max_tokens=800, temperature=0, timeout=30,
+        )
+        if err:
+            print(f'  [company-desc] Claude error: {err}')
+            return None
+        return (text or '').strip() or None   # empty → None so it's not cached/retried
 
-    text, err = claude_call(
-        _SYS_COMPANY_DESCRIPTION, raw,
-        max_tokens=800, temperature=0, timeout=30,
-    )
-    if err:
-        return None, err
-    formatted = (text or '').strip()
+    formatted = cache.get_or_fetch(f'companydesc:{ticker.upper()}',
+                                   cache.seconds_until_eod_eastern(), _produce)
     if not formatted:
-        return None, 'Claude returned empty output'
-
-    with _COMPANY_DESC_LOCK:
-        _COMPANY_DESC_CACHE[key] = formatted
+        return None, 'company description unavailable'
     return formatted, None
 
 
@@ -761,15 +759,18 @@ _SYS_TRANSCRIPT_SUMMARY = (
     '- Do not add a preamble, trailing note, or explanation outside the array.'
 )
 
-# Cache summaries per ticker + call date so re-opening Fundamentals doesn't
-# re-run Claude. Key: (ticker, date_str).
-_TRANSCRIPT_SUMMARY_CACHE = {}
-_TRANSCRIPT_SUMMARY_LOCK  = threading.Lock()
-
 # Max characters of transcript content sent to Claude. Full calls can be
 # 50 KB+; the first 20 K chars covers the prepared remarks and Q&A opener,
 # which contain the most information-dense material.
 _TRANSCRIPT_MAX_CHARS = 20_000
+
+# A specific earnings call's transcript is immutable, so its summary never
+# changes — cache it long rather than resetting daily. The cache key includes
+# the call DATE, so when a new transcript is released it becomes a new key and
+# is fetched fresh; the old summary simply ages out. 180d comfortably exceeds
+# the ~90d earnings cadence, so the current summary never expires while it's
+# still the latest one (which is what "until a new transcript is released" means).
+_TRANSCRIPT_TTL = 180 * 24 * 3600
 
 
 def summarize_earnings_transcript(ticker, date_str, content):
@@ -777,36 +778,31 @@ def summarize_earnings_transcript(ticker, date_str, content):
 
     Returns a list of strings on success, or an empty list on failure. The
     empty list is the safe fallback — the frontend renders a "not available"
-    note rather than hiding the section entirely.
+    note rather than hiding the section entirely. Cached per ticker + call date
+    in the shared Redis store; since a call's transcript is immutable, the entry
+    persists until a new call (a new date key) is released, not daily.
     """
     if not ANTHROPIC_KEY:
         return []
 
-    key = (ticker.upper(), date_str or '')
-    with _TRANSCRIPT_SUMMARY_LOCK:
-        cached = _TRANSCRIPT_SUMMARY_CACHE.get(key)
-        if cached is not None:
-            return cached
+    def _produce():
+        truncated = (content or '')[:_TRANSCRIPT_MAX_CHARS]
+        user_msg  = f'{ticker} earnings call ({date_str}):\n\n{truncated}'
+        text, err = claude_call(
+            _SYS_TRANSCRIPT_SUMMARY, user_msg,
+            max_tokens=700, temperature=0, timeout=45,
+        )
+        if err or not text:
+            if err: print(f'  [transcript] Claude error: {err}')
+            return None                        # failure — don't cache; retry next time
+        try:
+            points = json.loads(text)
+        except Exception:
+            return []                          # parsed badly → valid empty result, cache it
+        return [str(p).strip() for p in points if p] if isinstance(points, list) else []
 
-    truncated = (content or '')[:_TRANSCRIPT_MAX_CHARS]
-    user_msg  = f'{ticker} earnings call ({date_str}):\n\n{truncated}'
-
-    text, err = claude_call(
-        _SYS_TRANSCRIPT_SUMMARY, user_msg,
-        max_tokens=700, temperature=0, timeout=45,
-    )
-    if err or not text:
-        return []
-
-    try:
-        points = json.loads(text)
-        if isinstance(points, list):
-            result = [str(p).strip() for p in points if p]
-        else:
-            result = []
-    except Exception:
-        result = []
-
-    with _TRANSCRIPT_SUMMARY_LOCK:
-        _TRANSCRIPT_SUMMARY_CACHE[key] = result
-    return result
+    # Keyed on ticker + call date. A past call's transcript is immutable, so it's
+    # cached long (a NEW call = a new date key = fresh fetch). None → empty list.
+    result = cache.get_or_fetch(f'transcript:{ticker.upper()}:{date_str or ""}',
+                                _TRANSCRIPT_TTL, _produce)
+    return result if result is not None else []

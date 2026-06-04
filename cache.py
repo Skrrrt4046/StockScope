@@ -28,23 +28,30 @@ Dependency position: leaf-ish — imports only `config` (for the REDIS client),
 so it sits between `config` and the feature modules without forming a cycle.
 """
 import json, time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from config import REDIS
 
 # ── Single-flight cache ───────────────────────────────────────
-_MISS       = '\x00miss'   # sentinel: cache a known-empty/failed result briefly
-_LOCK_TTL   = 35           # lock auto-expires if a worker dies mid-fetch (> slowest call)
+_LOCK_TTL   = 60           # lock auto-expires if a worker dies mid-fetch (> the
+                           # slowest producer — the 45s transcript Claude call)
 _LOCK_WAIT  = 0.1          # seconds between polls while another worker holds the lock
 _LOCK_TRIES = 80           # ~8s max wait before giving up and fetching ourselves
 
 
-def get_or_fetch(key, ttl, producer, *, miss_ttl=600):
+def get_or_fetch(key, ttl, producer):
     """Return the cached value for `key`; on a miss, call `producer()` exactly
     once ACROSS ALL WORKERS (single-flight) and cache its result for `ttl`
-    seconds. A `None` result means the fetch FAILED and is deliberately NOT
-    cached, so the next call retries it instead of serving a stale gap. A
-    non-None-but-empty result (e.g. `[]`) is a valid "no data here" answer and
-    is cached only briefly (`miss_ttl`).
+    seconds.
+
+    Caching rule keys off the producer's return value:
+      • `None`  → the fetch FAILED (timeout, Claude error, …). NOT cached, so
+                  the next call retries it instead of serving a stale gap.
+      • anything else (including a legitimately empty `[]` / `''`) → a valid
+                  answer, cached faithfully for `ttl` and returned as-is.
+    Because `None` is never stored, a `None` from Redis unambiguously means
+    "not cached," which is what lets the empty-but-valid case round-trip.
 
     Degrades to a plain `producer()` call whenever Redis is unavailable, so the
     caller gets correct data either way — just without the cache speed-up."""
@@ -54,25 +61,18 @@ def get_or_fetch(key, ttl, producer, *, miss_ttl=600):
     try:
         cached = REDIS.get(key)
         if cached is not None:
-            return None if cached == _MISS else json.loads(cached)
+            return json.loads(cached)
 
         # Single-flight: the first worker to grab the lock does the real fetch;
         # every other worker waits for it to populate the key instead of firing
-        # a duplicate (this is what prevents a "thundering herd" of N workers ×
-        # 20 FMP calls when a popular uncached ticker is hit at once).
+        # a duplicate (this prevents a "thundering herd" of N workers all doing
+        # the same expensive fetch — 20 FMP calls, or a paid Claude call — at once).
         if REDIS.set(key + ':lock', '1', nx=True, ex=_LOCK_TTL):
             try:
                 data = producer()
                 if data is None:
-                    # None means the fetch FAILED (e.g. a read timeout that used
-                    # up its retries). Do NOT cache failures — otherwise the gap
-                    # would be served from cache for the whole miss_ttl window.
-                    # Leaving it uncached means the next load retries the quarter.
-                    return None
-                # A real answer — including a legitimately empty [] — IS cached:
-                # truthy data for the full `ttl`, an empty value only briefly.
-                REDIS.set(key, json.dumps(data) if data else _MISS,
-                          ex=ttl if data else miss_ttl)
+                    return None         # failed fetch — don't cache; retry next time
+                REDIS.set(key, json.dumps(data), ex=ttl)
                 return data
             finally:
                 REDIS.delete(key + ':lock')
@@ -82,12 +82,40 @@ def get_or_fetch(key, ttl, producer, *, miss_ttl=600):
             time.sleep(_LOCK_WAIT)
             cached = REDIS.get(key)
             if cached is not None:
-                return None if cached == _MISS else json.loads(cached)
+                return json.loads(cached)
         return producer()          # lock-holder too slow / died → just fetch ourselves
     except Exception as e:
         # A Redis problem must never break a request — fall back to a direct call.
         print(f'  [cache] Redis error on {key!r}: {e} — bypassing cache')
         return producer()
+
+
+# ── TTL helper: expire at the end of the US/Eastern day ───────
+# Loaded at import but wrapped so a missing IANA tz database can never crash the
+# whole app — it just falls back to a fixed offset below. The `tzdata` package
+# in requirements.txt makes the accurate DST-aware path available everywhere.
+try:
+    _EASTERN = ZoneInfo('America/New_York')
+except Exception as _e:
+    print(f'  [cache] America/New_York tz unavailable ({_e}) — using fixed offset')
+    _EASTERN = None
+
+
+def seconds_until_eod_eastern():
+    """Seconds from now until the next midnight in US/Eastern (the market's
+    timezone). Used as the `ttl` for caches that should reset at the end of each
+    Eastern day rather than 24h after first being cached — so every entry written
+    during a given Eastern day expires together at that day's boundary. Always
+    ≥ 1 so an entry written a hair before midnight still caches briefly."""
+    if _EASTERN is not None:
+        now = datetime.now(_EASTERN)                       # DST-aware (preferred)
+        tomorrow = (now + timedelta(days=1)).date()
+        midnight = datetime(tomorrow.year, tomorrow.month, tomorrow.day, tzinfo=_EASTERN)
+    else:
+        now = datetime.utcnow() - timedelta(hours=4)       # fallback: approx EDT (UTC-4)
+        tomorrow = (now + timedelta(days=1)).date()
+        midnight = datetime(tomorrow.year, tomorrow.month, tomorrow.day)
+    return max(1, int((midnight - now).total_seconds()))
 
 
 # ── Shared FMP rate-limit gate ────────────────────────────────

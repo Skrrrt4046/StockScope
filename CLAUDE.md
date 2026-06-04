@@ -22,8 +22,18 @@ config.py          # Env vars (FMP_KEY, ANTHROPIC_KEY, REDIS_URL, …), the
 
 cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #   • `get_or_fetch(key, ttl, producer)` — single-flight
-                   #     cache used by fmp.py for the per-quarter institutional
-                   #     data (closed 13F quarters are immutable → cached ~forever)
+                   #     cache. `producer()` returning None means "failed" and
+                   #     is NOT cached (retried next call); any other value
+                   #     (incl. []) is cached for `ttl`. Used by fmp.py for the
+                   #     institutional data (main + per-quarter), fundamentals
+                   #     statements (period-keyed) + daily lists, analyst grades /
+                   #     price targets (keyed on the latest item), and earnings
+                   #     history; and by ai.py for the three Claude features
+                   #     (company desc, transcript, events).
+                   #   • `seconds_until_eod_eastern()` — TTL helper used by the
+                   #     events + company-desc caches so they reset at the end of
+                   #     each US/Eastern day. (The transcript-summary cache is
+                   #     keyed per call date and immutable, so it uses a long TTL.)
                    #   • `fmp_call_allowed()` — shared per-minute FMP rate-limit
                    #     gate, called inside `fmp._fmp_get`
                    # The ONE deliberate exception to the "no shared cache" rule
@@ -103,6 +113,15 @@ Procfile               # `web: gunicorn stock_server:app --workers 2
                        # monkey-patching gotchas.
 requirements.txt       # Runtime deps: flask, gunicorn, requests,
                        # python-dotenv, numpy, scipy, redis.
+StockScope_Caching_Reference.docx
+                       # Human-readable Word reference of every cached feature
+                       # (where it appears, TTL, update trigger, probes).
+                       # GENERATED — never hand-edit; regenerate via
+                       # build_caching_doc.py.
+build_caching_doc.py   # Generator (python-docx) for the .docx above, and the
+                       # SOURCE OF TRUTH for its content. Needs `pip install
+                       # python-docx` (dev/doc tool, NOT a runtime dep — keep it
+                       # out of requirements.txt). Re-run after caching changes.
 ```
 
 ---
@@ -114,7 +133,7 @@ stock_server  →  routes, config
 routes        →  ai, analyze, strategy, fmp, config
 strategy      →  ai, fmp, config
 analyze       →  fmp                  (config only transitively, via fmp)
-ai            →  fmp, config          (fmp: _fmp_get, news translator, earnings-history helper)
+ai            →  cache, fmp, config    (fmp: _fmp_get, news translator, earnings-history helper)
 fmp           →  cache, config
 cache         →  config               (config.REDIS client)
 config        →  (stdlib + flask + dotenv + requests + redis only)
@@ -122,7 +141,7 @@ config        →  (stdlib + flask + dotenv + requests + redis only)
 
 No cycles. `config` is the leaf, `routes` is the root, the three feature
 modules sit in between. `cache` sits just above `config` (it only needs the
-Redis client), and `fmp` is its sole consumer.
+Redis client); `fmp` and `ai` are its consumers.
 
 One special case: `ai._build_metrics_brief` does `from analyze import
 ANALYSIS_RUIN_THRESHOLD` inside the function body. This is a local import,
@@ -208,23 +227,78 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
 2. **Don't put business logic in `routes.py`.** If a route handler grows past
    ~30 lines, extract the meat into the relevant feature module.
 3. **In-process caching stays per-feature.** The default pattern is still
-   per-feature, process-local dicts: a 5-second TTL cache in `fmp._FMP_CACHE`
-   (the only one that evicts) plus three process-lifetime memo dicts in
-   `ai.py` — `_EVENTS_CACHE` (per day), `_COMPANY_DESC_CACHE` and
-   `_TRANSCRIPT_SUMMARY_CACHE` (per ticker). Each is a module-level dict living
-   next to the function that fills it. For a new feature's *in-process* cache,
-   follow that pattern — don't invent a competing in-memory abstraction.
+   per-feature, process-local dicts: the only one left is the 5-second TTL
+   cache in `fmp._FMP_CACHE` (which dedupes the burst of parallel calls a single
+   page-load fires). It's a module-level dict living next to the function that
+   fills it. For a new feature's *in-process* cache, follow that pattern — don't
+   invent a competing in-memory abstraction.
 
    **The one shared store is `cache.py` (Redis).** It's the deliberate
    exception, added for multi-worker / public scale — gunicorn workers are
-   separate processes, so the per-feature dicts above can't dedupe work across
-   workers or users. `cache.get_or_fetch` (cross-worker single-flight) and
-   `cache.fmp_call_allowed` (shared per-minute FMP budget) are the only members.
+   separate processes, so per-process dicts can't dedupe work across workers or
+   users. `cache.get_or_fetch` (cross-worker single-flight) and
+   `cache.fmp_call_allowed` (shared per-minute FMP budget) are its members.
    Reach for it ONLY for data that is (a) identical across users and (b)
-   expensive or quota-consuming to refetch — currently just the immutable
-   per-quarter institutional data. It degrades to a no-op when `config.REDIS`
-   is None, so it must never be load-bearing for correctness, only for speed
-   and quota. Don't add a *second* shared store; extend this one.
+   expensive or quota-consuming to refetch. Current consumers:
+     • `fmp._institutional_activity_fmp` — per-quarter 13F data, one cache key
+       per (ticker, quarter) so a new quarter is incremental (1 fetch), not a full
+       reload. Closed quarters frozen ~90d; the newest 2 are PROBE-KEYED on filing
+       state (`_inst_quarter_tag` — filer count + size from positions-summary), so
+       a new/amended 13F filing rolls the key and shows on the very next load
+       (falls back to a 12h time-based refresh if the probe is unavailable).
+     • `fmp._fundamentals_fmp` — two cache tiers:
+         – Statements (income / balance / cash flow, annual + quarter) + YoY
+           growth: cached long (`_FUNDAMENTALS_TTL`, ~180d) but keyed per ticker
+           + statement + REPORTED PERIOD. A tiny limit=1 probe of the latest
+           income-statement date supplies the period tag; a new filing rolls the
+           date → keys change → statements refetch entirely (old-period data
+           never reused).
+         – Insider trading, key executives, splits, dividends: keyed per ticker,
+           reset at end of each US/Eastern day (`cache.seconds_until_eod_eastern`).
+       Profile, key-metrics-ttm, ratios-ttm, and enterprise-values are
+       intentionally left LIVE (fetched fresh every load).
+     • `fmp._analyst_activity_fmp` — cached sections (`_ANALYST_TTL`, ~180d) keyed
+       on limit=1 probe tags of the latest grade (grades_tag) and latest price
+       target (pt_tag):
+         – Recent Grades + Rating History → grades_tag (roll on a new grade)
+         – Recent Price Targets + Price-Target Summary + price-target-consensus
+           tiles (Avg/Range/Median/# Analysts) → pt_tag (roll on a new target)
+         – Consensus → grades_tag|pt_tag (rolls on a new grade OR a new target)
+       Each refetch is full (newest in, oldest out). Everything on the page is now
+       cached; nothing in the analyst payload stays live.
+     • `fmp._recommendations_fmp` + `fmp._targets_fmp` — the MAIN-page Analyst
+       Consensus and Price Target. Keyed on `_latest_grade_tag` / `_latest_pt_tag`
+       respectively, so they roll on a new grade / a new target. Those two tag
+       helpers are shared with `_analyst_activity_fmp` (one definition of the tag
+       format). `_recommendations_fmp` lives in fmp.py (not a routes `_ep_*`
+       adapter) so the cache logic sits with the other data-layer code.
+     • `fmp._institutional_fmp` — the MAIN-page Institutional Activity section
+       (most-recent-quarter 13F summary + holders). Cached per ticker 12h
+       (`_INST_RECENT_TTL`); no probe — the quarter is resolved inside
+       `_institutional_data`. (The View Activity page's deeper per-quarter history
+       is the separate `_institutional_activity_fmp` consumer above.)
+     • `fmp._earnings_history_data` — the earnings-report list (actual/estimated
+       EPS + surprise). Cached per ticker, reset at end of each US/Eastern day. The
+       chart's earnings markers AND `ai.summarize_news` both read it, so they share
+       one cached fetch. `_earnings_history_build` is the uncached producer.
+     • `ai.upcoming_events` and `ai.format_company_description` — paid Claude
+       features keyed per ticker, reset at the end of each US/Eastern day via
+       `cache.seconds_until_eod_eastern()`.
+     • `ai.summarize_earnings_transcript` — keyed per ticker + call date; a
+       call's transcript is immutable, so it uses a long TTL (`_TRANSCRIPT_TTL`,
+       ~180d) — a new call is a new key and a fresh fetch, not a daily reset.
+     (These three used to be the in-process memo dicts in `ai.py`; they moved
+     here so workers share them and they survive restarts.)
+   It degrades to a no-op when `config.REDIS` is None, so it must never be
+   load-bearing for correctness, only for speed and quota. Don't add a *second*
+   shared store; extend this one.
+
+   **Keep the caching docs in sync.** Any change to caching behaviour — a new
+   cached endpoint, a TTL change, a new/removed probe, a key-format change — must
+   be reflected in BOTH (a) this section + the `cache.py` layout entry above, and
+   (b) the user-facing `StockScope_Caching_Reference.docx`. Regenerate the doc by
+   editing its source generator `build_caching_doc.py` and running
+   `python build_caching_doc.py` — never hand-edit the `.docx`.
 4. **Don't bypass `claude_call`** or **`_fmp_get`** with direct HTTP calls.
    The one exception is `strategy._run_fmp_screener`, which uses `HTTP.get`
    directly because it does parallel per-sector fetches that don't fit

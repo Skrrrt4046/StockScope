@@ -6115,7 +6115,7 @@ async function searchStock() {
         // sentinel so we can distinguish "fetch failed" from "ticker doesn't exist"
         // — they need different error messages.
         const FETCH_FAILED = Symbol('quote-fetch-failed');
-        const [quote, profile, metrics, candles, news, recommendations, targets, estimates, institutional] = await Promise.all([
+        const [quote, profile, metrics, candles, news, recommendations, targets, institutional] = await Promise.all([
             fi(`/api/quote/${ticker}`,            signal).catch(e => {
                 if (e.name === 'AbortError') throw e;
                 return FETCH_FAILED;
@@ -6126,7 +6126,6 @@ async function searchStock() {
             fi(`/api/news/${ticker}`,            signal).catch(abort([])),
             fi(`/api/recommendations/${ticker}`, signal).catch(abort([])),
             fi(`/api/targets/${ticker}`,         signal).catch(abort({})),
-            fi(`/api/estimates/${ticker}`,       signal).catch(abort({})),
             fi(`/api/institutional/${ticker}`,   signal).catch(abort(null)),
         ]);
 
@@ -6155,7 +6154,7 @@ async function searchStock() {
 
         saveRecentTicker(ticker);
         renderPage(ticker, quote, profileSafe, metrics || {}, candles, news || [],
-                   recommendations || [], targets || {}, estimates || {}, institutional);
+                   recommendations || [], targets || {}, institutional);
     } catch (err) {
         if (err.name === 'AbortError') return;
         console.error(err);
@@ -6296,7 +6295,7 @@ function calcATR(candles, period = 14) {
 }
 
 // ── Render page ──────────────────────────────────────────────
-function renderPage(ticker, quote, profile, metrics, candles, newsItems, recommendations, targets, estimates, institutional) {
+function renderPage(ticker, quote, profile, metrics, candles, newsItems, recommendations, targets, institutional) {
     const m = metrics.metric ?? {};
     const isPos = (quote.d ?? 0) >= 0;
     const cc = isPos ? 'pos' : 'neg';
@@ -6381,7 +6380,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
                 <div class="card-title" style="margin-bottom:0">Analyst Recommendations</div>
                 <button class="btn" onclick="showAnalystActivity()" title="View recent analyst grades, price targets, and rating history">Analyst Activity</button>
             </div>
-            ${renderAnalystSection(recommendations, targets, estimates, quote.c, candles)}
+            ${renderAnalystSection(recommendations, targets, quote.c, candles)}
         </div>
 
         <!-- Institutional Activity -->
@@ -7430,7 +7429,7 @@ function buildFanChart(candles, targets, currentPrice) {
     return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${gridSVG}${histSVG}${cone}${divider}${fanLines}${curDot}${fcTxt}${axisSVG}${badges}${bottomLabel}</svg>`;
 }
 
-function renderAnalystSection(recs, targets, estimates, currentPrice, candles) {
+function renderAnalystSection(recs, targets, currentPrice, candles) {
     // ── Consensus Gauge ────────────────────────────────────────
     const rec = Array.isArray(recs) && recs.length ? recs[0] : null;
     let consensusHTML;

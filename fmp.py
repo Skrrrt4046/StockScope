@@ -311,26 +311,6 @@ def _fmp_to_finnhub_recommendations(fmp_grades):
     }]
 
 
-def _fmp_to_finnhub_estimates(fmp_estimates):
-    """FMP /analyst-estimates → Finnhub /stock/eps-estimates shape."""
-    if not isinstance(fmp_estimates, list):
-        return {'data': [], 'freq': 'quarterly', 'symbol': ''}
-    data = []
-    for item in fmp_estimates[:8]:
-        if not isinstance(item, dict): continue
-        data.append({
-            'period':           item.get('date', ''),
-            'epsAvg':           item.get('estimatedEpsAvg')   or item.get('epsAvg'),
-            'epsHigh':          item.get('estimatedEpsHigh')  or item.get('epsHigh'),
-            'epsLow':           item.get('estimatedEpsLow')   or item.get('epsLow'),
-            'revenueAvg':       item.get('estimatedRevenueAvg'),
-            'numberAnalysts':   item.get('numberAnalystEstimatedEps')
-                                or item.get('numberAnalystsEstimatedEps') or 0,
-        })
-    return {'data': data, 'freq': 'quarterly',
-            'symbol': fmp_estimates[0].get('symbol', '') if fmp_estimates else ''}
-
-
 def _fmp_to_yahoo_candles(fmp_eod):
     """FMP /historical-price-eod → the {s,t,o,h,l,c,v} candle shape the chart
     renderers expect. Accepts either {historical:[...]} or [...] list response."""
@@ -394,15 +374,13 @@ def _fmp_fetch_candles_raw(ticker, days):
     return sorted(rows, key=lambda x: x.get('date', ''))
 
 
-def _earnings_history_data(ticker):
-    """Last ~6 months of earnings reports for a ticker — actuals + estimates +
-    surprise %. Cross-references FMP's earnings-historical endpoint with the
-    earnings-calendar to align fiscal quarters with their actual report dates.
-
-    Returns the raw list of report dicts (or [] on failure). This is the single
-    source of truth for earnings report dates — both the chart markers (via the
-    `earnings-history` route) and the news summary (`ai.summarize_news`) read it,
-    so a window selected around a chart marker always captures the same earnings.
+def _earnings_history_build(ticker):
+    """Build the last ~6 months of earnings reports for a ticker — actuals +
+    estimates + surprise %. Cross-references FMP's earnings-historical endpoint
+    with the earnings-calendar to align fiscal quarters with their actual report
+    dates. Returns the list of report dicts, or None on failure (so the cache
+    wrapper `_earnings_history_data` doesn't cache a failure). Don't call this
+    directly — use `_earnings_history_data`, which caches the result.
     """
     try:
         today    = datetime.utcnow()
@@ -501,7 +479,19 @@ def _earnings_history_data(ticker):
         return results
     except Exception as e:
         print(f'  [earnings-history] {e}')
-        return []
+        return None
+
+
+def _earnings_history_data(ticker):
+    """Cached entry point for the earnings-report list. Cached per ticker, reset at
+    the end of each US/Eastern day — reports change only when a new quarter is
+    reported, so a daily refresh is plenty (a new report shows within a day). Both
+    the chart markers and the news summary read this, so they share one fetch.
+    Always returns a list (never None)."""
+    data = cache.get_or_fetch(f'earnings-history:{ticker}',
+                              cache.seconds_until_eod_eastern(),
+                              lambda: _earnings_history_build(ticker))
+    return data or []
 
 
 def _earnings_history(ticker):
@@ -509,23 +499,61 @@ def _earnings_history(ticker):
     return json_ok(_earnings_history_data(ticker))
 
 
+def _recommendations_fmp(ticker):
+    """Main-page Analyst Consensus: /grades-consensus translated to the Finnhub
+    recommendation shape the frontend reads. Cached keyed on the latest grade, so
+    it refetches only when a new grade is published (a None fetch isn't cached)."""
+    grades = cache.get_or_fetch(f'recommendations:{ticker}:{_latest_grade_tag(ticker)}',
+                                _ANALYST_TTL,
+                                lambda: _fmp_get('/grades-consensus', symbol=ticker))
+    return json_ok(_fmp_to_finnhub_recommendations(grades or []))
+
+
 def _targets_fmp(ticker):
-    """FMP /price-target-consensus → target dict the frontend renders.
-    Pass-through translator: fetch the consensus row, map FMP field names to
-    the names the frontend's analyst section reads. No filtering, no
-    derivation, no fallbacks beyond the field-name aliases FMP itself uses
-    inconsistently across tiers (targetConsensus vs targetMean, etc.)."""
-    raw = _fmp_get('/price-target-consensus', symbol=ticker)
-    obj = _first(raw)
-    if not obj:
-        return json_ok({})
-    return json_ok({
-        'targetMean':       obj.get('targetConsensus')   or obj.get('targetMean'),
-        'targetHigh':       obj.get('targetHigh'),
-        'targetLow':        obj.get('targetLow'),
-        'targetMedian':     obj.get('targetMedian'),
-        'numberOfAnalysts': obj.get('numberOfAnalysts')  or obj.get('analystCount'),
-    })
+    """FMP /price-target-consensus → target dict the frontend renders. Cached keyed
+    on the latest price target, so it refetches only when a new price target is
+    published. Pass-through translator otherwise — map FMP field names to the names
+    the frontend reads (targetConsensus vs targetMean, etc.)."""
+    def _produce():
+        obj = _first(_fmp_get('/price-target-consensus', symbol=ticker))
+        if not obj:
+            return None
+        return {
+            'targetMean':       obj.get('targetConsensus')   or obj.get('targetMean'),
+            'targetHigh':       obj.get('targetHigh'),
+            'targetLow':        obj.get('targetLow'),
+            'targetMedian':     obj.get('targetMedian'),
+            'numberOfAnalysts': obj.get('numberOfAnalysts')  or obj.get('analystCount'),
+        }
+    data = cache.get_or_fetch(f'targets:{ticker}:{_latest_pt_tag(ticker)}',
+                              _ANALYST_TTL, _produce)
+    return json_ok(data or {})
+
+
+# Recent grades / price targets are cached keyed on the latest item (see
+# _analyst_activity_fmp): a new grade or target rolls the key and forces a fresh
+# fetch, which is immutable until then — hence a long TTL. ~180d safely exceeds
+# any realistic gap between analyst updates.
+_ANALYST_TTL = 180 * 24 * 3600
+
+
+def _latest_grade_tag(ticker):
+    """Identity tag for the most recent analyst grade — rolls when a new grade is
+    published. Folded into cache keys so grade-derived data (main-page consensus,
+    Recent Grades, Rating History) refetches exactly when a new grade appears.
+    A tiny limit=1 probe, deduped by _fmp_get's 5s burst cache."""
+    g = _first(_fmp_get('/grades', symbol=ticker, limit=1)) or {}
+    return (f"{g.get('date','')}|"
+            f"{g.get('gradingCompany') or g.get('analystCompany') or ''}|"
+            f"{g.get('newGrade','')}")
+
+
+def _latest_pt_tag(ticker):
+    """Identity tag for the most recent price target — rolls when a new target is
+    published. Companion to _latest_grade_tag for price-target-derived data."""
+    t = _first(_fmp_get('/price-target-news', symbol=ticker, limit=1)) or {}
+    return (f"{t.get('publishedDate') or t.get('newsPublishedDate') or ''}|"
+            f"{t.get('analystName','')}|{t.get('priceTarget','')}")
 
 
 def _analyst_activity_fmp(ticker):
@@ -541,49 +569,98 @@ def _analyst_activity_fmp(ticker):
       • priceTargets       → /price-target-news       (recent per-analyst targets)
       • historical         → /grades-historical       (consensus time series)
     """
-    consensus = _first(_fmp_get('/grades-consensus', symbol=ticker)) or {}
-    pt        = _first(_fmp_get('/price-target-consensus', symbol=ticker)) or {}
-    summary   = _first(_fmp_get('/price-target-summary', symbol=ticker)) or {}
+    # Cache tags (latest grade, latest price target). A new grade rolls grades_tag;
+    # a new target rolls pt_tag. Every cached analyst section below keys off one or
+    # both, so it refetches exactly when a relevant new item is published.
+    grades_tag = _latest_grade_tag(ticker)
+    pt_tag     = _latest_pt_tag(ticker)
 
-    grades = []
-    for item in (_fmp_get('/grades', symbol=ticker) or [])[:40]:
-        if not isinstance(item, dict):
-            continue
-        grades.append({
-            'date':          item.get('date', ''),
-            'company':       item.get('gradingCompany') or item.get('analystCompany') or '',
-            'action':        item.get('action', ''),
-            'previousGrade': item.get('previousGrade', ''),
-            'newGrade':      item.get('newGrade', ''),
-        })
+    # Consensus (rating tally) — rolls on a new grade OR a new price target, so it
+    # keys on both tags. (A None/empty fetch isn't cached, so it's retried.)
+    def _fetch_consensus():
+        row = _first(_fmp_get('/grades-consensus', symbol=ticker))
+        return row if row else None
+    consensus = cache.get_or_fetch(f'analyst:{ticker}:consensus:{grades_tag}|{pt_tag}',
+                                   _ANALYST_TTL, _fetch_consensus) or {}
 
-    price_targets = []
-    for item in (_fmp_get('/price-target-news', symbol=ticker, limit=75) or [])[:75]:
-        if not isinstance(item, dict):
-            continue
-        price_targets.append({
-            'date':            item.get('publishedDate') or item.get('newsPublishedDate') or '',
-            'analystName':     item.get('analystName', ''),
-            'analystCompany':  item.get('analystCompany', ''),
-            'priceTarget':     item.get('priceTarget'),
-            'priceWhenPosted': item.get('priceWhenPosted'),
-            'newsTitle':       item.get('newsTitle', ''),
-            'newsPublisher':   item.get('newsPublisher', ''),
-            'newsURL':         item.get('newsURL', ''),
-        })
+    # Price-target consensus block (the Avg/Range/Median/# Analysts tiles) — cached
+    # keyed on the latest price target, so it rolls at the same time as Recent Price
+    # Targets and the Price Target Summary (all three share pt_tag).
+    def _fetch_pt_consensus():
+        row = _first(_fmp_get('/price-target-consensus', symbol=ticker))
+        return row if row else None
+    pt = cache.get_or_fetch(f'analyst:{ticker}:ptconsensus:{pt_tag}',
+                            _ANALYST_TTL, _fetch_pt_consensus) or {}
 
-    historical = []
-    for item in (_fmp_get('/grades-historical', symbol=ticker, limit=12) or [])[:12]:
-        if not isinstance(item, dict):
-            continue
-        historical.append({
-            'date':       item.get('date', ''),
-            'strongBuy':  item.get('analystRatingsStrongBuy')  or item.get('strongBuy')  or 0,
-            'buy':        item.get('analystRatingsBuy')        or item.get('buy')        or 0,
-            'hold':       item.get('analystRatingsHold')       or item.get('hold')       or 0,
-            'sell':       item.get('analystRatingsSell')       or item.get('sell')       or 0,
-            'strongSell': item.get('analystRatingsStrongSell') or item.get('strongSell') or 0,
-        })
+    # Price Target Summary — rolls whenever a new price target is released.
+    def _fetch_summary():
+        row = _first(_fmp_get('/price-target-summary', symbol=ticker))
+        return row if row else None
+    summary = cache.get_or_fetch(f'analyst:{ticker}:summary:{pt_tag}',
+                                 _ANALYST_TTL, _fetch_summary) or {}
+
+    # Recent Grades — cached until a new grade is published; refetched ENTIRELY
+    # when grades_tag rolls (newest grade added, oldest beyond the 40-row limit
+    # dropped). Stable and shared across workers in between.
+    def _fetch_grades():
+        out = []
+        for item in (_fmp_get('/grades', symbol=ticker) or [])[:40]:
+            if not isinstance(item, dict):
+                continue
+            out.append({
+                'date':          item.get('date', ''),
+                'company':       item.get('gradingCompany') or item.get('analystCompany') or '',
+                'action':        item.get('action', ''),
+                'previousGrade': item.get('previousGrade', ''),
+                'newGrade':      item.get('newGrade', ''),
+            })
+        return out
+
+    grades = cache.get_or_fetch(f'analyst:{ticker}:grades:{grades_tag}',
+                                _ANALYST_TTL, _fetch_grades) or []
+
+    # Recent Price Targets — rolled when a new target is released (pt_tag).
+    def _fetch_targets():
+        out = []
+        for item in (_fmp_get('/price-target-news', symbol=ticker, limit=75) or [])[:75]:
+            if not isinstance(item, dict):
+                continue
+            out.append({
+                'date':            item.get('publishedDate') or item.get('newsPublishedDate') or '',
+                'analystName':     item.get('analystName', ''),
+                'analystCompany':  item.get('analystCompany', ''),
+                'priceTarget':     item.get('priceTarget'),
+                'priceWhenPosted': item.get('priceWhenPosted'),
+                'newsTitle':       item.get('newsTitle', ''),
+                'newsPublisher':   item.get('newsPublisher', ''),
+                'newsURL':         item.get('newsURL', ''),
+            })
+        return out
+
+    price_targets = cache.get_or_fetch(f'analyst:{ticker}:targets:{pt_tag}',
+                                       _ANALYST_TTL, _fetch_targets) or []
+
+    # Rating History (consensus time series) — rolls together with Recent Grades:
+    # keyed on the SAME grades_tag, so a new grade refetches this too (a new grade
+    # is exactly what moves the consensus history). No extra probe — it reuses the
+    # grades probe's tag.
+    def _fetch_history():
+        out = []
+        for item in (_fmp_get('/grades-historical', symbol=ticker, limit=12) or [])[:12]:
+            if not isinstance(item, dict):
+                continue
+            out.append({
+                'date':       item.get('date', ''),
+                'strongBuy':  item.get('analystRatingsStrongBuy')  or item.get('strongBuy')  or 0,
+                'buy':        item.get('analystRatingsBuy')        or item.get('buy')        or 0,
+                'hold':       item.get('analystRatingsHold')       or item.get('hold')       or 0,
+                'sell':       item.get('analystRatingsSell')       or item.get('sell')       or 0,
+                'strongSell': item.get('analystRatingsStrongSell') or item.get('strongSell') or 0,
+            })
+        return out
+
+    historical = cache.get_or_fetch(f'analyst:{ticker}:history:{grades_tag}',
+                                    _ANALYST_TTL, _fetch_history) or []
 
     return json_ok({
         'symbol': ticker,
@@ -618,12 +695,14 @@ def _analyst_activity_fmp(ticker):
     })
 
 
-def _institutional_fmp(ticker):
+def _institutional_data(ticker):
     """Build the institutional response the frontend renderer expects from FMP's
     institutional-ownership endpoints. The two-bucket shape (`yahoo` /
     `nasdaq`) is purely a naming convention preserved for the frontend's parser:
       • `yahoo` bucket  → aggregate ownership % + Top 10 Buys/Sells holder list
       • `nasdaq` bucket → flat row list used for Institutional Flow share aggregates
+    Returns the dict, or None when FMP returned nothing (so the cache wrapper
+    `_institutional_fmp` doesn't cache an empty result).
     """
     out = {'yahoo': None, 'nasdaq': None}
 
@@ -658,6 +737,11 @@ def _institutional_fmp(ticker):
                            symbol=ticker, year=y, quarter=q, page=0, limit=100)
         if holders:
             break
+
+    # Nothing from either endpoint → return None so the cache wrapper treats it as
+    # a failed/empty fetch (retried next call) instead of caching an empty blob.
+    if not summary and not holders:
+        return None
 
     # Pull institutional ownership % and holder count.
     # IMPORTANT field semantics (per FMP docs):
@@ -736,15 +820,44 @@ def _institutional_fmp(ticker):
             })
         out['nasdaq'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
 
-    return json_ok(out)
+    return out
+
+
+def _institutional_fmp(ticker):
+    """Main-page Institutional Activity section — the most-recent-quarter 13F
+    summary + holders. Cached per ticker for 12h (`_INST_RECENT_TTL`, the same
+    'recent quarter' tier the View Activity page uses), shared across workers, so
+    the FMP quarter-walk doesn't rerun on every page load. No probe: the quarter is
+    resolved inside `_institutional_data`; 12h comfortably catches late 13F filings
+    and the quarterly roll. A None result (no data) isn't cached, so it's retried."""
+    data = cache.get_or_fetch(f'institutional-main:{ticker}', _INST_RECENT_TTL,
+                              lambda: _institutional_data(ticker))
+    return json_ok(data or {'yahoo': None, 'nasdaq': None})
 
 
 # Cache TTLs for the institutional-activity per-quarter data. Closed 13F
 # quarters never change, so they're cached effectively forever; only the newest
 # couple of quarters still receive late filings and need periodic refresh.
 _INST_RECENT_QUARTERS = 2
-_INST_RECENT_TTL      = 12 * 3600          # 12h — newest quarters still settling
-_INST_IMMUTABLE_TTL   = 90 * 24 * 3600     # 90d — closed quarters are frozen
+_INST_RECENT_TTL      = 12 * 3600          # 12h — fallback when the probe is unavailable
+_INST_IMMUTABLE_TTL   = 90 * 24 * 3600     # 90d — frozen once the filing-state tag is set
+
+
+def _inst_quarter_tag(ticker, year, quarter):
+    """Change-signal for a 13F quarter that's still receiving filings: the filer
+    count + total shares/invested from the positions-summary. When a new
+    institution files (or amends), this rolls — so the holder list refetches on
+    the very next load instead of waiting for a blind TTL. Tiny single-row probe
+    (5s burst-cached). Returns 'na' if the summary isn't available, so the caller
+    can fall back to the time-based refresh."""
+    s = _first(_fmp_get('/institutional-ownership/symbol-positions-summary',
+                        symbol=ticker, year=year, quarter=quarter)) or {}
+    count = (s.get('investorsHolding') or s.get('institutionalHoldersCount')
+             or s.get('numberOfInstitutionsHolding'))
+    size  = s.get('numberOf13Fshares') or s.get('totalInvested')
+    if count is None and size is None:
+        return 'na'
+    return f'{count}|{size}'
 
 
 def _institutional_activity_fmp(ticker, num_quarters=20):
@@ -779,11 +892,14 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
 
     # Fetch each quarter through the shared Redis cache (cache.get_or_fetch).
     # A closed 13F quarter is IMMUTABLE, so once fetched it's cached ~forever and
-    # never costs an FMP call again — across every user and every worker. Only
-    # the newest couple of quarters still receive late filings, so they get a
-    # short TTL and refresh a few times a day. With Redis warm a page load costs
-    # ~0 FMP calls; with Redis absent (local dev) get_or_fetch just calls
-    # _fmp_get directly, so behaviour is unchanged.
+    # never costs an FMP call again — across every user and every worker.
+    #
+    # The newest 2 quarters still receive late filings, so they're PROBE-KEYED on
+    # the filing state (institution count + size): a new filing rolls the tag, so
+    # the holder list refetches on the very next load and the user sees new data
+    # immediately — no waiting for a blind TTL. If the probe is unavailable we
+    # fall back to the 12h refresh, so it's never worse than before. With Redis
+    # warm and no new filings, a page load costs only the 2 tiny probes.
     #
     # Calls stay SEQUENTIAL: extract-analytics/holder is heavy, and firing 4-8
     # at once inflates FMP's per-call latency ~10x from server-side contention
@@ -793,8 +909,14 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
     results = {}
     for i, period in enumerate(periods):
         y, q = period
-        ttl = _INST_RECENT_TTL if i < _INST_RECENT_QUARTERS else _INST_IMMUTABLE_TTL
-        key = f'instholder:{ticker}:{y}Q{q}'
+        if i < _INST_RECENT_QUARTERS:
+            tag = _inst_quarter_tag(ticker, y, q)
+            if tag == 'na':                                  # probe unavailable → 12h fallback
+                key, ttl = f'instholder:{ticker}:{y}Q{q}', _INST_RECENT_TTL
+            else:                                            # rolls on a new/amended filing
+                key, ttl = f'instholder:{ticker}:{y}Q{q}:{tag}', _INST_IMMUTABLE_TTL
+        else:                                                # closed quarter → frozen
+            key, ttl = f'instholder:{ticker}:{y}Q{q}', _INST_IMMUTABLE_TTL
         rows = cache.get_or_fetch(
             key, ttl,
             lambda y=y, q=q: _fmp_get('/institutional-ownership/extract-analytics/holder',
@@ -894,6 +1016,13 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
     })
 
 
+# Statement data for a single reported period is immutable, so it's cached long;
+# a new filing rolls the period-tag in the cache key (see _fundamentals_fmp) and
+# forces a complete fresh fetch. 180d comfortably exceeds the ~90d reporting
+# cadence, so the current period never expires before the next filing replaces it.
+_FUNDAMENTALS_TTL = 180 * 24 * 3600
+
+
 def _fundamentals_fmp(ticker):
     """Comprehensive fundamentals for the View Fundamentals page. Pulls
     every relevant FMP endpoint in parallel and returns the raw shapes so
@@ -925,14 +1054,48 @@ def _fundamentals_fmp(ticker):
         ('insider_trading',   '/insider-trading/latest',    {'symbol': ticker, 'limit': 20}),
     ]
 
+    # The financial statements + YoY growth change only when a new quarterly or
+    # annual report is filed, so they're cached per REPORTED PERIOD rather than on
+    # a timer. We probe the latest income-statement period date and fold it into
+    # each statement's cache key: while the date is unchanged the statements are
+    # served straight from cache; when a new period is filed the date rolls, every
+    # statement key changes, the cache misses, and each statement is refetched
+    # ENTIRELY from FMP (the old period's cached data is never reused or merged).
+    # The probe goes through _fmp_get directly, so only its 5s burst-cache applies
+    # — a genuinely new period is detected promptly, not on a daily delay.
+    _PERIOD_KEYED = {
+        'income_annual',  'income_quarter',
+        'balance_annual', 'balance_quarter',
+        'cashflow_annual', 'cashflow_quarter',
+        'financial_growth',
+    }
+    # Insider filings, dividends, splits, and the executive roster change
+    # irregularly but not intraday, so a plain end-of-Eastern-day refresh is the
+    # right granularity. (profile + the TTM metric blocks are intentionally left
+    # live below so they're always fresh.)
+    _DAILY_KEYED = {'insider_trading', 'executives', 'splits', 'dividends'}
+
+    probe      = _first(_fmp_get('/income-statement', symbol=ticker, period='quarter', limit=1))
+    period_tag = (probe or {}).get('date') or 'na'
+    daily_ttl  = cache.seconds_until_eod_eastern()
+
     out = {}
-    # Wrap _fmp_get in a per-call lambda so we capture path/params correctly
-    # at submission time (avoids the classic late-binding-in-loop bug).
-    def _call(path, params):
-        return _fmp_get(path, **params)
+    # Wrap _fmp_get in a per-call lambda so we capture path/params correctly at
+    # submission time (avoids the classic late-binding-in-loop bug). Period-keyed
+    # statements and daily-keyed lists route through cache.get_or_fetch; the rest
+    # (profile, key-metrics-ttm, ratios-ttm, enterprise-values) hit FMP live every
+    # time so they're always fresh.
+    def _call(key, path, params):
+        producer = lambda: _fmp_get(path, **params)
+        if key in _PERIOD_KEYED:
+            return cache.get_or_fetch(f'fundamentals:{ticker}:{key}:{period_tag}',
+                                      _FUNDAMENTALS_TTL, producer)
+        if key in _DAILY_KEYED:
+            return cache.get_or_fetch(f'fundamentals:{ticker}:{key}', daily_ttl, producer)
+        return producer()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-        futures = {key: ex.submit(_call, path, params) for key, path, params in paths}
+        futures = {key: ex.submit(_call, key, path, params) for key, path, params in paths}
         for key, fut in futures.items():
             try:
                 out[key] = fut.result()

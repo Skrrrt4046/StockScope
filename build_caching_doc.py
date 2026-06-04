@@ -1,0 +1,349 @@
+# -*- coding: utf-8 -*-
+"""Generate StockScope_Caching_Reference.docx — a detailed, human-readable
+reference of every cached feature in the app.
+
+This script is the SOURCE OF TRUTH for that Word document: to update the doc,
+edit the content here and re-run it — do NOT hand-edit the .docx.
+
+    pip install python-docx          # one-time (dev/doc tool, not a runtime dep)
+    python build_caching_doc.py      # regenerates StockScope_Caching_Reference.docx
+
+Keep this in sync with the caching documentation in CLAUDE.md (layout entry for
+cache.py + "Things NOT to do" #3). Whenever caching behaviour changes (a new
+cached endpoint, a TTL change, a new/removed probe, etc.), update BOTH CLAUDE.md
+and this script, then re-run it.
+"""
+import os
+from docx import Document
+from docx.shared import Pt, RGBColor, Inches
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml.ns import qn
+from docx.oxml import OxmlElement
+
+ACCENT      = RGBColor(0x1F, 0x4E, 0x79)
+HEADER_FILL = "1F4E79"
+ZEBRA       = "EEF3F8"
+MUTED       = RGBColor(0x55, 0x55, 0x55)
+
+doc = Document()
+
+# Page setup: US Letter, 1" margins
+sec = doc.sections[0]
+sec.page_width  = Inches(8.5)
+sec.page_height = Inches(11)
+sec.top_margin = sec.bottom_margin = sec.left_margin = sec.right_margin = Inches(1)
+
+# Fonts
+normal = doc.styles['Normal']
+normal.font.name = 'Arial'
+normal.font.size = Pt(10.5)
+for hs, sz in [('Title', 26), ('Heading 1', 16), ('Heading 2', 13), ('Heading 3', 11.5)]:
+    st = doc.styles[hs]
+    st.font.name = 'Arial'
+    st.font.size = Pt(sz)
+    if hs != 'Title':
+        st.font.color.rgb = ACCENT
+        st.font.bold = True
+
+
+def shade(cell, fill):
+    tcPr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement('w:shd')
+    shd.set(qn('w:val'), 'clear'); shd.set(qn('w:color'), 'auto'); shd.set(qn('w:fill'), fill)
+    tcPr.append(shd)
+
+
+def set_cell(cell, text, bold=False, white=False, size=9.5, fill=None, color=None):
+    cell.text = ''
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_after = Pt(2)
+    p.paragraph_format.space_before = Pt(2)
+    run = p.add_run(text)
+    run.font.name = 'Arial'; run.font.size = Pt(size); run.bold = bold
+    if white:
+        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    elif color:
+        run.font.color.rgb = color
+    if fill:
+        shade(cell, fill)
+
+
+def add_table(headers, rows, widths):
+    t = doc.add_table(rows=1, cols=len(headers))
+    t.style = 'Table Grid'
+    t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    t.autofit = False
+    for i, h in enumerate(headers):
+        set_cell(t.rows[0].cells[i], h, bold=True, white=True, fill=HEADER_FILL, size=9.5)
+    for ri, row in enumerate(rows):
+        cells = t.add_row().cells
+        for i, val in enumerate(row):
+            set_cell(cells[i], val, size=9.5, fill=(ZEBRA if ri % 2 == 0 else None))
+    for i, w in enumerate(widths):
+        for row in t.rows:
+            row.cells[i].width = Inches(w)
+    doc.add_paragraph().paragraph_format.space_after = Pt(6)
+    return t
+
+
+def body(text, italic=False, space=6):
+    p = doc.add_paragraph()
+    p.paragraph_format.space_after = Pt(space)
+    r = p.add_run(text); r.italic = italic
+    if italic:
+        r.font.color.rgb = MUTED
+    return p
+
+
+def bullet(text):
+    p = doc.add_paragraph(style='List Bullet')
+    p.paragraph_format.space_after = Pt(3)
+    p.add_run(text)
+    return p
+
+
+def add_toc():
+    p = doc.add_paragraph()
+    run = p.add_run()
+    f1 = OxmlElement('w:fldChar'); f1.set(qn('w:fldCharType'), 'begin')
+    instr = OxmlElement('w:instrText'); instr.set(qn('xml:space'), 'preserve')
+    instr.text = 'TOC \\o "1-2" \\h \\z \\u'
+    f2 = OxmlElement('w:fldChar'); f2.set(qn('w:fldCharType'), 'separate')
+    tt = OxmlElement('w:t'); tt.text = "Right-click here and choose “Update Field” to build the contents."
+    f3 = OxmlElement('w:fldChar'); f3.set(qn('w:fldCharType'), 'end')
+    for el in (f1, instr, f2, tt, f3):
+        run._r.append(el)
+
+
+def page_footer():
+    p = doc.sections[0].footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.add_run("StockScope — Caching Reference   ·   Page ").font.size = Pt(8)
+    r = p.add_run()
+    b = OxmlElement('w:fldChar'); b.set(qn('w:fldCharType'), 'begin')
+    i = OxmlElement('w:instrText'); i.set(qn('xml:space'), 'preserve'); i.text = 'PAGE'
+    e = OxmlElement('w:fldChar'); e.set(qn('w:fldCharType'), 'end')
+    for el in (b, i, e):
+        r._r.append(el)
+    r.font.size = Pt(8)
+
+
+# ============================================================ TITLE
+doc.add_heading('StockScope — Caching Reference', level=0)
+sub = doc.add_paragraph()
+sr = sub.add_run('Every cached feature: where it appears, how long it lives on Redis, '
+                 'how it updates, and whether a probe is involved.')
+sr.italic = True; sr.font.size = Pt(11); sr.font.color.rgb = MUTED
+page_footer()
+
+# ============================================================ OVERVIEW
+doc.add_heading('1. Overview', level=1)
+body('StockScope caches expensive, identical-across-users data in a shared Redis store '
+     '(the cache.py layer) so that the app’s worker processes and its users don’t '
+     'repeatedly refetch the same information from Financial Modeling Prep (FMP) or from '
+     'Claude. Caching is reserved for data that is (a) the same for every user and '
+     '(b) expensive or quota-consuming to refetch.')
+body('Two refresh models are used throughout:')
+bullet('Time-based (TTL): the entry simply expires after a set duration and is rebuilt on '
+       'the next load. Used where data changes on a slow, predictable cadence.')
+bullet('Event-driven (probe): a tiny one-row “probe” call detects whether new data '
+       'exists (a new grade, price target, filing, or reported period). When it does, the '
+       'cache key “rolls” and the data is refetched on the very next load — so users '
+       'see new information immediately rather than waiting for a timer.')
+body('Key safety property: if Redis is unavailable, every cache transparently degrades to a '
+     'direct fetch — the app behaves identically, just without the speed-up. A failed fetch '
+     '(an error, timeout, or no data) is never cached, so it is retried on the next load.')
+
+# ============================================================ TERMS
+doc.add_heading('2. How to read this document', level=1)
+bullet('Cached for — how long the entry survives on Redis before it expires (or, for '
+       'probe-keyed entries, how long it lives while the underlying data is unchanged).')
+bullet('Probe — whether a small detector call runs to spot new data. “Yes” means new '
+       'information shows up immediately; “No” means the entry waits for its timer.')
+bullet('Roll / rolls — the cache key changes (because the data it is keyed to changed), '
+       'which forces a fresh fetch and replaces the old entry.')
+bullet('End of Eastern day — the entry expires at the next midnight US/Eastern, so '
+       'everything cached during a given Eastern day refreshes the following day.')
+bullet('180 days is effectively “until the thing it is keyed to changes” — these entries '
+       'are event-driven via a probe; the long duration is only a backstop.')
+
+# ============================================================ MAIN PAGE
+doc.add_heading('3. Main Stock Page', level=1)
+body('The primary research page shown when you look up a ticker.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Analyst Consensus (buy/hold/sell gauge + tally)', '180 days', 'Yes — grade probe',
+         'Keyed on the latest grade; refetches only when a new analyst grade is published. Source: /grades-consensus via _recommendations_fmp.'],
+        ['Price Target (avg / high / low fan chart)', '180 days', 'Yes — price-target probe',
+         'Keyed on the latest price target; refetches only when a new price target is published. Source: /price-target-consensus via _targets_fmp.'],
+        ['Institutional Activity (section summary: ownership %, holders, flow)', '12 hours', 'No',
+         'Most-recent-quarter 13F summary, rebuilt every 12h to catch late filings and the quarterly roll. Source: _institutional_fmp.'],
+        ['Quote (live price)', 'Not cached', '—',
+         'Real-time; fetched fresh on every load (beyond the 5-second burst cache).'],
+        ['Company Profile, Key Statistics (TTM)', 'Not cached', '—',
+         'Fetched fresh on every load — deliberately kept live.'],
+    ],
+    [1.9, 0.9, 1.0, 2.7])
+
+# ============================================================ FUNDAMENTALS
+doc.add_heading('4. View Fundamentals Page', level=1)
+body('Opened from the “View Fundamentals” button. Three caching tiers plus live data.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Income Statement, Balance Sheet, Cash Flow Statement (annual + quarter)', '180 days', 'Yes — period probe',
+         'Keyed per ticker + statement + reported period. A new quarterly/annual filing rolls the period tag, so all seven statement/growth fetches refetch entirely. Old-period data is never reused.'],
+        ['Year-over-Year Growth', '180 days', 'Yes — period probe (shared)',
+         'Shares the same period tag as the statements, so it rolls together with them when a new period is filed.'],
+        ['Recent Insider Activity', 'End of Eastern day', 'No', 'Reset at midnight ET; rebuilt on the first load the next day.'],
+        ['Key Executives', 'End of Eastern day', 'No', 'Daily reset.'],
+        ['Stock Splits', 'End of Eastern day', 'No', 'Daily reset.'],
+        ['Recent Dividends', 'End of Eastern day', 'No', 'Daily reset.'],
+        ['Company Description (Claude-formatted)', 'End of Eastern day', 'No',
+         'Paid Claude call cached per ticker; reset daily. Falls back to the raw FMP description if Claude is unavailable.'],
+        ['Earnings Transcript Summary (Claude)', '180 days', 'No',
+         'Keyed per ticker + call date. A new earnings call (new date) produces a fresh summary; a given call’s transcript is immutable. The date comes from the transcript-dates lookup, not a probe.'],
+        ['Company Profile, Key Statistics (TTM), Enterprise Values', 'Not cached', '—',
+         'Fetched fresh on every load — deliberately kept live.'],
+    ],
+    [1.9, 0.95, 1.05, 2.6])
+
+# ============================================================ ANALYST ACTIVITY
+doc.add_heading('5. Analyst Activity Page', level=1)
+body('Opened from the “Analyst Activity” button. Every section is cached; nothing on this '
+     'page is fetched live. All sections use a 180-day backstop TTL and roll via probes.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Recent Grades', '180 days', 'Yes — grade probe',
+         'Rolls when a new grade is published (newest added; oldest beyond the 40-row limit drops off).'],
+        ['Rating History (consensus time series)', '180 days', 'Yes — grade probe (shared)',
+         'Shares the grade tag, so it rolls together with Recent Grades on a new grade.'],
+        ['Recent Price Targets', '180 days', 'Yes — price-target probe',
+         'Rolls when a new price target is published.'],
+        ['Price Target Summary (by period)', '180 days', 'Yes — price-target probe (shared)',
+         'Rolls when a new price target is published.'],
+        ['Consensus (rating tally tiles)', '180 days', 'Yes — both probes',
+         'Keyed on the grade tag + price-target tag; rolls on a new grade OR a new price target.'],
+        ['Price-target consensus tiles (Avg / Range / Median / # Analysts)', '180 days', 'Yes — price-target probe',
+         'Rolls when a new price target is published, in lockstep with Recent Price Targets and the Summary.'],
+    ],
+    [1.9, 0.9, 1.15, 2.55])
+
+# ============================================================ VIEW ACTIVITY
+doc.add_heading('6. View Activity Page (Institutional History)', level=1)
+body('Opened from the “View Activity” button on the Institutional Activity card. Shows '
+     'recent transactions, major holders, and a per-holder ownership chart across the last '
+     '20 quarters (5 years) of 13F data. Each quarter is cached under its own key, so a new '
+     'quarter is incremental, not a full reload.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Closed quarters (the older ~18 of the 20-quarter history)', '90 days', 'No',
+         'Immutable once filed. One cache key per (ticker, quarter). A new quarter enters via the date window as a brand-new key (one incremental fetch) and the oldest drops out. The 90-day timer is absolute — reads do not extend it.'],
+        ['Newest 2 quarters (still receiving 13F filings)', 'Frozen per filing state (~90d backstop)', 'Yes — filing-state probe',
+         'Probe-keyed on the institution count + size (symbol-positions-summary). A new or amended 13F filing rolls the key, so new data appears on the very next load — no waiting for a timer. Falls back to a 12-hour refresh if the probe is unavailable.'],
+    ],
+    [1.9, 1.35, 1.05, 2.2])
+body('A full 20-quarter “cold load” happens only the first time a ticker is ever viewed '
+     '(or if Redis loses the keys). After that, new quarters cost a single incremental fetch.',
+     italic=True)
+
+# ============================================================ CHART PAGE
+doc.add_heading('7. Six-Month Price Chart Page', level=1)
+body('Opened from “News On Chart”. Draws earnings markers and an EPS tooltip on the chart.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Earnings History (markers + actual/estimated EPS)', 'End of Eastern day', 'No',
+         'Reset daily; a newly reported quarter appears within a day. The chart and the news summary share this one cached fetch. Source: _earnings_history_data.'],
+    ],
+    [2.2, 1.2, 0.8, 2.3])
+
+# ============================================================ OTHER AI
+doc.add_heading('8. Other AI (Claude) Features', level=1)
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Upcoming Events (catalysts in the next 90 days)', 'End of Eastern day', 'No',
+         'Paid Claude call cached per ticker; reset daily, since events genuinely change day to day.'],
+        ['News Summary (“Analyze Period” on the chart)', 'Not cached', '—',
+         'The summary depends on the user-selected date range, so it is not identical across users and is intentionally left live.'],
+    ],
+    [2.2, 1.2, 0.8, 2.3])
+
+# ============================================================ PROBES
+doc.add_heading('9. The Probes', level=1)
+body('A probe is a tiny one-row FMP call whose only job is to reveal whether new data exists, '
+     'so the relevant cache key can roll. Probes are deduplicated within 5 seconds per worker '
+     'by the in-process burst cache, and are NOT themselves stored in Redis.')
+add_table(
+    ['Probe', 'FMP call (limit 1)', 'Detects', 'Feeds', 'Runs'],
+    [
+        ['Period probe', '/income-statement', 'a newly filed quarter/year',
+         'Fundamentals statements + YoY growth', 'Once per Fundamentals load'],
+        ['Grade probe', '/grades', 'a new analyst grade',
+         'Recent Grades, Rating History, Consensus; main-page Analyst Consensus',
+         'Once per Analyst Activity load and per main-page load'],
+        ['Price-target probe', '/price-target-news', 'a new price target',
+         'Recent Price Targets, Price Target Summary, Consensus, price-target tiles; main-page Price Target',
+         'Once per Analyst Activity load and per main-page load'],
+        ['Filing-state probe', '/.../symbol-positions-summary', 'a new/amended 13F filing in a recent quarter',
+         'Newest 2 quarters of the View Activity history', 'Once per View Activity load, per newest quarter (×2)'],
+    ],
+    [1.1, 1.3, 1.2, 1.95, 0.95])
+
+# ============================================================ TTL REFERENCE
+doc.add_heading('10. TTL & Constants Reference', level=1)
+add_table(
+    ['Constant', 'Value', 'Used by'],
+    [
+        ['seconds_until_eod_eastern()', 'Until next midnight US/Eastern',
+         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History'],
+        ['_INST_RECENT_TTL', '12 hours',
+         'Main-page Institutional Activity; View Activity newest-quarter fallback'],
+        ['_INST_IMMUTABLE_TTL', '90 days',
+         'View Activity closed quarters and the newest-quarter frozen state'],
+        ['_FUNDAMENTALS_TTL', '180 days', 'Fundamentals statements + YoY growth'],
+        ['_ANALYST_TTL', '180 days',
+         'All Analyst Activity sections; main-page Consensus & Price Target'],
+        ['_TRANSCRIPT_TTL', '180 days', 'Earnings transcript summary'],
+    ],
+    [2.1, 1.7, 2.7])
+
+# ============================================================ CROSS-CUTTING
+doc.add_heading('11. Cross-Cutting Behavior', level=1)
+bullet('Shared store: the Redis-backed cache.py layer is shared across all gunicorn worker '
+       'processes (and hosts), so one fetch serves every worker and every user.')
+bullet('Graceful fallback: if Redis is unset or unreachable, every cache becomes a direct '
+       'fetch. The app behaves exactly as it did before caching — the cache can never break '
+       'a request, only speed it up.')
+bullet('Single-flight: when many requests hit the same cold key at once, one does the fetch '
+       'and the rest wait for its result — preventing a “thundering herd” of duplicate calls.')
+bullet('Failures are never cached: a producer returning None (timeout, error, no data) is not '
+       'stored, so it is retried on the next load. A genuinely empty result (an empty list) is '
+       'cached normally.')
+bullet('In-process burst cache (_FMP_CACHE): a separate, per-worker, 5-second cache on every '
+       'FMP call. It de-duplicates the burst of parallel calls a single page load fires and the '
+       'repeated probes within a 5-second window. This is in-memory, not Redis.')
+bullet('FMP rate-limit gate: a shared per-minute counter in Redis keeps the whole app under '
+       'the FMP quota (a ~2,700/min budget).')
+bullet('Recommended Redis config: set a memory cap with the allkeys-lru eviction policy so '
+       'Redis drops the least-recently-used (coldest) keys when full instead of erroring. All '
+       'cached data is re-derivable, so eviction is harmless.')
+
+# ============================================================ NOT CACHED
+doc.add_heading('12. Not Cached (Always Live)', level=1)
+body('The following are intentionally fetched fresh on every request:')
+bullet('Quote (real-time price).')
+bullet('Company Profile.')
+bullet('Key Statistics / TTM metrics (key-metrics-ttm + ratios-ttm).')
+bullet('Enterprise Values.')
+bullet('News Summary (“Analyze Period”) — depends on user-selected input, so not shareable.')
+
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                   'StockScope_Caching_Reference.docx')
+doc.save(out)
+print('WROTE', out)
