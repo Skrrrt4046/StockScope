@@ -841,6 +841,22 @@ def _institutional_fmp(ticker):
 _INST_RECENT_QUARTERS = 2
 _INST_RECENT_TTL      = 12 * 3600          # 12h — fallback when the probe is unavailable
 _INST_IMMUTABLE_TTL   = 90 * 24 * 3600     # 90d — frozen once the filing-state tag is set
+# Transient per-quarter load-progress counter (View Activity loading screen).
+# Self-cleans well after the slowest cold build; never load-bearing.
+_INST_PROGRESS_TTL    = 300                # 5 min
+
+
+def _inst_progress_key(ticker):
+    return f'instprog:{ticker}'
+
+
+def _institutional_activity_progress(ticker):
+    """Read the per-quarter load progress that `_institutional_activity_fmp`
+    writes while building a COLD cache (one tick per 13F quarter fetched). Powers
+    the View Activity loading screen's "X of Y quarters" readout. Returns {} when
+    nothing is in flight — or when Redis is absent (the cache layer no-ops), so
+    the frontend falls back to a plain skeleton. Best-effort, never load-bearing."""
+    return json_ok(cache.peek(_inst_progress_key(ticker)) or {})
 
 
 def _inst_quarter_tag(ticker, year, quarter):
@@ -906,6 +922,13 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
     # (measured), which is what pushed the slowest straggler past the read
     # timeout. Serial requests don't contend; the 2 retries mop up the rare
     # stuck quarter so every period loads instead of being silently dropped.
+    # Seed the progress counter BEFORE the first heavy fetch so the loading
+    # screen can show the total ("0 of N quarters") on its very first poll. Each
+    # iteration below bumps `loaded` as that quarter's rows resolve — on a cold
+    # load it ticks up one heavy fetch at a time; on a warm load it races to N.
+    prog_key = _inst_progress_key(ticker)
+    cache.put(prog_key, {'loaded': 0, 'total': len(periods)}, _INST_PROGRESS_TTL)
+
     results = {}
     for i, period in enumerate(periods):
         y, q = period
@@ -944,6 +967,7 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
                 rows = cache.peek(last_key) or []
 
         results[period] = rows
+        cache.put(prog_key, {'loaded': i + 1, 'total': len(periods)}, _INST_PROGRESS_TTL)
 
     _QEND = {1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31'}
     def _qlabel(y, q): return f'Q{q} {y}'

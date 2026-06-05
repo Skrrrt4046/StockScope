@@ -201,6 +201,14 @@
             animation: skel-shimmer 1.2s infinite;
         }
         @keyframes skel-shimmer { 100% { transform: translateX(100%); } }
+        /* Institutional Activity cold-load progress bar (indeterminate phase,
+           before the first per-quarter reading arrives). */
+        .ia-prog-indet { animation: ia-prog-indet 1.3s ease-in-out infinite; transform-origin: left center; }
+        @keyframes ia-prog-indet {
+            0%   { transform: scaleX(0.15); opacity: 0.55; }
+            50%  { transform: scaleX(0.55); opacity: 1; }
+            100% { transform: scaleX(0.15); opacity: 0.55; }
+        }
         .skel-line   { height: 12px; margin-bottom: 8px; }
         .skel-line:last-child { margin-bottom: 0; }
         .skel-title  { height: 16px; width: 38%; margin-bottom: 16px; }
@@ -7740,7 +7748,7 @@ function buildTopBuysSellsSection(buyRows, sellRows, asOfDate) {
             const truncName = name.length > 24 ? name.slice(0, 21) + '…' : name;
             return `<tr>
                 <td style="padding:5px 8px 5px 0;width:60%;max-width:0">
-                    <span class="inst-name-link" style="font-size:11px;color:#58a6ff" title="${escHtml(name)}" onclick="showInstitutionalActivityForHolder(${JSON.stringify(name)})">${escHtml(truncName)}</span>
+                    <span class="inst-name-link" style="font-size:11px;color:#58a6ff" title="${escHtml(name)}" onclick="showInstitutionalActivityForHolder(${escHtml(JSON.stringify(name))})">${escHtml(truncName)}</span>
                 </td>
                 <td style="font-size:11px;color:#6b7280;padding:5px 8px;text-align:right;white-space:nowrap">${pctClean}</td>
                 <td style="font-size:11px;color:${col};font-weight:600;padding:5px 0 5px 8px;text-align:right;white-space:nowrap">${display}</td>
@@ -8199,15 +8207,53 @@ let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔
 let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
 
+// Loading banner shown above the skeleton while institutional history loads.
+// On a COLD cache build the backend reports per-quarter progress, so this fills
+// in "X of N quarters loaded"; before the first reading (or with no Redis) it
+// degrades to a generic indeterminate bar.
+function _iaProgressHTML(p) {
+    const total  = p && p.total  ? p.total  : 0;
+    const loaded = p && p.loaded != null ? p.loaded : 0;
+    const pct    = total ? Math.min(100, Math.round(loaded / total * 100)) : 0;
+    const label  = total
+        ? `Loading 13F history… <strong style="color:var(--text)">${loaded}</strong> of <strong style="color:var(--text)">${total}</strong> quarters`
+        : 'Loading institutional history…';
+    const barW   = total ? pct + '%' : '100%';
+    const barCls = total ? '' : ' ia-prog-indet';
+    return `<div style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px;font-size:12px;color:var(--muted)">
+            <span>${label}</span>${total ? `<span>${pct}%</span>` : ''}
+        </div>
+        <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden">
+            <div class="ia-prog-fill${barCls}" style="height:100%;width:${barW};background:var(--blue);border-radius:3px;transition:width 0.35s ease"></div>
+        </div>
+    </div>`;
+}
+
 async function showInstitutionalActivity(autoHolder = null) {
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     _iaTicker = ticker;
     _iaData   = null;
     document.getElementById('iaTitle').textContent = `${ticker} — Institutional Activity`;
-    document.getElementById('iaBody').innerHTML = skeletonBody();
+    document.getElementById('iaBody').innerHTML =
+        `<div id="iaProgress">${_iaProgressHTML(null)}</div>` + skeletonBody();
     document.getElementById('institutionalPage').classList.add('active');
     document.body.style.overflow = 'hidden';
+
+    // Poll the backend's per-quarter load counter so a COLD cache load shows
+    // live progress instead of a static skeleton. Best-effort: failures and the
+    // no-Redis case (endpoint returns {}) just leave the generic banner in place.
+    const poll = async () => {
+        try {
+            const p = await fi(`/api/institutional-activity-progress/${ticker}`);
+            if (_iaTicker !== ticker) return;            // navigated away
+            const el = document.getElementById('iaProgress');
+            if (el && p && p.total) el.innerHTML = _iaProgressHTML(p);
+        } catch (_) { /* progress is cosmetic — ignore */ }
+    };
+    poll();
+    const pollTimer = setInterval(poll, 600);
 
     try {
         const data = await fi(`/api/institutional-activity/${ticker}`);
@@ -8225,6 +8271,8 @@ async function showInstitutionalActivity(autoHolder = null) {
     } catch (e) {
         document.getElementById('iaBody').innerHTML =
             `<div class="fp-loading" style="color:#f85149">Failed to load institutional activity: ${escHtml(e.message)}</div>`;
+    } finally {
+        clearInterval(pollTimer);
     }
 }
 

@@ -30,7 +30,7 @@ from fmp import (
     _fmp_to_finnhub_quote, _fmp_to_finnhub_profile, _fmp_to_finnhub_metrics,
     _fmp_to_finnhub_news,
     _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
-    _institutional_activity_fmp,
+    _institutional_activity_fmp, _institutional_activity_progress,
     _fundamentals_fmp, _analyst_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
 )
@@ -680,6 +680,9 @@ _API_ROUTES = {
     'analyst-activity': _analyst_activity_fmp,
     'institutional':    _institutional_fmp,
     'institutional-activity': _institutional_activity_fmp,
+    # Reads only the Redis progress counter (no FMP) — deliberately omitted from
+    # _API_FMP_REQUIRED so the loading screen still polls when FMP_KEY is set.
+    'institutional-activity-progress': _institutional_activity_progress,
     'candles':          _ep_candles,
     'earnings-history': _earnings_history,
     'fundamentals':     _fundamentals_fmp,
