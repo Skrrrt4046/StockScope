@@ -841,22 +841,6 @@ def _institutional_fmp(ticker):
 _INST_RECENT_QUARTERS = 2
 _INST_RECENT_TTL      = 12 * 3600          # 12h — fallback when the probe is unavailable
 _INST_IMMUTABLE_TTL   = 90 * 24 * 3600     # 90d — frozen once the filing-state tag is set
-# Transient per-quarter load-progress counter (View Activity loading screen).
-# Self-cleans well after the slowest cold build; never load-bearing.
-_INST_PROGRESS_TTL    = 300                # 5 min
-
-
-def _inst_progress_key(ticker):
-    return f'instprog:{ticker}'
-
-
-def _institutional_activity_progress(ticker):
-    """Read the per-quarter load progress that `_institutional_activity_fmp`
-    writes while building a COLD cache (one tick per 13F quarter fetched). Powers
-    the View Activity loading screen's "X of Y quarters" readout. Returns {} when
-    nothing is in flight — or when Redis is absent (the cache layer no-ops), so
-    the frontend falls back to a plain skeleton. Best-effort, never load-bearing."""
-    return json_ok(cache.peek(_inst_progress_key(ticker)) or {})
 
 
 def _inst_quarter_tag(ticker, year, quarter):
@@ -876,17 +860,29 @@ def _inst_quarter_tag(ticker, year, quarter):
     return f'{count}|{size}'
 
 
-def _institutional_activity_fmp(ticker, num_quarters=20):
+def _institutional_activity_stream(ticker, num_quarters=20):
     """Data layer for the standalone Institutional Activity page (reached from
-    the View Activity button). Walks back up to `num_quarters` completed 13F
-    quarters of FMP's extract-analytics/holder endpoint, then pivots the per-
-    quarter holder rows into per-holder time series. Surfaces:
-      • `quarters`            — period axis (oldest → newest) for the charts
-      • `recentTransactions`  — the most recent quarter's holder changes
-      • `holders`             — one entry per institution (keyed by CIK), each
-                                carrying its latest snapshot, a full `history`
-                                array (oldest → newest), and an `isMajor` flag
-                                (ownership > 5%).
+    the View Activity button), as a GENERATOR so the loader can show TRUE
+    per-quarter progress on a cold cache build. Walks back up to `num_quarters`
+    completed 13F quarters of FMP's extract-analytics/holder endpoint, then pivots
+    the per-quarter holder rows into per-holder time series.
+
+    Yields, in order:
+      • `{'progress': {'loaded': i, 'total': n}}` — once before the first fetch
+        (loaded 0) and once after EACH quarter resolves. On a cold load these
+        arrive one heavy fetch apart (so the bar steps per period); on a warm
+        load they burst out near-instantly (so the bar just accelerates).
+      • `{'data': <payload>}` — always LAST. The payload surfaces:
+          – `quarters`            — period axis (oldest → newest) for the charts
+          – `recentTransactions`  — the most recent quarter's holder changes
+          – `holders`             — one entry per institution (keyed by CIK), each
+                                    carrying its latest snapshot, a full `history`
+                                    array (oldest → newest), and an `isMajor` flag
+                                    (ownership > 5%).
+          – `unavailableQuarters` — quarters whose fetch FAILED (vs. legit-empty).
+
+    The progress travels on the response stream itself, so this needs no Redis
+    and works identically in single-threaded dev and multi-worker prod.
 
     Ownership figures stay in percentage points (8.5 == 8.5%), matching FMP's
     `ownership` / `changeInSharesNumberPercentage` fields, so the frontend can
@@ -922,14 +918,12 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
     # (measured), which is what pushed the slowest straggler past the read
     # timeout. Serial requests don't contend; the 2 retries mop up the rare
     # stuck quarter so every period loads instead of being silently dropped.
-    # Seed the progress counter BEFORE the first heavy fetch so the loading
-    # screen can show the total ("0 of N quarters") on its very first poll. Each
-    # iteration below bumps `loaded` as that quarter's rows resolve — on a cold
-    # load it ticks up one heavy fetch at a time; on a warm load it races to N.
-    prog_key = _inst_progress_key(ticker)
-    cache.put(prog_key, {'loaded': 0, 'total': len(periods)}, _INST_PROGRESS_TTL)
+    # Emit the total up front (loaded 0) so the loader shows "0 of N" before the
+    # first heavy fetch; each iteration then yields one tick as its rows resolve.
+    yield {'progress': {'loaded': 0, 'total': len(periods)}}
 
     results = {}
+    failed_periods = []     # quarters whose holder fetch FAILED (not legit-empty)
     for i, period in enumerate(periods):
         y, q = period
         is_recent = i < _INST_RECENT_QUARTERS
@@ -941,12 +935,18 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
                 key, ttl = f'instholder:{ticker}:{y}Q{q}:{tag}', _INST_IMMUTABLE_TTL
         else:                                                # closed quarter → frozen
             key, ttl = f'instholder:{ticker}:{y}Q{q}', _INST_IMMUTABLE_TTL
-        rows = cache.get_or_fetch(
+        raw = cache.get_or_fetch(
             key, ttl,
             lambda y=y, q=q: _fmp_get('/institutional-ownership/extract-analytics/holder',
                                       symbol=ticker, year=y, quarter=q, page=0, limit=100,
                                       _retries=2))
-        rows = rows if isinstance(rows, list) else []
+        # `get_or_fetch` returns None ONLY when the producer (_fmp_get) failed —
+        # a timeout, non-200, or the per-minute budget gate. A legit-empty quarter
+        # (200 + []) comes back as [] and gets cached. So `raw is None` cleanly
+        # separates "fetch failed → show a gap" from "no holders filed that
+        # quarter" (which is normal for pre-coverage quarters, not a gap).
+        failed = raw is None
+        rows = raw if isinstance(raw, list) else []
 
         # Last-good fallback for the volatile RECENT quarters. Their probe-keyed
         # cache key rolls on every new/amended 13F filing (and can flap to the
@@ -964,10 +964,15 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
             if rows:
                 cache.put(last_key, rows, _INST_IMMUTABLE_TTL)
             else:
-                rows = cache.peek(last_key) or []
+                recovered = cache.peek(last_key) or []
+                if recovered:
+                    rows   = recovered
+                    failed = False      # served the stable last-good copy → no gap
 
         results[period] = rows
-        cache.put(prog_key, {'loaded': i + 1, 'total': len(periods)}, _INST_PROGRESS_TTL)
+        if failed:
+            failed_periods.append((y, q))
+        yield {'progress': {'loaded': i + 1, 'total': len(periods)}}
 
     _QEND = {1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31'}
     def _qlabel(y, q): return f'Q{q} {y}'
@@ -1052,13 +1057,36 @@ def _institutional_activity_fmp(ticker, num_quarters=20):
             })
         recent.sort(key=lambda r: abs(r.get('sharesChange') or 0), reverse=True)
 
-    return json_ok({
-        'ticker':             ticker,
-        'asOf':               quarters[-1]['date'] if quarters else '',
-        'quarters':           quarters,
-        'recentTransactions': recent,
-        'holders':            holders,
-    })
+    # Quarters whose holder fetch FAILED (vs. legitimately empty) — surfaced so
+    # the frontend can break the line into a visible gap and show a "data
+    # unavailable, reload" notice, instead of silently closing ranks. Oldest →
+    # newest, matching `quarters`. The date is the calendar quarter-end (we have
+    # no reported period-end for a quarter that never loaded), which places the
+    # gap at the right spot on the chart's time axis.
+    unavailable = [{'year': y, 'quarter': q, 'label': _qlabel(y, q),
+                    'date': _qdate(y, q, None)}
+                   for (y, q) in reversed(failed_periods)]
+
+    yield {'data': {
+        'ticker':              ticker,
+        'asOf':                quarters[-1]['date'] if quarters else '',
+        'quarters':            quarters,
+        'recentTransactions':  recent,
+        'holders':             holders,
+        'unavailableQuarters': unavailable,
+    }}
+
+
+def _institutional_activity_fmp(ticker, num_quarters=20):
+    """Non-streaming wrapper around `_institutional_activity_stream`: drains the
+    generator (ignoring the progress ticks) and returns the final payload as a
+    plain JSON Response. Kept so the data is reachable without the streaming
+    machinery (e.g. for any non-streaming caller)."""
+    payload = {}
+    for msg in _institutional_activity_stream(ticker, num_quarters):
+        if 'data' in msg:
+            payload = msg['data']
+    return json_ok(payload)
 
 
 # Statement data for a single reported period is immutable, so it's cached long;

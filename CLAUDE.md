@@ -69,14 +69,10 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     `clear_login_failures` — shared failed-login throttle
                    #     used by the /login route (brute-force defense). Like the
                    #     FMP gate it fails OPEN when Redis is absent.
-                   #   • Transient per-quarter load-progress counter for the
-                   #     View Activity cold-cache loading screen: written via
-                   #     `cache.put` inside `fmp._institutional_activity_fmp` (one
-                   #     tick per 13F quarter, key `instprog:<ticker>`, 5-min TTL)
-                   #     and read via `cache.peek` by `_institutional_activity_
-                   #     progress` (the `institutional-activity-progress` route).
-                   #     Ephemeral coordination, not data caching — no-ops without
-                   #     Redis (frontend falls back to a plain skeleton).
+                   # (The View Activity cold-load progress bar does NOT use this —
+                   # progress rides the response stream itself; see fmp.py
+                   # `_institutional_activity_stream` + the `/api/institutional-
+                   # activity-stream/<ticker>` route, so it needs no Redis.)
                    # The ONE deliberate exception to the "no shared cache" rule
                    # (see Things NOT to do #3), added for multi-worker / public
                    # scale. Degrades to no-op when `config.REDIS` is None, so

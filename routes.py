@@ -17,7 +17,7 @@ lets each handler be a one-arg(ticker) callable and keeps the route body
 to ~6 lines. Adding a new endpoint is a one-liner in _API_ROUTES.
 """
 import json, re, datetime, concurrent.futures
-from flask import Flask, request, redirect, Response, send_file, session
+from flask import Flask, request, redirect, Response, send_file, session, stream_with_context
 from functools import wraps
 
 from config import (
@@ -30,7 +30,7 @@ from fmp import (
     _fmp_to_finnhub_quote, _fmp_to_finnhub_profile, _fmp_to_finnhub_metrics,
     _fmp_to_finnhub_news,
     _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
-    _institutional_activity_fmp, _institutional_activity_progress,
+    _institutional_activity_fmp, _institutional_activity_stream,
     _fundamentals_fmp, _analyst_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
 )
@@ -212,6 +212,32 @@ def api(endpoint, ticker):
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
     return handler(ticker.upper())
+
+
+# ── Institutional Activity streaming loader ───────────────────
+# Streams the View Activity build as newline-delimited JSON: one
+# {"progress": {...}} line per 13F quarter as it resolves, then a final
+# {"data": {...}} line with the full payload. Lets the loading bar step
+# per-quarter on a cold cache load WITHOUT Redis (progress rides the response
+# stream), and accelerate on a warm load (every line arrives near-instantly).
+# Kept off the dispatcher because it returns a streaming Response, not a
+# one-shot JSON body.
+@app.route('/api/institutional-activity-stream/<ticker>')
+@requires_auth
+def api_institutional_activity_stream(ticker):
+    if not FMP_KEY:
+        return json_error(503,
+            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+
+    def gen():
+        for msg in _institutional_activity_stream(ticker.upper()):
+            yield json.dumps(msg) + '\n'
+
+    # text/plain + no-buffering hints keep proxies (and the dev server) flushing
+    # each line as it's produced rather than holding the whole response.
+    return Response(stream_with_context(gen()),
+                    mimetype='application/x-ndjson',
+                    headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
 
 
 # ── Analysis endpoints ────────────────────────────────────────
@@ -680,9 +706,6 @@ _API_ROUTES = {
     'analyst-activity': _analyst_activity_fmp,
     'institutional':    _institutional_fmp,
     'institutional-activity': _institutional_activity_fmp,
-    # Reads only the Redis progress counter (no FMP) — deliberately omitted from
-    # _API_FMP_REQUIRED so the loading screen still polls when FMP_KEY is set.
-    'institutional-activity-progress': _institutional_activity_progress,
     'candles':          _ep_candles,
     'earnings-history': _earnings_history,
     'fundamentals':     _fundamentals_fmp,

@@ -201,14 +201,6 @@
             animation: skel-shimmer 1.2s infinite;
         }
         @keyframes skel-shimmer { 100% { transform: translateX(100%); } }
-        /* Institutional Activity cold-load progress bar (indeterminate phase,
-           before the first per-quarter reading arrives). */
-        .ia-prog-indet { animation: ia-prog-indet 1.3s ease-in-out infinite; transform-origin: left center; }
-        @keyframes ia-prog-indet {
-            0%   { transform: scaleX(0.15); opacity: 0.55; }
-            50%  { transform: scaleX(0.55); opacity: 1; }
-            100% { transform: scaleX(0.15); opacity: 0.55; }
-        }
         .skel-line   { height: 12px; margin-bottom: 8px; }
         .skel-line:last-child { margin-bottom: 0; }
         .skel-title  { height: 16px; width: 38%; margin-bottom: 16px; }
@@ -1477,12 +1469,6 @@
         .ia-pos { color: #3fb950; }
         .ia-neg { color: #f85149; }
         /* Detail view: back link + ownership-history chart. */
-        .ia-back {
-            background: none; border: none; color: var(--blue);
-            font-size: 13px; font-weight: 600; cursor: pointer;
-            padding: 0; margin-bottom: 16px; display: inline-flex; align-items: center; gap: 6px;
-        }
-        .ia-back:hover { text-decoration: underline; }
         .ia-detail-name { font-size: 20px; font-weight: 700; color: var(--text); margin: 0 0 4px; }
         .ia-detail-sub  { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
         .ia-chart { width: 100%; height: 280px; }
@@ -2800,7 +2786,7 @@
 <!-- Full-screen institutional activity page -->
 <div id="institutionalPage">
     <div class="fp-topbar">
-        <button class="btn-ghost" onclick="hideInstitutionalActivity()">← Back</button>
+        <button class="btn-ghost" onclick="iaBack()">← Back</button>
         <div class="fp-title" id="iaTitle"></div>
     </div>
     <div class="fp-scroll-outer" id="iaScrollOuter">
@@ -8206,26 +8192,31 @@ function hideAnalystActivity() {
 let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔ list toggle
 let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
+let _iaViewingHolder = false;   // true while a single-holder detail is open (drives ← Back)
 
-// Loading banner shown above the skeleton while institutional history loads.
-// On a COLD cache build the backend reports per-quarter progress, so this fills
-// in "X of N quarters loaded"; before the first reading (or with no Redis) it
-// degrades to a generic indeterminate bar.
-function _iaProgressHTML(p) {
-    const total  = p && p.total  ? p.total  : 0;
-    const loaded = p && p.loaded != null ? p.loaded : 0;
-    const pct    = total ? Math.min(100, Math.round(loaded / total * 100)) : 0;
-    const label  = total
-        ? `Loading 13F history… <strong style="color:var(--text)">${loaded}</strong> of <strong style="color:var(--text)">${total}</strong> quarters`
-        : 'Loading institutional history…';
-    const barW   = total ? pct + '%' : '100%';
-    const barCls = total ? '' : ' ia-prog-indet';
+// Top-bar ← Back: from a holder detail, return to the holders list; from the
+// list itself, close the whole Institutional Activity page.
+function iaBack() {
+    if (_iaViewingHolder) renderInstitutionalActivityBack();
+    else                  hideInstitutionalActivity();
+}
+
+// Loading-banner shell shown above the skeleton while institutional history
+// loads. Always ONE smooth, continuous fill bar (updated imperatively so its
+// width-transition never resets). Only the bar's *motion* differs by load type
+// (see showInstitutionalActivity):
+//   • WARM load → eases/accelerates toward 99%, labelled "Loading Institutional
+//     History".
+//   • COLD load → the fill snaps to each quarter (chunk) boundary as it resolves
+//     — loaded/total — so the line follows the invisible chunks, gliding between
+//     them via the CSS transition. Labelled "Loading 13F history… X of N".
+function _iaProgressShell() {
     return `<div style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px;font-size:12px;color:var(--muted)">
-            <span>${label}</span>${total ? `<span>${pct}%</span>` : ''}
+            <span id="iaProgLabel">Loading Institutional History</span><span id="iaProgPct"></span>
         </div>
         <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden">
-            <div class="ia-prog-fill${barCls}" style="height:100%;width:${barW};background:var(--blue);border-radius:3px;transition:width 0.35s ease"></div>
+            <div id="iaProgFill" style="height:100%;width:0%;background:var(--blue);border-radius:3px;transition:width 0.4s ease"></div>
         </div>
     </div>`;
 }
@@ -8235,29 +8226,93 @@ async function showInstitutionalActivity(autoHolder = null) {
     const ticker = _chartTicker;
     _iaTicker = ticker;
     _iaData   = null;
+    _iaViewingHolder = false;   // fresh load always starts on the list view
     document.getElementById('iaTitle').textContent = `${ticker} — Institutional Activity`;
     document.getElementById('iaBody').innerHTML =
-        `<div id="iaProgress">${_iaProgressHTML(null)}</div>` + skeletonBody();
+        `<div id="iaProgress">${_iaProgressShell()}</div>` + skeletonBody();
     document.getElementById('institutionalPage').classList.add('active');
     document.body.style.overflow = 'hidden';
 
-    // Poll the backend's per-quarter load counter so a COLD cache load shows
-    // live progress instead of a static skeleton. Best-effort: failures and the
-    // no-Redis case (endpoint returns {}) just leave the generic banner in place.
-    const poll = async () => {
-        try {
-            const p = await fi(`/api/institutional-activity-progress/${ticker}`);
-            if (_iaTicker !== ticker) return;            // navigated away
-            const el = document.getElementById('iaProgress');
-            if (el && p && p.total) el.innerHTML = _iaProgressHTML(p);
-        } catch (_) { /* progress is cosmetic — ignore */ }
+    // ── Progress bar: one smooth bar, two motion modes ──
+    // Both modes drive the SAME continuous fill bar; only how the width is
+    // computed differs.
+    //   • WARM (pending): eased, forward-only trickle toward 99%, labelled
+    //     "Loading Institutional History" — exactly as before.
+    //   • COLD: once detected, the width snaps to the quarter (chunk) boundary
+    //     loaded/total as each quarter resolves — the line "follows the invisible
+    //     chunks", gliding between them via the CSS width-transition. Labelled
+    //     "Loading 13F history… X of N quarters".
+    let shown = 0;            // displayed % — monotonic across BOTH modes
+    let reading = null;       // latest {loaded, total}, or null (pre-first-tick)
+    let mode = 'pending';     // 'pending' = warm/undecided eased bar, 'chunks' = cold
+    const setFill = (pct) => {
+        const fill = document.getElementById('iaProgFill');
+        if (fill) fill.style.width = pct.toFixed(1) + '%';
     };
-    poll();
-    const pollTimer = setInterval(poll, 600);
+    const tick = () => {
+        if (mode === 'chunks') return;   // chunk mode is event-driven, not eased
+        const target = (reading && reading.total)
+            ? Math.min(99, (reading.loaded + 0.85) / reading.total * 99)
+            : 99;
+        if (target > shown) shown = Math.min(target, shown + Math.max(0.12, (target - shown) * 0.045));
+        setFill(shown);
+        const lbl = document.getElementById('iaProgLabel');
+        const pe  = document.getElementById('iaProgPct');
+        if (lbl) lbl.textContent = 'Loading Institutional History';
+        if (pe)  pe.textContent = Math.round(shown) + '%';
+    };
+    // Cold mode: park the fill exactly on the latest loaded chunk boundary
+    // (never backward), and show the per-quarter count in the label.
+    const updateChunks = () => {
+        const total  = (reading && reading.total) ? reading.total : 20;
+        const loaded = reading ? reading.loaded : 0;
+        shown = Math.max(shown, loaded / total * 100);
+        setFill(shown);
+        const lbl = document.getElementById('iaProgLabel');
+        const pe  = document.getElementById('iaProgPct');
+        if (lbl) lbl.innerHTML = `Loading 13F history… <strong style="color:var(--text)">${loaded}</strong> of <strong style="color:var(--text)">${total}</strong> quarters`;
+        if (pe)  pe.textContent = '';   // the count lives in the label now
+    };
+    tick();
+    const tickTimer = setInterval(tick, 130);   // smooth, forward-only motion
+
+    // Cold-load detector: if the stream hasn't delivered the payload within the
+    // grace window, switch the bar's motion to chunk-following for the rest of
+    // the load (the bar stays the same single smooth element).
+    const COLD_GRACE_MS = 600;
+    const decideTimer = setTimeout(() => {
+        if (mode !== 'pending') return;
+        mode = 'chunks';
+        clearInterval(tickTimer);
+        updateChunks();
+    }, COLD_GRACE_MS);
 
     try {
-        const data = await fi(`/api/institutional-activity/${ticker}`);
-        if (_iaTicker !== ticker) return;   // user navigated away mid-fetch
+        // Stream the build: newline-delimited JSON, one {progress} line per
+        // quarter as it resolves, then a final {data} line with the payload.
+        const res = await fetch(`/api/institutional-activity-stream/${ticker}`);
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        const reader  = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '', data = null;
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf('\n')) >= 0) {
+                const line = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!line) continue;
+                let msg; try { msg = JSON.parse(line); } catch { continue; }
+                if (msg.progress && msg.progress.total) {
+                    reading = msg.progress;
+                    if (mode === 'chunks') updateChunks();
+                } else if (msg.data) data = msg.data;
+            }
+        }
+        if (_iaTicker !== ticker) return;   // user navigated away mid-stream
+        if (!data) throw new Error('No data received');
         _iaData = data;
         document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(data);
         document.getElementById('iaScrollOuter').scrollTop = 0;
@@ -8272,7 +8327,8 @@ async function showInstitutionalActivity(autoHolder = null) {
         document.getElementById('iaBody').innerHTML =
             `<div class="fp-loading" style="color:#f85149">Failed to load institutional activity: ${escHtml(e.message)}</div>`;
     } finally {
-        clearInterval(pollTimer);
+        clearInterval(tickTimer);
+        clearTimeout(decideTimer);
     }
 }
 
@@ -8344,6 +8400,20 @@ function renderInstitutionalActivityPage(data) {
     const major    = holders.filter(h => h.isMajor);
 
     if (!holders.length) {
+        // Distinguish "genuinely no data" from "every quarter failed to load" —
+        // the latter is transient and worth a reload affordance.
+        const failedAll = data.unavailableQuarters || [];
+        if (failedAll.length) {
+            return `<div class="fp-section" style="border:1px solid #d2992240;background:#d299220d">
+                <div class="fp-section-title-row" style="align-items:center">
+                    <h3 class="fp-section-title" style="color:#d29922">⚠ Couldn't load institutional data</h3>
+                    <button class="btn-ghost" style="font-size:12px" onclick="_iaReload()">Reload</button>
+                </div>
+                <p style="font-size:13px;color:var(--muted);margin:6px 0 0">
+                    ${failedAll.length} quarter${failedAll.length > 1 ? 's' : ''} failed to load from the data provider — this is usually transient. Try reloading.
+                </p>
+            </div>`;
+        }
         return '<div class="fp-loading">No institutional ownership data available for this ticker.</div>';
     }
 
@@ -8389,7 +8459,30 @@ function renderInstitutionalActivityPage(data) {
         <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''}</span></div>
         <div id="ia-tx-section">${txBody}</div></div>`);
 
+    // ── Unavailable-quarters notice (quarters that failed to load from FMP) ──
+    // Pinned to the top so the user knows the history has a gap and can retry.
+    const unavailable = data.unavailableQuarters || [];
+    if (unavailable.length) {
+        const items = unavailable.map(q =>
+            `<li style="margin:3px 0"><strong style="color:var(--text)">${escHtml(q.label)}</strong> — data unavailable, <span onclick="_iaReload()" style="color:#58a6ff;cursor:pointer;text-decoration:underline">reload</span></li>`
+        ).join('');
+        sections.unshift(`<div class="fp-section" style="border:1px solid #d2992240;background:#d299220d">
+            <div class="fp-section-title-row" style="align-items:center">
+                <h3 class="fp-section-title" style="color:#d29922">⚠ Some quarters didn't load</h3>
+                <button class="btn-ghost" style="font-size:12px" onclick="_iaReload()">Reload all</button>
+            </div>
+            <ul style="margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--muted)">${items}</ul>
+        </div>`);
+    }
+
     return sections.join('');
+}
+
+// Re-run the institutional-activity load. Failed quarters are never cached
+// (only successes are), so this genuinely retries them against FMP — the user
+// sees the cold-load progress screen again and any recovered quarters fill in.
+function _iaReload() {
+    showInstitutionalActivity();
 }
 
 // Render a clickable holders table. Each row's onclick passes the holder's
@@ -8482,6 +8575,7 @@ function showHolderDetail(idx) {
     const h = (_iaData.holders || [])[idx];
     if (!h) return;
     if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    _iaViewingHolder = true;   // ← Back now returns to the holders list
 
     const hist = h.history || [];
     // Transaction history table, newest first.
@@ -8499,15 +8593,15 @@ function showHolderDetail(idx) {
     }).join('');
 
     const chartPoints = _iaOwnershipPoints(hist);
+    const valueCount  = chartPoints.filter(p => p.value != null).length;   // exclude whitespace gaps
 
     document.getElementById('iaBody').innerHTML = `
-        <button class="ia-back" onclick="renderInstitutionalActivityBack()">← All holders</button>
         <h2 class="ia-detail-name">${escHtml(h.name)}</h2>
         <div class="ia-detail-sub">Current ownership ${_iaPct(h.ownership)} · ${_iaShares(h.shares)} shares · ${_iaMoney(h.value)}${h.isMajor ? ' · Major holder' : ''}</div>
         <div class="fp-section fp-section--profile">
             <div class="fp-section-title-row"><h3 class="fp-section-title">Ownership % Over Time</h3></div>
-            ${chartPoints.length > 1 ? '<div class="ia-chart" id="iaChartContainer"></div>'
-                                     : '<div class="fp-section-empty">Not enough history to chart.</div>'}
+            ${valueCount > 1 ? '<div class="ia-chart" id="iaChartContainer"></div>'
+                             : '<div class="fp-section-empty">Not enough history to chart.</div>'}
         </div>
         <div class="fp-section fp-section--stats">
             <div class="fp-section-title-row"><h3 class="fp-section-title">Transaction History</h3></div>
@@ -8519,24 +8613,37 @@ function showHolderDetail(idx) {
         </div>`;
     document.getElementById('iaScrollOuter').scrollTop = 0;
 
-    if (chartPoints.length > 1) _iaRenderOwnershipChart(chartPoints);
+    if (valueCount > 1) _iaRenderOwnershipChart(chartPoints);
 }
 
 function renderInstitutionalActivityBack() {
     if (_iaChart) { _iaChart.remove(); _iaChart = null; }
     if (!_iaData) return;
+    _iaViewingHolder = false;   // back on the holders list
     document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(_iaData);
     document.getElementById('iaScrollOuter').scrollTop = 0;
 }
 
 // History rows → ascending, de-duplicated {time, value} ownership-% points.
+// Quarters that FAILED to load (data.unavailableQuarters) are injected as
+// lightweight-charts "whitespace" points (time only, no value) so the line
+// breaks into a visible gap there instead of connecting across the hole — but
+// only for gaps INTERIOR to this holder's own data range, so we don't imply the
+// holder had a position in a quarter where they simply weren't present.
 function _iaOwnershipPoints(hist) {
     const seen = new Set();
-    return (hist || [])
+    const pts = (hist || [])
         .filter(e => e.ownership != null && e.date)
         .map(e => ({ time: e.date, value: Number(e.ownership) }))
         .filter(p => { if (seen.has(p.time)) return false; seen.add(p.time); return true; })
         .sort((a, b) => (a.time < b.time ? -1 : 1));
+    if (pts.length < 2) return pts;
+    const first = pts[0].time, last = pts[pts.length - 1].time;
+    const gaps = (_iaData?.unavailableQuarters || [])
+        .map(q => q.date)
+        .filter(d => d && !seen.has(d) && d > first && d < last)   // interior gaps only
+        .map(d => ({ time: d }));                                  // whitespace → line break
+    return pts.concat(gaps).sort((a, b) => (a.time < b.time ? -1 : 1));
 }
 
 function _iaRenderOwnershipChart(points) {
