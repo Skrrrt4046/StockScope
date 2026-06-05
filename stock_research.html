@@ -2276,29 +2276,13 @@
         .gauge-bar-count { width: 22px; color: var(--muted); flex-shrink: 0; font-size: 11px; }
         @media (max-width: 820px) { .analyst-grid { grid-template-columns: 1fr; } }
 
-        /* ── Copy-on-hover (Top 10 Buys/Sells institution names) ── */
-        .copy-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
-        .copy-cell .name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-        .copy-btn {
-            opacity: 0;
-            transition: opacity 0.15s ease 0.55s;   /* 0.55s delay → only fades in after a "long enough" hover */
-            background: none;
-            border: 1px solid var(--border);
-            border-radius: 4px;
-            color: var(--muted);
-            font-size: 9px;
-            font-weight: 600;
-            letter-spacing: 0.05em;
-            text-transform: uppercase;
-            padding: 1px 6px;
-            cursor: pointer;
-            flex-shrink: 0;
-            font-family: inherit;
-            line-height: 1.4;
+        /* ── Clickable institution names (Top 10 Buys/Sells) ── */
+        .inst-name-link {
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            cursor: pointer; text-decoration: none; display: block;
+            transition: opacity 0.15s;
         }
-        .copy-cell:hover .copy-btn { opacity: 1; }
-        .copy-btn:hover { border-color: var(--blue); color: var(--blue); }
-        .copy-btn.copied { opacity: 1 !important; border-color: var(--green); color: var(--green); }
+        .inst-name-link:hover { opacity: 0.75; text-decoration: underline; }
 
         /* ── News ── */
         .news-note { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
@@ -7756,10 +7740,7 @@ function buildTopBuysSellsSection(buyRows, sellRows, asOfDate) {
             const truncName = name.length > 24 ? name.slice(0, 21) + '…' : name;
             return `<tr>
                 <td style="padding:5px 8px 5px 0;width:60%;max-width:0">
-                    <div class="copy-cell">
-                        <span class="name-text" style="font-size:11px;color:#58a6ff" title="${escHtml(name)}">${escHtml(truncName)}</span>
-                        <button class="copy-btn" data-name="${escHtml(name)}" onclick="copyInstName(this)">Copy</button>
-                    </div>
+                    <span class="inst-name-link" style="font-size:11px;color:#58a6ff" title="${escHtml(name)}" onclick="showInstitutionalActivityForHolder(${JSON.stringify(name)})">${escHtml(truncName)}</span>
                 </td>
                 <td style="font-size:11px;color:#6b7280;padding:5px 8px;text-align:right;white-space:nowrap">${pctClean}</td>
                 <td style="font-size:11px;color:${col};font-weight:600;padding:5px 0 5px 8px;text-align:right;white-space:nowrap">${display}</td>
@@ -8218,7 +8199,7 @@ let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔
 let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
 
-async function showInstitutionalActivity() {
+async function showInstitutionalActivity(autoHolder = null) {
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     _iaTicker = ticker;
@@ -8234,10 +8215,21 @@ async function showInstitutionalActivity() {
         _iaData = data;
         document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(data);
         document.getElementById('iaScrollOuter').scrollTop = 0;
+        if (autoHolder) {
+            const holders = data.holders || [];
+            const nameLower = autoHolder.toLowerCase();
+            let idx = holders.findIndex(h => h.name && h.name.toLowerCase() === nameLower);
+            if (idx < 0) idx = holders.findIndex(h => h.name && h.name.toLowerCase().includes(nameLower));
+            if (idx >= 0) showHolderDetail(idx);
+        }
     } catch (e) {
         document.getElementById('iaBody').innerHTML =
             `<div class="fp-loading" style="color:#f85149">Failed to load institutional activity: ${escHtml(e.message)}</div>`;
     }
+}
+
+function showInstitutionalActivityForHolder(name) {
+    showInstitutionalActivity(name);
 }
 
 function hideInstitutionalActivity() {
@@ -8329,26 +8321,8 @@ function renderInstitutionalActivityPage(data) {
     if (!recent.length) {
         txBody = '<div class="fp-section-empty">No recent transactions.</div>';
     } else {
-        const rows = recent.slice(0, 50).map(t => `<tr>
-            <td class="ap-date">${_apDate(t.date)}</td>
-            <td>${escHtml(t.name)}</td>
-            <td>${_iaTag(t.type)}</td>
-            <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
-            <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
-            <td class="ap-num">${_iaPct(t.ownership)}</td>
-            <td class="ap-num">${_iaMoney(t.value)}</td>
-        </tr>`).join('');
-        txBody = `<table class="ap-table ia-table"><thead><tr>
-            <th>Date</th><th>Institution</th><th>Action</th>
-            <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
-            <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
-        </tr></thead><tbody>${rows}</tbody></table>`;
+        txBody = _iaTxTable(recent, 10);
     }
-    sections.push(`<div class="fp-section fp-section--cashflow">
-        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Transactions</h3>
-        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''}</span></div>
-        ${txBody}</div>`);
-
     // ── Major holders (>5%) ──
     sections.push(`<div class="fp-section fp-section--stats">
         <div class="fp-section-title-row"><h3 class="fp-section-title">Major Holders (&gt;5%)</h3>
@@ -8359,7 +8333,13 @@ function renderInstitutionalActivityPage(data) {
     sections.push(`<div class="fp-section fp-section--balance">
         <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
         <span style="font-size:11px;color:var(--muted)">Click a holder for history</span></div>
-        ${_iaHoldersTable(holders.slice(0, 100), holders, 'No holders found.')}</div>`);
+        <div id="ia-holders-section">${_iaHoldersTableCollapsible(holders, 10)}</div></div>`);
+
+    // ── Recent transactions ──
+    sections.push(`<div class="fp-section fp-section--cashflow">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Transactions</h3>
+        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''}</span></div>
+        <div id="ia-tx-section">${txBody}</div></div>`);
 
     return sections.join('');
 }
@@ -8384,6 +8364,69 @@ function _iaHoldersTable(list, all, emptyMsg) {
         <th>Institution</th><th class="ap-num">Ownership</th><th class="ap-num">Shares</th>
         <th class="ap-num">Shares Δ</th><th class="ap-num">Value</th><th class="ap-num"></th>
     </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// Collapsible variant: shows `limit` rows initially with an expand button.
+function _iaHoldersTableCollapsible(holders, limit) {
+    if (!holders || !holders.length) return `<div class="fp-section-empty">No holders found.</div>`;
+    const visible = holders.slice(0, limit);
+    const table = _iaHoldersTable(visible, holders, 'No holders found.');
+    if (holders.length <= limit) return table;
+    return table + `<div style="text-align:center;margin-top:10px">
+        <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandHolders()">
+            Show all ${holders.length} holders
+        </button></div>`;
+}
+
+// Renders the transactions table with first `limit` rows and an expand button.
+function _iaTxTable(recent, limit) {
+    const slice = recent.slice(0, limit);
+    const rows = slice.map(t => `<tr>
+        <td class="ap-date">${_apDate(t.date)}</td>
+        <td>${escHtml(t.name)}</td>
+        <td>${_iaTag(t.type)}</td>
+        <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
+        <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
+        <td class="ap-num">${_iaPct(t.ownership)}</td>
+        <td class="ap-num">${_iaMoney(t.value)}</td>
+    </tr>`).join('');
+    const table = `<table class="ap-table ia-table"><thead><tr>
+        <th>Date</th><th>Institution</th><th>Action</th>
+        <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
+        <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+    if (recent.length <= limit) return table;
+    return table + `<div style="text-align:center;margin-top:10px">
+        <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandTx()">
+            Show all ${recent.length} transactions
+        </button></div>`;
+}
+
+function _iaExpandTx() {
+    if (!_iaData) return;
+    const recent = _iaData.recentTransactions || [];
+    const rows = recent.map(t => `<tr>
+        <td class="ap-date">${_apDate(t.date)}</td>
+        <td>${escHtml(t.name)}</td>
+        <td>${_iaTag(t.type)}</td>
+        <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
+        <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
+        <td class="ap-num">${_iaPct(t.ownership)}</td>
+        <td class="ap-num">${_iaMoney(t.value)}</td>
+    </tr>`).join('');
+    document.getElementById('ia-tx-section').innerHTML =
+        `<table class="ap-table ia-table"><thead><tr>
+            <th>Date</th><th>Institution</th><th>Action</th>
+            <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
+            <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
+        </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function _iaExpandHolders() {
+    if (!_iaData) return;
+    const holders = _iaData.holders || [];
+    document.getElementById('ia-holders-section').innerHTML =
+        _iaHoldersTable(holders, holders, 'No holders found.');
 }
 
 function showHolderDetail(idx) {
@@ -9654,30 +9697,6 @@ function escHtml(s) {
     return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-async function copyInstName(btn) {
-    const name = btn.dataset.name || '';
-    if (!name) return;
-    try {
-        await navigator.clipboard.writeText(name);
-    } catch (e) {
-        // Fallback for older browsers / non-secure contexts
-        const ta = document.createElement('textarea');
-        ta.value = name;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch {}
-        document.body.removeChild(ta);
-    }
-    const original = btn.textContent;
-    btn.textContent = 'Copied';
-    btn.classList.add('copied');
-    setTimeout(() => {
-        btn.textContent = original;
-        btn.classList.remove('copied');
-    }, 1200);
-}
 
 function renderMarkdown(text) {
     const sentimentColor = { '[+]': 'var(--green)', '[-]': 'var(--red)', '[~]': '#484f58' };

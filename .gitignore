@@ -24,3 +24,6 @@ stockscope.db-shm
 # Python bytecode
 __pycache__/
 *.pyc
+
+# StockScope Personal Notes
+notes.txt
