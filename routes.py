@@ -215,13 +215,25 @@ def api(endpoint, ticker):
 
 
 # ── Institutional Activity streaming loader ───────────────────
-# Streams the View Activity build as newline-delimited JSON: one
-# {"progress": {...}} line per 13F quarter as it resolves, then a final
-# {"data": {...}} line with the full payload. Lets the loading bar step
-# per-quarter on a cold cache load WITHOUT Redis (progress rides the response
-# stream), and accelerate on a warm load (every line arrives near-instantly).
+# Streams the View Activity build as Server-Sent Events: one `data:` frame
+# carrying {"progress": {...}} per 13F quarter as it resolves, then a final
+# frame with {"data": {...}}. Lets the loading bar step per-quarter on a cold
+# cache load WITHOUT Redis (progress rides the response stream), and accelerate
+# on a warm load (every frame arrives near-instantly).
+#
+# Why SSE + padding (not plain NDJSON): in production the app sits behind an
+# edge proxy (Railway) that BUFFERS small response chunks until a few KB have
+# accumulated — so tiny ~40-byte progress lines never flush until the large final
+# payload pushes the buffer over its threshold, and the bar appears frozen at
+# "0 of 20" until the very end. `text/event-stream` makes proxies treat the
+# response as unbuffered, `X-Accel-Buffering: no` disables nginx proxy buffering,
+# and the per-frame comment padding makes each frame independently exceed common
+# byte thresholds — so every progress tick is delivered immediately. (Locally,
+# via the dev server, none of this is needed; it just doesn't hurt.)
 # Kept off the dispatcher because it returns a streaming Response, not a
 # one-shot JSON body.
+_SSE_PAD = ':' + (' ' * 4096) + '\n'   # comment line — ignored by the EventSource parser
+
 @app.route('/api/institutional-activity-stream/<ticker>')
 @requires_auth
 def api_institutional_activity_stream(ticker):
@@ -231,13 +243,12 @@ def api_institutional_activity_stream(ticker):
 
     def gen():
         for msg in _institutional_activity_stream(ticker.upper()):
-            yield json.dumps(msg) + '\n'
+            yield _SSE_PAD + 'data: ' + json.dumps(msg) + '\n\n'
 
-    # text/plain + no-buffering hints keep proxies (and the dev server) flushing
-    # each line as it's produced rather than holding the whole response.
     return Response(stream_with_context(gen()),
-                    mimetype='application/x-ndjson',
-                    headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
+                    mimetype='text/event-stream',
+                    headers={'X-Accel-Buffering': 'no',
+                             'Cache-Control': 'no-cache'})
 
 
 # ── Analysis endpoints ────────────────────────────────────────

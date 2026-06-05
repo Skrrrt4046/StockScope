@@ -8288,8 +8288,10 @@ async function showInstitutionalActivity(autoHolder = null) {
     }, COLD_GRACE_MS);
 
     try {
-        // Stream the build: newline-delimited JSON, one {progress} line per
-        // quarter as it resolves, then a final {data} line with the payload.
+        // Stream the build as Server-Sent Events: each frame is a `data:` line
+        // carrying {progress} per quarter, then a final {data} frame with the
+        // payload. (SSE + per-frame padding keeps the prod edge proxy from
+        // buffering the progress ticks — see the backend route's comment.)
         const res = await fetch(`/api/institutional-activity-stream/${ticker}`);
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
         const reader  = res.body.getReader();
@@ -8301,10 +8303,12 @@ async function showInstitutionalActivity(autoHolder = null) {
             buf += decoder.decode(value, { stream: true });
             let nl;
             while ((nl = buf.indexOf('\n')) >= 0) {
-                const line = buf.slice(0, nl).trim();
+                const line = buf.slice(0, nl);
                 buf = buf.slice(nl + 1);
-                if (!line) continue;
-                let msg; try { msg = JSON.parse(line); } catch { continue; }
+                if (!line.startsWith('data:')) continue;   // skip ':' padding + blank lines
+                const payload = line.slice(5).trim();
+                if (!payload) continue;
+                let msg; try { msg = JSON.parse(payload); } catch { continue; }
                 if (msg.progress && msg.progress.total) {
                     reading = msg.progress;
                     if (mode === 'chunks') updateChunks();
