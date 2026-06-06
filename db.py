@@ -170,10 +170,24 @@ def init_db():
                 print(f'  [db] seeded bootstrap admin {config.ADMIN_EMAIL}')
             except ValueError:
                 pass   # lost a race with another worker — the admin now exists
-        elif not existing['is_admin']:
-            with ENGINE.begin() as conn:
-                conn.execute(update(USERS).where(USERS.c.id == existing['id'])
-                             .values(is_admin=True))
+        else:
+            # Keep the bootstrap admin synced to the env vars on every boot:
+            # ensure the admin flag is set, AND reset the password whenever it no
+            # longer matches ADMIN_PASSWORD. This makes ADMIN_PASSWORD the source
+            # of truth — change it on the host, redeploy, and the login password
+            # rotates. The verify_user check skips the write when nothing changed,
+            # so a normal restart costs no DB write and logs nothing.
+            updates = {}
+            if not existing['is_admin']:
+                updates['is_admin'] = True
+            if verify_user(config.ADMIN_EMAIL, config.ADMIN_PASSWORD) is None:
+                updates['password_hash'] = generate_password_hash(config.ADMIN_PASSWORD)
+            if updates:
+                with ENGINE.begin() as conn:
+                    conn.execute(update(USERS).where(USERS.c.id == existing['id'])
+                                 .values(**updates))
+                if 'password_hash' in updates:
+                    print('  [db] reset bootstrap admin password from ADMIN_PASSWORD')
     else:
         print('  [db] ADMIN_EMAIL/ADMIN_PASSWORD not set - no bootstrap admin '
               'seeded (invite-only signup will have no one to mint invites).')

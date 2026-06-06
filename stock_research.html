@@ -1453,10 +1453,12 @@
         }
         #institutionalPage.active { display: flex; }
         /* Holder rows that drill into a detail view. */
+        .ia-table { table-layout: fixed; }
         .ia-table tbody tr.ia-clickable { cursor: pointer; }
         .ia-table tbody tr.ia-clickable:hover td { background: rgba(88,166,255,0.10); }
         .ia-chevron { color: var(--muted); font-size: 12px; }
         .ia-clickable:hover .ia-chevron { color: var(--blue); }
+        .ia-table td.ia-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         /* Transaction-type tag (recent transactions + detail rows). */
         .ia-tag {
             display: inline-block; padding: 2px 8px; border-radius: 6px;
@@ -1492,6 +1494,9 @@
         }
         .ap-table td.ap-num { text-align: right; font-variant-numeric: tabular-nums; }
         .ap-table th.ap-num { text-align: right; }
+        .ap-table th.ia-sortable { cursor: pointer; user-select: none; }
+        .ap-table th.ia-sortable:hover { color: var(--text); }
+        .ia-sort-arrow { color: var(--blue); font-size: 9px; margin-left: 3px; }
         .ap-date { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
         .ap-grade {
             display: inline-block; padding: 2px 8px; border-radius: 6px;
@@ -8318,6 +8323,7 @@ async function showInstitutionalActivity(autoHolder = null) {
         if (_iaTicker !== ticker) return;   // user navigated away mid-stream
         if (!data) throw new Error('No data received');
         _iaData = data;
+        resetIaTableViews();
         document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(data);
         document.getElementById('iaScrollOuter').scrollTop = 0;
         if (autoHolder) {
@@ -8438,30 +8444,25 @@ function renderInstitutionalActivityPage(data) {
         <div class="fp-grid">${tiles}</div>
     </div>`);
 
-    // ── Recent transactions ──
-    let txBody;
-    if (!recent.length) {
-        txBody = '<div class="fp-section-empty">No recent transactions.</div>';
-    } else {
-        txBody = _iaTxTable(recent, 10);
-    }
     // ── Major holders (>5%) ──
     sections.push(`<div class="fp-section fp-section--stats">
         <div class="fp-section-title-row"><h3 class="fp-section-title">Major Holders (&gt;5%)</h3>
-        <span style="font-size:11px;color:var(--muted)">Click a holder for history</span></div>
-        ${_iaHoldersTable(major, holders, 'No holders own more than 5% of shares outstanding.')}</div>`);
+        <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span></div>
+        <div id="ia-major-section">${_iaMajorTableHTML()}</div></div>`);
 
     // ── All institutional holders ──
     sections.push(`<div class="fp-section fp-section--balance">
         <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
-        <span style="font-size:11px;color:var(--muted)">Click a holder for history</span></div>
-        <div id="ia-holders-section">${_iaHoldersTableCollapsible(holders, 10)}</div></div>`);
+        <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span></div>
+        ${_iaSearchInput('ia-holders-search', '_iaFilterHolders', 'Search institutions…', _iaHoldersView.q)}
+        <div id="ia-holders-section">${_iaHoldersTableHTML()}</div></div>`);
 
     // ── Recent transactions ──
     sections.push(`<div class="fp-section fp-section--cashflow">
         <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Transactions</h3>
-        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''}</span></div>
-        <div id="ia-tx-section">${txBody}</div></div>`);
+        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''} · click a column to sort</span></div>
+        ${_iaSearchInput('ia-tx-search', '_iaFilterTx', 'Search institutions…', _iaTxView.q)}
+        <div id="ia-tx-section">${_iaTxTableHTML()}</div></div>`);
 
     // ── Unavailable-quarters notice (quarters that failed to load from FMP) ──
     // Pinned to the top so the user knows the history has a gap and can retry.
@@ -8489,89 +8490,215 @@ function _iaReload() {
     showInstitutionalActivity();
 }
 
-// Render a clickable holders table. Each row's onclick passes the holder's
-// index in the canonical `all` array (= _iaData.holders) — index avoids any
-// quoting issues an inlined name/CIK could introduce.
+// Render a clickable holders table (non-sortable). Used for the Major Holders
+// (>5%) panel. Each row's onclick passes the holder's index in the canonical
+// `all` array (= _iaData.holders) — index avoids any quoting issues an inlined
+// name/CIK could introduce.
 function _iaHoldersTable(list, all, emptyMsg) {
     if (!list || !list.length) return `<div class="fp-section-empty">${emptyMsg}</div>`;
-    const rows = list.map(h => {
-        const idx = all.indexOf(h);
-        return `<tr class="ia-clickable" onclick="showHolderDetail(${idx})">
-            <td>${escHtml(h.name)}</td>
-            <td class="ap-num">${_iaPct(h.ownership)}</td>
-            <td class="ap-num">${_iaShares(h.shares)}</td>
-            <td class="ap-num">${_iaSignedShares(h.sharesChange)}</td>
-            <td class="ap-num">${_iaMoney(h.value)}</td>
-            <td class="ap-num ia-chevron">›</td>
-        </tr>`;
-    }).join('');
+    const rows = list.map(h => _iaHolderRow(h, all)).join('');
     return `<table class="ap-table ia-table"><thead><tr>
         <th>Institution</th><th class="ap-num">Ownership</th><th class="ap-num">Shares</th>
         <th class="ap-num">Shares Δ</th><th class="ap-num">Value</th><th class="ap-num"></th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-// Collapsible variant: shows `limit` rows initially with an expand button.
-function _iaHoldersTableCollapsible(holders, limit) {
-    if (!holders || !holders.length) return `<div class="fp-section-empty">No holders found.</div>`;
-    const visible = holders.slice(0, limit);
-    const table = _iaHoldersTable(visible, holders, 'No holders found.');
-    if (holders.length <= limit) return table;
-    return table + `<div style="text-align:center;margin-top:10px">
+function _iaHolderRow(h, all) {
+    const idx = all.indexOf(h);
+    return `<tr class="ia-clickable" onclick="showHolderDetail(${idx})">
+        <td class="ia-name" title="${escHtml(h.name)}">${escHtml(h.name)}</td>
+        <td class="ap-num">${_iaPct(h.ownership)}</td>
+        <td class="ap-num">${_iaShares(h.shares)}</td>
+        <td class="ap-num">${_iaSignedShares(h.sharesChange)}</td>
+        <td class="ap-num">${_iaMoney(h.value)}</td>
+        <td class="ap-num ia-chevron">›</td>
+    </tr>`;
+}
+
+function _iaTxRow(t) {
+    return `<tr>
+        <td class="ap-date">${_apDate(t.date)}</td>
+        <td class="ia-name" title="${escHtml(t.name)}">${escHtml(t.name)}</td>
+        <td>${_iaTag(t.type)}</td>
+        <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
+        <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
+        <td class="ap-num">${_iaPct(t.ownership)}</td>
+        <td class="ap-num">${_iaMoney(t.value)}</td>
+    </tr>`;
+}
+
+// ── Search + sort state for the All Holders and Recent Transactions tables ──
+// Reset by resetIaTableViews() each time fresh data loads (see the stream
+// handler). dir: +1 ascending, -1 descending. expanded survives until reload.
+const _IA_HOLDER_COLS = [
+    { key: 'name',         label: 'Institution', num: false, sortable: false },
+    { key: 'ownership',    label: 'Ownership',   num: true  },
+    { key: 'shares',       label: 'Shares',      num: true  },
+    { key: 'sharesChange', label: 'Shares Δ',    num: true  },
+    { key: 'value',        label: 'Value',       num: true  },
+];
+const _IA_TX_COLS = [
+    { key: 'date',         label: 'Date',        num: false },
+    { key: 'name',         label: 'Institution', num: false, sortable: false },
+    { key: 'type',         label: 'Action',      num: false },
+    { key: 'sharesChange', label: 'Shares Δ',    num: true  },
+    { key: 'changePct',    label: '% Δ',         num: true  },
+    { key: 'ownership',    label: 'Ownership',   num: true  },
+    { key: 'value',        label: 'Value',       num: true  },
+];
+const _IA_TEXT_KEYS = { name: 1, type: 1, date: 1 };
+let _iaHoldersView = { q: '', sortKey: null, sortDir: -1, expanded: false };
+let _iaTxView      = { q: '', sortKey: null, sortDir: -1, expanded: false };
+let _iaMajorView   = { q: '', sortKey: null, sortDir: -1, expanded: false };
+
+function resetIaTableViews() {
+    _iaHoldersView = { q: '', sortKey: null, sortDir: -1, expanded: false };
+    _iaTxView      = { q: '', sortKey: null, sortDir: -1, expanded: false };
+    _iaMajorView   = { q: '', sortKey: null, sortDir: -1, expanded: false };
+}
+
+// Shared search-box markup (value preserved across re-renders).
+function _iaSearchInput(id, fn, placeholder, value) {
+    return `<input id="${id}" type="text" placeholder="${placeholder}" autocomplete="off" spellcheck="false"
+        value="${escHtml(value || '')}" oninput="${fn}(this.value)"
+        style="width:100%;box-sizing:border-box;margin:0 0 10px;padding:7px 10px;font-size:13px;
+               background:var(--panel,#0d1117);color:var(--text);border:1px solid var(--border,#30363d);
+               border-radius:6px;outline:none">`;
+}
+
+// Sortable <thead> row for the given column config + view state. Columns flagged
+// `sortable: false` (Institution) render as plain, non-clickable headers.
+function _iaSortHead(cols, view, sortFn, trailingBlank) {
+    const ths = cols.map(c => {
+        if (c.sortable === false) {
+            return `<th class="${c.num ? 'ap-num' : ''}">${escHtml(c.label)}</th>`;
+        }
+        const active = view.sortKey === c.key;
+        const arrow  = active ? `<span class="ia-sort-arrow">${view.sortDir > 0 ? '▲' : '▼'}</span>` : '';
+        return `<th class="ia-sortable${c.num ? ' ap-num' : ''}" onclick="${sortFn}('${c.key}')">${escHtml(c.label)}${arrow}</th>`;
+    }).join('');
+    return `<tr>${ths}${trailingBlank ? '<th class="ap-num"></th>' : ''}</tr>`;
+}
+
+// Apply search + sort to a row set, returning a new (non-mutating) array.
+function _iaApplyView(rows, view) {
+    let out = rows;
+    const q = view.q.trim().toLowerCase();
+    if (q) out = out.filter(r => (r.name || '').toLowerCase().includes(q));
+    if (view.sortKey) {
+        const key = view.sortKey, dir = view.sortDir, text = _IA_TEXT_KEYS[key];
+        out = out.slice().sort((a, b) => {
+            if (text) {
+                const va = (a[key] || '').toString().toLowerCase();
+                const vb = (b[key] || '').toString().toLowerCase();
+                return va < vb ? -dir : va > vb ? dir : 0;
+            }
+            return ((a[key] || 0) - (b[key] || 0)) * dir;
+        });
+    }
+    return out;
+}
+
+// Three-state sort cycle for a column. 1st click: default direction (text asc,
+// numeric desc). 2nd click: reversed. 3rd click: clear the sort, restoring the
+// original (unsorted) row order.
+function _iaToggleSort(view, key) {
+    const defaultDir = _IA_TEXT_KEYS[key] ? 1 : -1;
+    if (view.sortKey !== key) {
+        view.sortKey = key; view.sortDir = defaultDir;       // 1st click
+    } else if (view.sortDir === defaultDir) {
+        view.sortDir = -defaultDir;                          // 2nd click: reverse
+    } else {
+        view.sortKey = null; view.sortDir = defaultDir;      // 3rd click: reset
+    }
+}
+function _iaSortHolders(key) { _iaToggleSort(_iaHoldersView, key); _iaRenderHolders(); }
+function _iaSortTx(key)      { _iaToggleSort(_iaTxView, key);      _iaRenderTx(); }
+function _iaSortMajor(key)   { _iaToggleSort(_iaMajorView, key);   _iaRenderMajor(); }
+function _iaFilterHolders(q) { _iaHoldersView.q = q || ''; _iaRenderHolders(); }
+function _iaFilterTx(q)      { _iaTxView.q = q || '';      _iaRenderTx(); }
+function _iaExpandHolders()  { _iaHoldersView.expanded = true;  _iaRenderHolders(); }
+function _iaCollapseHolders(){ _iaHoldersView.expanded = false; _iaRenderHolders(); }
+function _iaExpandTx()       { _iaTxView.expanded = true;       _iaRenderTx(); }
+function _iaCollapseTx()     { _iaTxView.expanded = false;      _iaRenderTx(); }
+
+// Build the Major Holders (>5%) table HTML from current data + view.
+function _iaMajorTableHTML() {
+    const all    = (_iaData && _iaData.holders) || [];
+    const major  = all.filter(h => h.isMajor);
+    const view   = _iaMajorView;
+    const list   = _iaApplyView(major, view);
+    if (!list.length) return `<div class="fp-section-empty">No holders own more than 5% of shares outstanding.</div>`;
+    const head = _iaSortHead(_IA_HOLDER_COLS, view, '_iaSortMajor', true);
+    const rows = list.map(h => _iaHolderRow(h, all)).join('');
+    const cg = `<colgroup><col style="width:36%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:15%"><col style="width:3%"></colgroup>`;
+    return `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
+}
+
+function _iaRenderMajor() {
+    const el = document.getElementById('ia-major-section');
+    if (el) el.innerHTML = _iaMajorTableHTML();
+}
+
+// Build the All Institutional Holders table HTML from current data + view.
+// Collapses to 10 rows by default; a search query or "Show all" reveals the
+// rest. Sorting respects the collapse (top-N of the sorted order).
+function _iaHoldersTableHTML() {
+    const all = (_iaData && _iaData.holders) || [];
+    const view = _iaHoldersView;
+    const list = _iaApplyView(all, view);
+    if (!list.length) {
+        return view.q.trim()
+            ? `<div class="fp-section-empty">No institutions match “${escHtml(view.q.trim())}”.</div>`
+            : '<div class="fp-section-empty">No holders found.</div>';
+    }
+    const collapsed = !view.q.trim() && !view.expanded && list.length > 10;
+    const shown = collapsed ? list.slice(0, 10) : list;
+    const head  = _iaSortHead(_IA_HOLDER_COLS, view, '_iaSortHolders', true);
+    const rows  = shown.map(h => _iaHolderRow(h, all)).join('');
+    const cg = `<colgroup><col style="width:36%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:15%"><col style="width:3%"></colgroup>`;
+    let html = `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
+    if (collapsed) html += `<div style="text-align:center;margin-top:10px">
         <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandHolders()">
-            Show all ${holders.length} holders
-        </button></div>`;
+            Show all ${list.length} holders</button></div>`;
+    else if (!view.q.trim() && view.expanded && list.length > 10) html += `<div style="text-align:center;margin-top:10px">
+        <button class="btn-ghost" style="font-size:12px" onclick="_iaCollapseHolders()">
+            Show less</button></div>`;
+    return html;
 }
 
-// Renders the transactions table with first `limit` rows and an expand button.
-function _iaTxTable(recent, limit) {
-    const slice = recent.slice(0, limit);
-    const rows = slice.map(t => `<tr>
-        <td class="ap-date">${_apDate(t.date)}</td>
-        <td>${escHtml(t.name)}</td>
-        <td>${_iaTag(t.type)}</td>
-        <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
-        <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
-        <td class="ap-num">${_iaPct(t.ownership)}</td>
-        <td class="ap-num">${_iaMoney(t.value)}</td>
-    </tr>`).join('');
-    const table = `<table class="ap-table ia-table"><thead><tr>
-        <th>Date</th><th>Institution</th><th>Action</th>
-        <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
-        <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
-    </tr></thead><tbody>${rows}</tbody></table>`;
-    if (recent.length <= limit) return table;
-    return table + `<div style="text-align:center;margin-top:10px">
+// Build the Recent Transactions table HTML from current data + view.
+function _iaTxTableHTML() {
+    const all = (_iaData && _iaData.recentTransactions) || [];
+    const view = _iaTxView;
+    const list = _iaApplyView(all, view);
+    if (!list.length) {
+        return view.q.trim()
+            ? `<div class="fp-section-empty">No transactions match “${escHtml(view.q.trim())}”.</div>`
+            : '<div class="fp-section-empty">No recent transactions.</div>';
+    }
+    const collapsed = !view.q.trim() && !view.expanded && list.length > 10;
+    const shown = collapsed ? list.slice(0, 10) : list;
+    const head  = _iaSortHead(_IA_TX_COLS, view, '_iaSortTx', false);
+    const rows  = shown.map(_iaTxRow).join('');
+    const cg = `<colgroup><col style="width:10%"><col style="width:28%"><col style="width:9%"><col style="width:13%"><col style="width:10%"><col style="width:14%"><col style="width:16%"></colgroup>`;
+    let html = `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
+    if (collapsed) html += `<div style="text-align:center;margin-top:10px">
         <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandTx()">
-            Show all ${recent.length} transactions
-        </button></div>`;
+            Show all ${list.length} transactions</button></div>`;
+    else if (!view.q.trim() && view.expanded && list.length > 10) html += `<div style="text-align:center;margin-top:10px">
+        <button class="btn-ghost" style="font-size:12px" onclick="_iaCollapseTx()">
+            Show less</button></div>`;
+    return html;
 }
 
-function _iaExpandTx() {
-    if (!_iaData) return;
-    const recent = _iaData.recentTransactions || [];
-    const rows = recent.map(t => `<tr>
-        <td class="ap-date">${_apDate(t.date)}</td>
-        <td>${escHtml(t.name)}</td>
-        <td>${_iaTag(t.type)}</td>
-        <td class="ap-num">${_iaSignedShares(t.sharesChange)}</td>
-        <td class="ap-num">${_iaSignedPct(t.changePct)}</td>
-        <td class="ap-num">${_iaPct(t.ownership)}</td>
-        <td class="ap-num">${_iaMoney(t.value)}</td>
-    </tr>`).join('');
-    document.getElementById('ia-tx-section').innerHTML =
-        `<table class="ap-table ia-table"><thead><tr>
-            <th>Date</th><th>Institution</th><th>Action</th>
-            <th class="ap-num">Shares Δ</th><th class="ap-num">% Δ</th>
-            <th class="ap-num">Ownership</th><th class="ap-num">Value</th>
-        </tr></thead><tbody>${rows}</tbody></table>`;
+function _iaRenderHolders() {
+    const el = document.getElementById('ia-holders-section');
+    if (el) el.innerHTML = _iaHoldersTableHTML();
 }
-
-function _iaExpandHolders() {
-    if (!_iaData) return;
-    const holders = _iaData.holders || [];
-    document.getElementById('ia-holders-section').innerHTML =
-        _iaHoldersTable(holders, holders, 'No holders found.');
+function _iaRenderTx() {
+    const el = document.getElementById('ia-tx-section');
+    if (el) el.innerHTML = _iaTxTableHTML();
 }
 
 function showHolderDetail(idx) {
