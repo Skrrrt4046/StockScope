@@ -8197,7 +8197,19 @@ function hideAnalystActivity() {
 let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔ list toggle
 let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
+let _iaSharesChart  = null;   // lightweight-charts histogram: total inst. shares per quarter (main page)
+let _iaPutCallChart = null;   // lightweight-charts histogram: puts (green, +) and calls (red, -) per quarter
 let _iaViewingHolder = false;   // true while a single-holder detail is open (drives ← Back)
+
+// Tear down both institutional-activity charts (the main-page quarterly-shares
+// histogram and the per-holder ownership chart). Called wherever the page DOM is
+// rebuilt or closed, so lightweight-charts instances + their ResizeObservers
+// don't leak across re-renders.
+function _iaDestroyCharts() {
+    if (_iaChart)        { _iaChart.remove();        _iaChart = null; }
+    if (_iaSharesChart)  { _iaSharesChart.remove();  _iaSharesChart = null; }
+    if (_iaPutCallChart) { _iaPutCallChart.remove(); _iaPutCallChart = null; }
+}
 
 // Top-bar ← Back: from a holder detail, return to the holders list; from the
 // list itself, close the whole Institutional Activity page.
@@ -8324,7 +8336,10 @@ async function showInstitutionalActivity(autoHolder = null) {
         if (!data) throw new Error('No data received');
         _iaData = data;
         resetIaTableViews();
+        _iaDestroyCharts();
         document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(data);
+        _iaRenderSharesChart();
+        _iaRenderPutCallChart();
         document.getElementById('iaScrollOuter').scrollTop = 0;
         if (autoHolder) {
             const holders = data.holders || [];
@@ -8347,7 +8362,7 @@ function showInstitutionalActivityForHolder(name) {
 }
 
 function hideInstitutionalActivity() {
-    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    _iaDestroyCharts();
     document.getElementById('institutionalPage').classList.remove('active');
     document.body.style.overflow = '';
 }
@@ -8433,16 +8448,42 @@ function renderInstitutionalActivityPage(data) {
         `<div class="fp-stat"><div class="fp-stat-label">${label}</div><div class="fp-stat-value">${val}</div></div>`;
 
     // ── Overview tiles ──
+    const totalShares  = data.totalShares  != null ? _iaShares(data.totalShares) : '—';
+    const putCallRatio = data.putCallRatio != null ? Number(data.putCallRatio).toFixed(2) : '—';
     const tiles = [
         stat('Latest Quarter', asOf),
         stat('Major Holders (&gt;5%)', major.length),
         stat('Institutions Tracked', holders.length),
         stat('Transactions', recent.length),
+        stat('Total Shares Held', totalShares),
+        stat('Put / Call Ratio', putCallRatio),
     ].join('');
     sections.push(`<div class="fp-section fp-section--profile">
         <div class="fp-section-title-row"><h3 class="fp-section-title">Overview</h3></div>
         <div class="fp-grid">${tiles}</div>
     </div>`);
+
+    // ── Total institutional shares held per quarter (bar chart) ──
+    const sharePoints = _iaQuarterlySharePoints();
+    if (sharePoints.filter(p => p.value > 0).length > 1) {
+        sections.push(`<div class="fp-section fp-section--profile">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Total Institutional Shares Held</h3>
+            <span style="font-size:11px;color:var(--muted)">Per quarter · last ${sharePoints.length} quarters</span></div>
+            <div class="ia-chart" id="iaSharesChart"></div></div>`);
+    }
+
+    // ── Historical Put/Call ratio ──
+    const putCallPoints = _iaQuarterlyPutCallPoints();
+    const hasPutCallData = putCallPoints.some(p => p.puts > 0 || p.calls > 0);
+    if (hasPutCallData) {
+        sections.push(`<div class="fp-section fp-section--profile">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Historical Put / Call Ratio</h3>
+            <span style="font-size:11px;color:var(--muted)">
+                <span style="color:#3fb950">▮</span> Puts &nbsp;
+                <span style="color:#f85149">▮</span> Calls (below axis) · last ${putCallPoints.length} quarters
+            </span></div>
+            <div class="ia-chart" id="iaPutCallChart"></div></div>`);
+    }
 
     // ── Major holders (>5%) ──
     sections.push(`<div class="fp-section fp-section--stats">
@@ -8705,7 +8746,7 @@ function showHolderDetail(idx) {
     if (!_iaData) return;
     const h = (_iaData.holders || [])[idx];
     if (!h) return;
-    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    _iaDestroyCharts();
     _iaViewingHolder = true;   // ← Back now returns to the holders list
 
     const hist = h.history || [];
@@ -8723,14 +8764,14 @@ function showHolderDetail(idx) {
         </tr>`;
     }).join('');
 
-    const chartPoints = _iaOwnershipPoints(hist);
-    const valueCount  = chartPoints.filter(p => p.value != null).length;   // exclude whitespace gaps
+    const chartPoints = _iaSharesPoints(hist);
+    const valueCount  = chartPoints.filter(p => p.value > 0).length;
 
     document.getElementById('iaBody').innerHTML = `
         <h2 class="ia-detail-name">${escHtml(h.name)}</h2>
         <div class="ia-detail-sub">Current ownership ${_iaPct(h.ownership)} · ${_iaShares(h.shares)} shares · ${_iaMoney(h.value)}${h.isMajor ? ' · Major holder' : ''}</div>
         <div class="fp-section fp-section--profile">
-            <div class="fp-section-title-row"><h3 class="fp-section-title">Ownership % Over Time</h3></div>
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Ownership Over Time</h3></div>
             ${valueCount > 1 ? '<div class="ia-chart" id="iaChartContainer"></div>'
                              : '<div class="fp-section-empty">Not enough history to chart.</div>'}
         </div>
@@ -8748,10 +8789,12 @@ function showHolderDetail(idx) {
 }
 
 function renderInstitutionalActivityBack() {
-    if (_iaChart) { _iaChart.remove(); _iaChart = null; }
+    _iaDestroyCharts();
     if (!_iaData) return;
     _iaViewingHolder = false;   // back on the holders list
     document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(_iaData);
+    _iaRenderSharesChart();
+    _iaRenderPutCallChart();
     document.getElementById('iaScrollOuter').scrollTop = 0;
 }
 
@@ -8761,20 +8804,186 @@ function renderInstitutionalActivityBack() {
 // breaks into a visible gap there instead of connecting across the hole — but
 // only for gaps INTERIOR to this holder's own data range, so we don't imply the
 // holder had a position in a quarter where they simply weren't present.
-function _iaOwnershipPoints(hist) {
+// Per-holder shares-held history: ascending [{time, value, label}] where value
+// is the share count for that quarter. Gaps (unavailable quarters interior to
+// the holder's data range) are included with value 0 so the bar chart simply
+// shows a zero-height bar there rather than silently skipping the period.
+function _iaSharesPoints(hist) {
     const seen = new Set();
     const pts = (hist || [])
-        .filter(e => e.ownership != null && e.date)
-        .map(e => ({ time: e.date, value: Number(e.ownership) }))
+        .filter(e => e.shares != null && e.date)
+        .map(e => ({ time: e.date, value: Number(e.shares), label: e.period || e.date }))
         .filter(p => { if (seen.has(p.time)) return false; seen.add(p.time); return true; })
         .sort((a, b) => (a.time < b.time ? -1 : 1));
-    if (pts.length < 2) return pts;
-    const first = pts[0].time, last = pts[pts.length - 1].time;
-    const gaps = (_iaData?.unavailableQuarters || [])
-        .map(q => q.date)
-        .filter(d => d && !seen.has(d) && d > first && d < last)   // interior gaps only
-        .map(d => ({ time: d }));                                  // whitespace → line break
-    return pts.concat(gaps).sort((a, b) => (a.time < b.time ? -1 : 1));
+    return pts;
+}
+
+// Total institutional shares held per quarter = sum of every holder's share
+// count that quarter. Built from the already-loaded pivoted history (no extra
+// fetch). Returns ascending [{time:'YYYY-MM-DD', value, label}] aligned to the
+// data.quarters axis (up to 40 quarters).
+function _iaQuarterlySharePoints() {
+    const data = _iaData || {};
+    const quarters = data.quarters || [];
+    const holders  = data.holders  || [];
+    if (!quarters.length) return [];
+    const totals = {};   // quarter label → summed shares
+    for (const h of holders) {
+        for (const e of (h.history || [])) {
+            if (!e || e.shares == null) continue;
+            totals[e.period] = (totals[e.period] || 0) + Number(e.shares);
+        }
+    }
+    return quarters
+        .map(q => ({ time: q.date, value: totals[q.label] || 0, label: q.label }))
+        .filter(p => p.time);
+}
+
+// Main-page histogram of total institutional shares held per quarter. Mirrors
+// _iaRenderOwnershipChart's setup (createBaseChart + fixed, non-interactive
+// scales) but uses a histogram series. Called after the page HTML is inserted.
+function _iaRenderSharesChart() {
+    const container = document.getElementById('iaSharesChart');
+    if (!container) return;
+    const points = _iaQuarterlySharePoints().filter(p => p.value > 0);
+    if (points.length < 2) return;
+    const chart = createBaseChart(container, {
+        rightPriceScale: { autoScale: true },
+        timeScale:   { fixLeftEdge: true, fixRightEdge: true, timeVisible: false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+        handleScale:  { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    });
+    _iaSharesChart = chart;
+    new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
+
+    const series = chart.addHistogramSeries({
+        color:       '#58a6ff',
+        priceFormat: { type: 'custom', formatter: v => _iaShares(v) },
+    });
+    const barData = points.map(p => ({ time: p.time, value: p.value, label: p.label }));
+    series.setData(barData);
+    chart.timeScale().fitContent();
+
+    // Build a time → point lookup so the hover handler can resolve the label
+    // and formatted share count from the crosshair position.
+    const pointByTime = {};
+    for (const p of points) pointByTime[p.time] = p;
+
+    // Floating tooltip — same pattern as the earnings chart tooltip.
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = [
+        'position:absolute', 'z-index:20', 'pointer-events:none',
+        'background:#161b22', 'border:1px solid #30363d', 'border-radius:8px',
+        'padding:10px 14px', 'font-size:12px', 'color:#e6edf3',
+        'line-height:1.6', 'display:none', 'min-width:160px',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+    ].join(';');
+    container.appendChild(tooltip);
+
+    chart.subscribeCrosshairMove(param => {
+        const p = param.time && pointByTime[param.time];
+        if (!p || !param.point) { tooltip.style.display = 'none'; return; }
+        tooltip.innerHTML =
+            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(p.label)}</div>` +
+            `<div>Shares held: <span style="font-weight:600">${_iaShares(p.value)}</span></div>`;
+        const cw = container.clientWidth, ch = container.clientHeight;
+        const x  = param.point.x, y = param.point.y;
+        const tw = 185, th = 62;
+        const left = (x + tw + 12 < cw) ? (x + 12) : (x - tw - 8);
+        const top  = (y + th + 12 < ch) ? (y + 12) : (y - th - 8);
+        tooltip.style.left    = Math.max(0, left) + 'px';
+        tooltip.style.top     = Math.max(0, top)  + 'px';
+        tooltip.style.display = 'block';
+    });
+}
+
+// Quarterly put/call data extracted from data.quarters (totalPuts / totalCalls
+// per quarter, both numbers from FMP's symbol-positions-summary). Returns
+// ascending [{time, puts, calls, label}] for the Historical Put/Call chart.
+function _iaQuarterlyPutCallPoints() {
+    const quarters = (_iaData && _iaData.quarters) || [];
+    return quarters
+        .filter(q => q.date && (q.totalPuts != null || q.totalCalls != null))
+        .map(q => ({
+            time:  q.date,
+            label: q.label,
+            puts:  Number(q.totalPuts  || 0),
+            calls: Number(q.totalCalls || 0),
+        }));
+}
+
+// Historical Put/Call ratio chart. Two histogram series on the same chart:
+//   • Green bars (+) above the zero line = total put contracts that quarter
+//   • Red bars  (-) below the zero line  = total call contracts (negated)
+// A zero-line baseline and a floating tooltip complete the picture.
+function _iaRenderPutCallChart() {
+    const container = document.getElementById('iaPutCallChart');
+    if (!container) return;
+    const points = _iaQuarterlyPutCallPoints().filter(p => p.puts > 0 || p.calls > 0);
+    if (points.length < 2) return;
+
+    const chart = createBaseChart(container, {
+        rightPriceScale: { autoScale: true },
+        timeScale:   { fixLeftEdge: true, fixRightEdge: true, timeVisible: false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+        handleScale:  { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    });
+    _iaPutCallChart = chart;
+    new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
+
+    const fmt = v => _iaShares(Math.abs(v));
+
+    // Puts — green bars above the axis.
+    const putSeries = chart.addHistogramSeries({
+        color:       '#3fb950',
+        base:        0,
+        priceFormat: { type: 'custom', formatter: fmt },
+    });
+    putSeries.setData(points.map(p => ({ time: p.time, value: p.puts })));
+
+    // Calls — red bars below the axis (negated so they hang down).
+    const callSeries = chart.addHistogramSeries({
+        color:       '#f85149',
+        base:        0,
+        priceFormat: { type: 'custom', formatter: fmt },
+    });
+    callSeries.setData(points.map(p => ({ time: p.time, value: -p.calls })));
+
+    chart.timeScale().fitContent();
+
+    // Lookup by time for the tooltip.
+    const pointByTime = {};
+    for (const p of points) pointByTime[p.time] = p;
+
+    // Floating tooltip.
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = [
+        'position:absolute', 'z-index:20', 'pointer-events:none',
+        'background:#161b22', 'border:1px solid #30363d', 'border-radius:8px',
+        'padding:10px 14px', 'font-size:12px', 'color:#e6edf3',
+        'line-height:1.7', 'display:none', 'min-width:175px',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+    ].join(';');
+    container.appendChild(tooltip);
+
+    chart.subscribeCrosshairMove(param => {
+        const p = param.time && pointByTime[param.time];
+        if (!p || !param.point) { tooltip.style.display = 'none'; return; }
+        const ratio = p.calls > 0 ? (p.puts / p.calls).toFixed(2) : '—';
+        tooltip.innerHTML =
+            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(p.label)}</div>` +
+            `<div><span style="color:#3fb950">▮</span> Puts: <span style="font-weight:600">${_iaShares(p.puts)}</span></div>` +
+            `<div><span style="color:#f85149">▮</span> Calls: <span style="font-weight:600">${_iaShares(p.calls)}</span></div>` +
+            `<div style="margin-top:4px;border-top:1px solid #30363d;padding-top:4px">Put/Call: <span style="font-weight:600">${ratio}</span></div>`;
+        const cw = container.clientWidth, ch = container.clientHeight;
+        const x = param.point.x, y = param.point.y;
+        const tw = 190, th = 110;
+        const left = (x + tw + 12 < cw) ? (x + 12) : (x - tw - 8);
+        const top  = (y + th + 12 < ch) ? (y + 12) : (y - th - 8);
+        tooltip.style.left    = Math.max(0, left) + 'px';
+        tooltip.style.top     = Math.max(0, top)  + 'px';
+        tooltip.style.display = 'block';
+    });
 }
 
 function _iaRenderOwnershipChart(points) {
@@ -8789,15 +8998,41 @@ function _iaRenderOwnershipChart(points) {
     _iaChart = chart;
     new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
 
-    const series = chart.addAreaSeries({
-        lineColor:   '#58a6ff',
-        topColor:    'rgba(88,166,255,0.30)',
-        bottomColor: 'rgba(88,166,255,0.02)',
-        lineWidth:   2,
-        priceFormat: { type: 'custom', formatter: v => Number(v).toFixed(2) + '%' },
+    const series = chart.addHistogramSeries({
+        color:       '#58a6ff',
+        priceFormat: { type: 'custom', formatter: v => _iaShares(v) },
     });
-    series.setData(points);
+    series.setData(points.map(p => ({ time: p.time, value: p.value })));
     chart.timeScale().fitContent();
+
+    const pointByTime = {};
+    for (const p of points) pointByTime[p.time] = p;
+
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = [
+        'position:absolute', 'z-index:20', 'pointer-events:none',
+        'background:#161b22', 'border:1px solid #30363d', 'border-radius:8px',
+        'padding:10px 14px', 'font-size:12px', 'color:#e6edf3',
+        'line-height:1.6', 'display:none', 'min-width:160px',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+    ].join(';');
+    container.appendChild(tooltip);
+
+    chart.subscribeCrosshairMove(param => {
+        const p = param.time && pointByTime[param.time];
+        if (!p || !param.point) { tooltip.style.display = 'none'; return; }
+        tooltip.innerHTML =
+            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(p.label)}</div>` +
+            `<div>Shares held: <span style="font-weight:600">${_iaShares(p.value)}</span></div>`;
+        const cw = container.clientWidth, ch = container.clientHeight;
+        const x = param.point.x, y = param.point.y;
+        const tw = 185, th = 62;
+        const left = (x + tw + 12 < cw) ? (x + 12) : (x - tw - 8);
+        const top  = (y + th + 12 < ch) ? (y + 12) : (y - th - 8);
+        tooltip.style.left    = Math.max(0, left) + 'px';
+        tooltip.style.top     = Math.max(0, top)  + 'px';
+        tooltip.style.display = 'block';
+    });
 }
 
 // Pretty-print an FMP date (either 'YYYY-MM-DD' or an ISO timestamp).

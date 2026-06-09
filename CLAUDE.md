@@ -314,6 +314,14 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
        `cache.put`/`cache.peek`, ~90d): refreshed on every non-empty fetch, and
        served when a cold refetch transiently fails — so the newest quarter
        never blinks out of the response on a one-off fetch failure.
+       The SAME function ALSO caches the per-quarter `symbol-positions-summary`
+       under `instsum:{ticker}:{y}Q{q}` keys (closed quarters frozen ~90d, the 2
+       newest on the 12h `_INST_RECENT_TTL` via a `:recent` suffix). This one
+       small fetch per quarter powers the View Activity page's Historical Put/Call
+       chart (`totalPuts`/`totalCalls` per quarter) AND the Overview tiles
+       (`totalShares`/`putCallRatio`, derived from the newest non-empty quarter —
+       no extra fetch). The Total Institutional Shares Held bar chart is NOT a
+       separate fetch: it's summed client-side from the already-cached holder rows.
      • `fmp._fundamentals_fmp` — two cache tiers:
          – Statements (income / balance / cash flow, annual + quarter) + YoY
            growth: cached long (`_FUNDAMENTALS_TTL`, ~180d) but keyed per ticker

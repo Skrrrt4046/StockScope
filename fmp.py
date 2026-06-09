@@ -860,7 +860,7 @@ def _inst_quarter_tag(ticker, year, quarter):
     return f'{count}|{size}'
 
 
-def _institutional_activity_stream(ticker, num_quarters=20):
+def _institutional_activity_stream(ticker, num_quarters=40):
     """Data layer for the standalone Institutional Activity page (reached from
     the View Activity button), as a GENERATOR so the loader can show TRUE
     per-quarter progress on a cold cache build. Walks back up to `num_quarters`
@@ -921,6 +921,29 @@ def _institutional_activity_stream(ticker, num_quarters=20):
     # Emit the total up front (loaded 0) so the loader shows "0 of N" before the
     # first heavy fetch; each iteration then yields one tick as its rows resolve.
     yield {'progress': {'loaded': 0, 'total': len(periods)}}
+
+    # Fetch symbol-positions-summary for every period through the shared Redis
+    # cache. Used for BOTH the Historical Put/Call chart (totalPuts/totalCalls per
+    # quarter) AND the Overview tiles (totalShares + putCallRatio of the newest
+    # non-empty quarter). These are tiny probes (one small endpoint per quarter);
+    # closed quarters are cached immutably, the 2 recent quarters use the 12h
+    # _INST_RECENT_TTL (same tiers as the holder snapshots). Runs BEFORE the heavy
+    # holder loop so the data is ready when we build the quarters list.
+    summary_by_period = {}
+    for i, (y, q) in enumerate(periods):
+        s_key = (f'instsum:{ticker}:{y}Q{q}'
+                 if i >= _INST_RECENT_QUARTERS
+                 else f'instsum:{ticker}:{y}Q{q}:recent')
+        s_ttl = _INST_IMMUTABLE_TTL if i >= _INST_RECENT_QUARTERS else _INST_RECENT_TTL
+        s = cache.get_or_fetch(
+            s_key, s_ttl,
+            lambda y=y, q=q: _fmp_get('/institutional-ownership/symbol-positions-summary',
+                                      symbol=ticker, year=y, quarter=q))
+        summary_by_period[(y, q)] = _first(s) or {} if s else {}
+
+    # Overview tiles read the newest non-empty quarter's summary (periods are
+    # newest → oldest). Derived from the cached map above — no extra fetch.
+    _summary_obj = next((summary_by_period[p] for p in periods if summary_by_period.get(p)), {})
 
     results = {}
     failed_periods = []     # quarters whose holder fetch FAILED (not legit-empty)
@@ -990,8 +1013,11 @@ def _institutional_activity_stream(ticker, num_quarters=20):
         rows = results.get(period) or []
         if not rows:
             continue
+        s_obj = summary_by_period.get((y, q)) or {}
         quarters.append({'year': y, 'quarter': q, 'label': _qlabel(y, q),
-                         'date': _qdate(y, q, (_first(rows) or {}).get('date'))})
+                         'date':       _qdate(y, q, (_first(rows) or {}).get('date')),
+                         'totalPuts':  s_obj.get('totalPuts'),
+                         'totalCalls': s_obj.get('totalCalls')})
         for h in rows:
             if not isinstance(h, dict):
                 continue
@@ -1074,10 +1100,12 @@ def _institutional_activity_stream(ticker, num_quarters=20):
         'recentTransactions':  recent,
         'holders':             holders,
         'unavailableQuarters': unavailable,
+        'totalShares':         _summary_obj.get('numberOf13Fshares'),
+        'putCallRatio':        _summary_obj.get('putCallRatio'),
     }}
 
 
-def _institutional_activity_fmp(ticker, num_quarters=20):
+def _institutional_activity_fmp(ticker, num_quarters=40):
     """Non-streaming wrapper around `_institutional_activity_stream`: drains the
     generator (ignoring the progress ticks) and returns the final payload as a
     plain JSON Response. Kept so the data is reachable without the streaming

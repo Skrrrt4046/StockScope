@@ -235,9 +235,10 @@ add_table(
 # ============================================================ VIEW ACTIVITY
 doc.add_heading('6. View Activity Page (Institutional History)', level=1)
 body('Opened from the “View Activity” button on the Institutional Activity card. Shows '
-     'recent transactions, major holders, and a per-holder ownership chart across the last '
-     '20 quarters (5 years) of 13F data. Each quarter is cached under its own key, so a new '
-     'quarter is incremental, not a full reload.')
+     'recent transactions, major holders, a per-holder ownership chart, a Total Institutional '
+     'Shares Held bar chart, a Historical Put/Call ratio chart, and Overview tiles — all across '
+     'the last 20 quarters (5 years) of 13F data. Each quarter is cached under its own key, so a '
+     'new quarter is incremental, not a full reload.')
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
     [
@@ -247,6 +248,9 @@ add_table(
          'Probe-keyed on the institution count + size (symbol-positions-summary). A new or amended 13F filing rolls the key, so new data appears on the very next load — no waiting for a timer. Falls back to a 12-hour refresh if the probe is unavailable.'],
         ['Newest-quarter “last-good” fallback', '90 days', 'No (companion to the probe)',
          'Because the probe key rolls on every new/amended filing, each recent quarter is re-fetched cold often; if that fetch transiently fails (timeout, rate-limit), the quarter would otherwise vanish from the page. A stable :last copy of each recent quarter is refreshed on every successful fetch and served when a refetch fails, so the newest quarter never blinks in and out between visits. Source: cache.put/peek in _institutional_activity_fmp.'],
+        ['Per-quarter Put/Call & shares summary (Historical Put/Call chart + Overview tiles)',
+         'Closed quarters 90 days; newest 2 quarters 12 hours', 'No',
+         'A small symbol-positions-summary fetch per quarter, cached under instsum:{ticker}:{quarter} keys (closed quarters frozen 90d; the 2 newest on a 12h timer via a :recent suffix). Supplies totalPuts/totalCalls per quarter for the Historical Put/Call chart, plus the Overview Total Shares Held and Put/Call Ratio tiles (read from the newest non-empty quarter). The Total Institutional Shares Held bar chart adds NO fetch — it is summed in the browser from the already-cached holder rows.'],
     ],
     [1.9, 1.35, 1.05, 2.2])
 body('A full 20-quarter “cold load” happens only the first time a ticker is ever viewed '
@@ -305,9 +309,9 @@ add_table(
         ['seconds_until_eod_eastern()', 'Until next midnight US/Eastern',
          'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History'],
         ['_INST_RECENT_TTL', '12 hours',
-         'Main-page Institutional Activity; View Activity newest-quarter fallback'],
+         'Main-page Institutional Activity; View Activity newest-quarter holder fallback and newest-quarter Put/Call summary'],
         ['_INST_IMMUTABLE_TTL', '90 days',
-         'View Activity closed quarters and the newest-quarter frozen state'],
+         'View Activity closed quarters (holders + Put/Call summary) and the newest-quarter frozen state'],
         ['_FUNDAMENTALS_TTL', '180 days', 'Fundamentals statements + YoY growth'],
         ['_ANALYST_TTL', '180 days',
          'All Analyst Activity sections; main-page Consensus & Price Target'],
