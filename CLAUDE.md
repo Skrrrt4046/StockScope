@@ -357,6 +357,15 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
        EPS + surprise). Cached per ticker, reset at end of each US/Eastern day. The
        chart's earnings markers AND `ai.summarize_news` both read it, so they share
        one cached fetch. `_earnings_history_build` is the uncached producer.
+     • `fmp._insider_activity_fmp` — the dedicated Insider Activity ("View All")
+       page. Keyed per ticker (`insider_activity:{ticker}`), reset at end of each
+       US/Eastern day. `_insider_activity_data` is the uncached producer: it
+       paginates the per-symbol `/insider-trading/search` endpoint (the `/latest`
+       endpoint IGNORES the symbol param — it's a global feed) up to 1000 raw
+       filings, filters to open-market purchases (P) + sales (S) only via
+       `_is_open_market_insider_txn`, and sorts newest-first — all server-side.
+       (The fundamentals bundle's `insider_trading` slice uses the SAME search
+       endpoint, page 0, and is filtered client-side for the on-page preview.)
      • `ai.upcoming_events` and `ai.format_company_description` — paid Claude
        features keyed per ticker, reset at the end of each US/Eastern day via
        `cache.seconds_until_eod_eastern()`.

@@ -1152,7 +1152,10 @@ def _fundamentals_fmp(ticker):
         ('dividends',         '/dividends',                 {'symbol': ticker, 'limit': 20}),
         ('splits',            '/splits',                    {'symbol': ticker, 'limit': 10}),
         ('executives',        '/key-executives',            {'symbol': ticker}),
-        ('insider_trading',   '/insider-trading/latest',    {'symbol': ticker, 'limit': 20}),
+        # /insider-trading/latest IGNORES the symbol param (it's a global feed);
+        # /insider-trading/search is the per-symbol endpoint. The frontend
+        # filters this to open-market purchases/sales and shows the most recent.
+        ('insider_trading',   '/insider-trading/search',    {'symbol': ticker, 'page': 0, 'limit': 100}),
     ]
 
     # The financial statements + YoY growth change only when a new quarterly or
@@ -1205,6 +1208,63 @@ def _fundamentals_fmp(ticker):
                 out[key] = None
 
     return json_ok(out)
+
+
+# /insider-trading/search returns at most 100 rows/page, so 10 pages = up to
+# 1000 raw filings scanned per ticker before we filter down to open-market trades.
+_INSIDER_MAX_PAGES = 10
+
+
+def _is_open_market_insider_txn(row):
+    """True only for genuine open-market purchases (SEC code P) and sales (S).
+    The transaction code is the first letter of `transactionType` (e.g.
+    'P-Purchase', 'S-Sale', 'A-Award', 'M-Exercise', 'F-Tax', 'G-Gift'). Awards,
+    option exercises, tax-withholding, gifts, etc. are excluded. Mirrors the
+    frontend `_insiderTxnKind`."""
+    t = (row.get('transactionType') or '').strip().lower()
+    return t.startswith('p-') or t.startswith('s-') or 'purchase' in t or 'sale' in t
+
+
+def _insider_activity_data(ticker):
+    """Uncached producer for the Insider Activity page. Paginates
+    /insider-trading/search for ONE symbol (the /latest endpoint ignores the
+    symbol param entirely — it's a global feed), scanning up to
+    _INSIDER_MAX_PAGES × 100 raw filings, then returns ONLY the open-market
+    purchases and sales, newest first.
+
+    Returns None (a cache-skipping "failure") only when the very first page
+    fails outright; an empty result for a ticker with no qualifying trades is a
+    valid [] and gets cached normally."""
+    rows = []
+    for page in range(_INSIDER_MAX_PAGES):
+        batch = _fmp_get('/insider-trading/search', symbol=ticker, page=page, limit=100)
+        if batch is None:
+            if page == 0:
+                return None        # hard failure on first page → don't cache
+            break                  # a later page failed → keep what we have
+        if not batch:
+            break                  # empty page → no more data
+        rows.extend(batch)
+        if len(batch) < 100:
+            break                  # short page → last page reached
+    trades = [r for r in rows if _is_open_market_insider_txn(r)]
+    trades.sort(key=lambda r: (r.get('transactionDate') or r.get('filingDate') or ''),
+                reverse=True)
+    return trades
+
+
+def _insider_activity_fmp(ticker):
+    """Full open-market insider purchase/sale history for the dedicated Insider
+    Activity page. Filtered (P/S only) and sorted newest-first server-side, then
+    cached to end-of-Eastern-day (same cadence as the fundamentals bundle's
+    insider_trading slice)."""
+    daily_ttl = cache.seconds_until_eod_eastern()
+    data = cache.get_or_fetch(
+        f'insider_activity:{ticker}',
+        daily_ttl,
+        lambda: _insider_activity_data(ticker),
+    )
+    return json_ok({'insider_trading': data or []})
 
 
 def _earnings_transcript_data(ticker):

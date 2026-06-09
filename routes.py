@@ -31,7 +31,7 @@ from fmp import (
     _fmp_to_finnhub_news,
     _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
     _institutional_activity_fmp, _institutional_activity_stream,
-    _fundamentals_fmp, _analyst_activity_fmp,
+    _fundamentals_fmp, _analyst_activity_fmp, _insider_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
 )
 import ai
@@ -717,6 +717,7 @@ _API_ROUTES = {
     'analyst-activity': _analyst_activity_fmp,
     'institutional':    _institutional_fmp,
     'institutional-activity': _institutional_activity_fmp,
+    'insider-activity':       _insider_activity_fmp,
     'candles':          _ep_candles,
     'earnings-history': _earnings_history,
     'fundamentals':     _fundamentals_fmp,
@@ -732,6 +733,6 @@ _API_ROUTES = {
 _API_FMP_REQUIRED = {
     'quote', 'profile', 'metrics', 'news', 'recommendations',
     'targets', 'analyst-activity', 'institutional', 'institutional-activity',
-    'candles', 'earnings-history', 'fundamentals',
+    'candles', 'earnings-history', 'fundamentals', 'insider-activity',
     'earnings-transcript', 'events', 'company-description',
 }

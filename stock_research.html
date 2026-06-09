@@ -1452,6 +1452,47 @@
             flex-direction: column;
         }
         #institutionalPage.active { display: flex; }
+
+        #insiderPage {
+            position: fixed; inset: 0;
+            background: var(--bg);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+        }
+        #insiderPage.active { display: flex; }
+        .insider-filter-bar {
+            display: flex; align-items: center; gap: 8px;
+            padding: 14px 0 4px;
+            margin-bottom: 4px;
+        }
+        .insider-filter-btn {
+            padding: 5px 14px; border-radius: 6px; font-size: 12px; font-weight: 600;
+            border: 1px solid var(--border); background: transparent; color: var(--muted);
+            cursor: pointer; transition: border-color .15s, color .15s, background .15s;
+        }
+        .insider-filter-btn:hover { border-color: var(--blue); color: var(--text); }
+        .insider-filter-btn.active { border-color: var(--blue); background: rgba(88,166,255,0.12); color: var(--blue); }
+        .insider-search-input {
+            margin-left: auto; min-width: 180px;
+            padding: 5px 12px; border-radius: 6px; font-size: 12px;
+            border: 1px solid var(--border); background: var(--bg); color: var(--text);
+            outline: none; transition: border-color .15s;
+        }
+        .insider-search-input:focus { border-color: var(--blue); }
+        .insider-search-input::placeholder { color: var(--muted); }
+        .insider-filter-count { font-size: 12px; color: var(--muted); }
+        .insider-totals {
+            text-align: center; font-size: 13px; color: var(--muted);
+            padding: 8px 0 4px; margin-bottom: 4px;
+        }
+        .insider-view-all-btn {
+            font-size: 12px; font-weight: 600; color: var(--blue);
+            background: transparent; border: 1px solid rgba(88,166,255,0.3);
+            border-radius: 6px; padding: 4px 10px; cursor: pointer;
+            transition: border-color .15s, background .15s;
+        }
+        .insider-view-all-btn:hover { border-color: var(--blue); background: rgba(88,166,255,0.1); }
         /* Holder rows that drill into a detail view. */
         .ia-table { table-layout: fixed; }
         .ia-table tbody tr.ia-clickable { cursor: pointer; }
@@ -1473,7 +1514,7 @@
         /* Detail view: back link + ownership-history chart. */
         .ia-detail-name { font-size: 20px; font-weight: 700; color: var(--text); margin: 0 0 4px; }
         .ia-detail-sub  { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
-        .ia-chart { width: 100%; height: 280px; }
+        .ia-chart { width: 100%; height: 280px; position: relative; }
 
         .ap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .ap-table th {
@@ -1573,7 +1614,7 @@
             gap: 6px; padding: 0 4px;
         }
         .rh-col {
-            position: relative; flex: 1 1 0; height: 100%; min-width: 0;
+            flex: 1 1 0; height: 100%; min-width: 0;
             display: flex; flex-direction: column;
             justify-content: flex-end; align-items: center;
         }
@@ -1587,9 +1628,8 @@
         .rh-col:hover .rh-bar { filter: brightness(1.2); }
         .rh-seg { width: 100%; }
         .rh-tip {
-            position: absolute; bottom: calc(100% + 8px); left: 50%;
-            transform: translateX(-50%);
-            background: var(--panel);
+            position: absolute; left: 0; top: 0;
+            background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 8px;
             padding: 9px 11px; min-width: 158px;
@@ -1598,8 +1638,6 @@
             transition: opacity .12s;
             z-index: 6;
         }
-        .rh-tip--left  { left: 0;    transform: none; }
-        .rh-tip--right { left: auto; right: 0; transform: none; }
         .rh-col:hover .rh-tip { opacity: 1; visibility: visible; }
         .rh-tip-title {
             font-size: 11px; font-weight: 700; color: var(--text);
@@ -1758,6 +1796,22 @@
             background: rgba(210, 153, 34, 0.14);
             color: #d29922;
             border-color: rgba(210, 153, 34, 0.3);
+        }
+        .fp-stat-group {
+            grid-column: 1 / -1;
+            font-size: 10px;
+            font-weight: 700;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            padding: 10px 2px 0;
+            border-top: 1px solid rgba(255,255,255,0.07);
+            margin-top: 2px;
+        }
+        .fp-stat-group:first-child {
+            border-top: none;
+            padding-top: 0;
+            margin-top: 0;
         }
 
         /* ── Company description ─────────────────────────────────
@@ -2757,7 +2811,7 @@
     </div>
     <div class="fp-scroll-outer" id="fpScrollOuter">
         <div class="fp-body" id="fpBody">
-            <div class="fp-loading">Loading fundamentals…</div>
+            <div class="fp-loading">Loading company profile…</div>
         </div>
     </div>
 </div>
@@ -2784,6 +2838,19 @@
     <div class="fp-scroll-outer" id="apScrollOuter">
         <div class="fp-body" id="apBody">
             <div class="fp-loading">Loading analyst activity…</div>
+        </div>
+    </div>
+</div>
+
+<!-- Full-screen insider activity page -->
+<div id="insiderPage">
+    <div class="fp-topbar">
+        <button class="btn-ghost" onclick="hideInsiderPage()">← Back</button>
+        <div class="fp-title" id="insiderPageTitle"></div>
+    </div>
+    <div class="fp-scroll-outer" id="insiderPageScrollOuter">
+        <div class="fp-body" id="insiderPageBody">
+            <div class="fp-loading">Loading insider activity…</div>
         </div>
     </div>
 </div>
@@ -6524,7 +6591,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
         <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
                 <div class="card-title" style="margin-bottom:0">Key Metrics</div>
-                <button class="btn" onclick="showFundamentals()" title="View company profile, financial statements, and more">View Fundamentals</button>
+                <button class="btn" onclick="showFundamentals()" title="View company profile, financial statements, and more">Company Profile</button>
             </div>
             <div class="grid">
                 ${met('Market Cap', fmtCap(profile.marketCapitalization))}
@@ -7987,7 +8054,7 @@ let _fpTranscriptResult  = null;       // resolved {date, period, year, content}
 async function showFundamentals() {
     if (!_chartTicker) return;
     const ticker = _chartTicker;   // capture for late-arriving description swap
-    document.getElementById('fpTitle').textContent = `${ticker} — Fundamentals`;
+    document.getElementById('fpTitle').textContent = `${ticker} — Company Profile`;
     document.getElementById('fpBody').innerHTML = skeletonBody();
     document.getElementById('fundamentalsPage').classList.add('active');
     document.body.style.overflow = 'hidden';
@@ -8186,6 +8253,265 @@ async function showAnalystActivity() {
 function hideAnalystActivity() {
     document.getElementById('analystPage').classList.remove('active');
     document.body.style.overflow = '';
+}
+
+// ── Insider Activity page ─────────────────────────────────────
+let _insiderPageData   = null;
+let _insiderPageFilter = 'all'; // 'all' | 'buy' | 'sell'
+let _insiderPageSearch = '';    // free-text name filter
+let _insiderChart      = null;  // lightweight-charts: buys (green, +) / sells (red, -)
+
+async function showInsiderPage() {
+    if (!_chartTicker) return;
+    const ticker = _chartTicker;
+    document.getElementById('insiderPageTitle').textContent = `${ticker} — Insider Activity`;
+    document.getElementById('insiderPageBody').innerHTML = skeletonBody();
+    document.getElementById('insiderPage').classList.add('active');
+    document.body.style.overflow = 'hidden';
+    _insiderPageFilter = 'all';
+    _insiderPageSearch = '';
+
+    try {
+        const data = await fi(`/api/insider-activity/${ticker}`);
+        if (_chartTicker !== ticker) return;
+        _insiderPageData = (data.insider_trading) || [];
+        // Static structure: the chart (an overview of ALL purchases/sales) is
+        // rendered once and left alone; the controls + table below it re-render
+        // as the user filters/searches.
+        document.getElementById('insiderPageBody').innerHTML =
+            `<div id="insiderChartSection"></div><div id="insiderControls"></div>`;
+        _renderInsiderChart();
+        _renderInsiderPage();
+        document.getElementById('insiderPageScrollOuter').scrollTop = 0;
+    } catch (e) {
+        document.getElementById('insiderPageBody').innerHTML =
+            `<div class="fp-loading" style="color:#f85149">Failed to load insider activity: ${escHtml(e.message)}</div>`;
+    }
+}
+
+function hideInsiderPage() {
+    document.getElementById('insiderPage').classList.remove('active');
+    // This page is launched from within Company Profile. If that overlay is still
+    // open underneath, keep the body scroll LOCKED — otherwise the document
+    // scrollbar reappears next to Company Profile's own, giving two scrollbars.
+    // Only release the lock when we're truly returning to the main page.
+    const stillInOverlay = document.getElementById('fundamentalsPage').classList.contains('active');
+    document.body.style.overflow = stillInOverlay ? 'hidden' : '';
+    if (_insiderChart) { _insiderChart.remove(); _insiderChart = null; }
+}
+
+function setInsiderFilter(f) {
+    _insiderPageFilter = f;
+    _renderInsiderPage();
+}
+
+// Updates ONLY the table body (not the whole page) so the search input keeps
+// focus and the caret position while the user is typing.
+function setInsiderSearch(v) {
+    _insiderPageSearch = v;
+    _renderInsiderTable();
+}
+
+// Classify a Form 4 line into a real OPEN-MARKET trade kind. The SEC
+// transaction code is the first letter of `transactionType` (e.g. 'P-Purchase',
+// 'S-Sale', 'A-Award', 'M-Exercise', 'F-Tax', 'G-Gift'). We only surface
+// genuine purchases (P) and sales (S); awards, option exercises, tax-withholding,
+// gifts, etc. return null and are filtered out everywhere insiders are listed.
+function _insiderTxnKind(i) {
+    const t = (i && i.transactionType || '').toLowerCase();
+    if (t.startsWith('p-') || t.includes('purchase')) return 'buy';
+    if (t.startsWith('s-') || t.includes('sale'))     return 'sell';
+    return null;
+}
+
+// Compute the current view: purchases/sales only, optional buy/sell filter,
+// optional name search, newest first.
+function _insiderFilteredRows() {
+    const q = _insiderPageSearch.trim().toLowerCase();
+    return (Array.isArray(_insiderPageData) ? _insiderPageData : [])
+        .filter(i => _insiderTxnKind(i) !== null)   // purchases + sales only
+        .filter(i => _insiderPageFilter === 'all' || _insiderTxnKind(i) === _insiderPageFilter)
+        .filter(i => !q || (i.reportingName || '').toLowerCase().includes(q))
+        .sort((a, b) => {
+            const da = new Date(a.transactionDate || a.filingDate || 0).getTime();
+            const db = new Date(b.transactionDate || b.filingDate || 0).getTime();
+            return db - da; // most recent first
+        });
+}
+
+// Aggregate every open-market purchase/sale into per-day dollar totals, sorted
+// ascending by date (lightweight-charts needs unique, ascending times).
+function _insiderChartPoints() {
+    const byDate = {};
+    for (const i of (Array.isArray(_insiderPageData) ? _insiderPageData : [])) {
+        const kind = _insiderTxnKind(i);
+        if (!kind) continue;
+        const d = String(i.transactionDate || i.filingDate || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+        const val = Math.abs(Number(i.securitiesTransacted) || 0) * (Number(i.price) || 0);
+        if (!val) continue;
+        (byDate[d] = byDate[d] || { buy: 0, sell: 0 })[kind] += val;
+    }
+    return Object.keys(byDate).sort().map(d => ({ time: d, buy: byDate[d].buy, sell: byDate[d].sell }));
+}
+
+// Renders the overview chart above the list: green bars up = purchases,
+// red bars down = sales (value = shares × price, summed per day), plus a
+// total-buys / total-sales / net summary line. Rendered ONCE per page open —
+// it reflects all purchases/sales, independent of the list's filter/search.
+function _renderInsiderChart() {
+    const section = document.getElementById('insiderChartSection');
+    if (!section) return;
+    if (_insiderChart) { _insiderChart.remove(); _insiderChart = null; }
+
+    const points = _insiderChartPoints();
+    let totalBuys = 0, totalSells = 0;
+    for (const p of points) { totalBuys += p.buy; totalSells += p.sell; }
+    const net = totalBuys - totalSells;
+    const money = v => '$' + Math.round(v).toLocaleString();
+    const signedMoney = v => (v < 0 ? '-' : '') + '$' + Math.round(Math.abs(v)).toLocaleString();
+
+    if (!points.length) { section.innerHTML = ''; return; }
+
+    section.innerHTML =
+        `<div class="fp-section-title-row"><h3 class="fp-section-title">Insider Buy / Sell Activity</h3>
+            <span style="font-size:11px;color:var(--muted)">
+                <span style="color:#3fb950">▲</span> Purchases &nbsp;
+                <span style="color:#f85149">▼</span> Sales &nbsp;· by transaction value</span>
+         </div>
+         <div class="ia-chart" id="insiderChartContainer"></div>
+         <div class="insider-totals">
+            Total buys: <span style="color:#3fb950;font-weight:700">${money(totalBuys)}</span>
+            &nbsp;·&nbsp; Total sales: <span style="color:#f85149;font-weight:700">${money(totalSells)}</span>
+            &nbsp;·&nbsp; Net: <span style="color:${net >= 0 ? '#3fb950' : '#f85149'};font-weight:700">${signedMoney(net)}</span>
+         </div>`;
+
+    const container = document.getElementById('insiderChartContainer');
+    const chart = createBaseChart(container, {
+        // minimumWidth reserves room so big labels like "-$1.33B" aren't clipped;
+        // scaleMargins keeps the tallest bars off the top/bottom edges.
+        rightPriceScale: { autoScale: true, minimumWidth: 88, scaleMargins: { top: 0.18, bottom: 0.18 } },
+        timeScale:   { fixLeftEdge: true, fixRightEdge: true, timeVisible: false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+        handleScale:  { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    });
+    _insiderChart = chart;
+    new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
+
+    // Symmetric-log (symlog) Y axis on a bidirectional chart: lightweight-charts
+    // has no native symlog mode, so we plot the transform ourselves and convert
+    // each axis tick back to dollars in the formatter. Within ±linthresh the
+    // scale is LINEAR (so it passes smoothly through zero); beyond it each decade
+    // adds one unit — i.e. log. This is the matplotlib-style symlog.
+    const SYM_C = 1000;                       // linear threshold ($1K)
+    const symlog = d => d <= SYM_C ? d / SYM_C : 1 + Math.log10(d / SYM_C);
+    const symInv = y => y <= 1 ? y * SYM_C : SYM_C * Math.pow(10, y - 1);
+    const fmt = v => Math.abs(v) < 1e-9 ? '$0' : (v < 0 ? '-' : '') + _iaMoney(symInv(Math.abs(v)));
+    // Purchases — green bars above the zero line.
+    const buySeries = chart.addHistogramSeries({ color: '#3fb950', base: 0, priceFormat: { type: 'custom', formatter: fmt } });
+    buySeries.setData(points.map(p => ({ time: p.time, value: p.buy  > 0 ?  symlog(p.buy)  : 0 })));
+    // Sales — red bars below the zero line (negated so they hang down).
+    const sellSeries = chart.addHistogramSeries({ color: '#f85149', base: 0, priceFormat: { type: 'custom', formatter: fmt } });
+    sellSeries.setData(points.map(p => ({ time: p.time, value: p.sell > 0 ? -symlog(p.sell) : 0 })));
+
+    chart.timeScale().fitContent();
+
+    // Floating tooltip.
+    const pointByTime = {};
+    for (const p of points) pointByTime[p.time] = p;
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = [
+        'position:absolute', 'z-index:20', 'pointer-events:none',
+        'background:#161b22', 'border:1px solid #30363d', 'border-radius:8px',
+        'padding:10px 14px', 'font-size:12px', 'color:#e6edf3',
+        'line-height:1.7', 'display:none', 'min-width:160px',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+    ].join(';');
+    container.appendChild(tooltip);
+
+    chart.subscribeCrosshairMove(param => {
+        const p = param.time && pointByTime[param.time];
+        if (!p || !param.point) { tooltip.style.display = 'none'; return; }
+        tooltip.innerHTML =
+            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(_fpFmtDate(p.time))}</div>` +
+            (p.buy  ? `<div><span style="color:#3fb950">▮</span> Buys: <span style="font-weight:600">${money(p.buy)}</span></div>`  : '') +
+            (p.sell ? `<div><span style="color:#f85149">▮</span> Sales: <span style="font-weight:600">${money(p.sell)}</span></div>` : '');
+        const cw = container.clientWidth, ch = container.clientHeight;
+        const x = param.point.x, y = param.point.y;
+        const tw = 180, th = 80;
+        const left = (x + tw + 12 < cw) ? (x + 12) : (x - tw - 8);
+        const top  = (y + th + 12 < ch) ? (y + 12) : (y - th - 8);
+        tooltip.style.left    = Math.max(0, left) + 'px';
+        tooltip.style.top     = Math.max(0, top)  + 'px';
+        tooltip.style.display = 'block';
+    });
+}
+
+// Renders the page SHELL once (filter buttons + search input + table container).
+// The table itself is filled by _renderInsiderTable so typing in the search box
+// doesn't tear down and re-create the input (which would drop focus).
+function _renderInsiderPage() {
+    const filterBar = `<div class="insider-filter-bar">
+        <button class="insider-filter-btn${_insiderPageFilter === 'all'  ? ' active' : ''}" onclick="setInsiderFilter('all')">All</button>
+        <button class="insider-filter-btn${_insiderPageFilter === 'buy'  ? ' active' : ''}" onclick="setInsiderFilter('buy')">Buys</button>
+        <button class="insider-filter-btn${_insiderPageFilter === 'sell' ? ' active' : ''}" onclick="setInsiderFilter('sell')">Sells</button>
+        <span class="insider-filter-count" id="insiderCount"></span>
+        <input type="text" class="insider-search-input" placeholder="Search name…"
+               value="${escHtml(_insiderPageSearch)}" oninput="setInsiderSearch(this.value)">
+    </div>`;
+    document.getElementById('insiderControls').innerHTML =
+        filterBar + `<div id="insiderTableContainer"></div>`;
+    _renderInsiderTable();
+}
+
+// Fills only #insiderTableContainer + #insiderCount from the current filters.
+function _renderInsiderTable() {
+    const container = document.getElementById('insiderTableContainer');
+    if (!container) return;
+    const filtered = _insiderFilteredRows();
+
+    const countEl = document.getElementById('insiderCount');
+    if (countEl) countEl.textContent = `${filtered.length} transaction${filtered.length !== 1 ? 's' : ''}`;
+
+    if (!filtered.length) {
+        container.innerHTML = `<div class="fp-loading" style="color:var(--muted)">No transactions found.</div>`;
+        return;
+    }
+
+    const rows = filtered.map(i => {
+        const isBuy = _insiderTxnKind(i) === 'buy';
+        const color  = isBuy ? '#3fb950' : '#f85149';
+        const dir    = isBuy ? 'Buy' : 'Sell';
+        const shares = i.securitiesTransacted != null ? _fpFmtInt(i.securitiesTransacted) : '—';
+        const price  = i.price ? '$' + _fpFmtNum(i.price, 2) : '—';
+        const value  = (i.securitiesTransacted && i.price)
+            ? _fpFmtBig(Math.abs(i.securitiesTransacted) * i.price) : '—';
+        return `<tr>
+            <td>${escHtml(_fpFmtDate(i.transactionDate || i.filingDate))}</td>
+            <td><strong>${escHtml(i.reportingName || '—')}</strong><br>
+                <span style="color:var(--muted);font-size:11px">${escHtml(i.typeOfOwner || i.title || '')}</span></td>
+            <td style="color:${color};font-weight:700">${dir}</td>
+            <td style="color:var(--muted);font-size:12px">${escHtml(i.transactionType || '—')}</td>
+            <td class="ap-num">${shares}</td>
+            <td class="ap-num">${price}</td>
+            <td class="ap-num" style="font-weight:600">${value}</td>
+            <td style="text-align:center;width:32px">${i.url
+                ? `<a href="${escHtml(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:14px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>`
+                : ''}</td>
+        </tr>`;
+    }).join('');
+
+    const table = `<div class="fp-section" style="padding-top:0">
+        <table class="ap-table">
+            <thead><tr>
+                <th>Date</th><th>Reporter</th><th>Dir.</th><th>Type</th>
+                <th class="ap-num">Shares</th><th class="ap-num">Price</th><th class="ap-num">Value</th>
+            </tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+    </div>`;
+
+    container.innerHTML = table;
 }
 
 // ── Institutional Activity page ──────────────────────────────
@@ -9389,6 +9715,23 @@ function _rhMonthLabel(dateStr) {
     return `${mon} '${String(d.getFullYear()).slice(-2)}`;
 }
 
+// Position the hovered column's tooltip next to the cursor, clamped to the
+// plot box — same cursor-following behaviour as the lightweight-charts tips.
+function _rhMoveTip(ev) {
+    const plot = ev.currentTarget;
+    const col  = ev.target.closest('.rh-col');
+    if (!col) return;
+    const tip = col.querySelector('.rh-tip');
+    if (!tip) return;
+    const r = plot.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    const tw = tip.offsetWidth, th = tip.offsetHeight, pad = 12;
+    let left = (x + tw + pad < r.width)  ? x + pad : x - tw - pad;
+    let top  = (y + th + pad < r.height) ? y + pad : y - th - pad;
+    tip.style.left = Math.max(0, left) + 'px';
+    tip.style.top  = Math.max(0, top)  + 'px';
+}
+
 function buildRatingHistoryChart(hist) {
     // FMP returns newest-first; reverse to oldest → newest (left → right).
     const data     = hist.slice().reverse();
@@ -9414,14 +9757,8 @@ function buildRatingHistoryChart(hist) {
         const barH = (total / niceMax * 100).toFixed(2);
         const tipRows = RH_DEFS.map(([k, label, col]) =>
             `<div class="rh-tip-row"><span class="rh-dot" style="background:${col}"></span>${label}<span class="rh-tip-n">${Number(h[k]) || 0}</span></div>`).join('');
-        // Anchor edge tooltips inward so they don't clip at the plot edges.
-        let tipCls = '';
-        if (data.length > 3) {
-            if (idx <= 1)                     tipCls = ' rh-tip--left';
-            else if (idx >= data.length - 2)  tipCls = ' rh-tip--right';
-        }
         return `<div class="rh-col">
-            <div class="rh-tip${tipCls}">
+            <div class="rh-tip">
                 <div class="rh-tip-title">${_apDate(h.date)} · ${total} rating${total === 1 ? '' : 's'}</div>
                 ${tipRows}
             </div>
@@ -9435,7 +9772,7 @@ function buildRatingHistoryChart(hist) {
 
     return `<div class="rh-chart">
         <div class="rh-yaxis">${ticks}</div>
-        <div class="rh-plot">${grids}<div class="rh-cols">${cols}</div></div>
+        <div class="rh-plot" onmousemove="_rhMoveTip(event)">${grids}<div class="rh-cols">${cols}</div></div>
         <div></div>
         <div class="rh-xaxis">${xlabels}</div>
     </div>
@@ -9677,25 +10014,94 @@ function renderFundamentals() {
             <div class="fp-section-title">Key Statistics (TTM)</div>
         </div>
         <div class="fp-grid">
-            ${_fpStatHtml('P/E',                 _fpFmtNum(ratios.peRatioTTM    || ratios.priceEarningsRatioTTM, 2))}
-            ${_fpStatHtml('P/B',                 _fpFmtNum(ratios.priceToBookRatioTTM || ratios.pbRatioTTM, 2))}
-            ${_fpStatHtml('P/S',                 _fpFmtNum(ratios.priceToSalesRatioTTM || ratios.priceSalesRatioTTM, 2))}
-            ${_fpStatHtml('PEG',                 _fpFmtNum(ratios.priceEarningsToGrowthRatioTTM || ratios.pegRatioTTM, 2))}
-            ${_fpStatHtml('EV',                  _fpFmtBig(km.enterpriseValueTTM))}
-            ${_fpStatHtml('EV / Revenue',        _fpFmtNum(km.evToSalesTTM, 2))}
-            ${_fpStatHtml('Gross Margin',        _fpFmtPct(ratios.grossProfitMarginTTM || ratios.grossMarginTTM))}
-            ${_fpStatHtml('Operating Margin',    _fpFmtPct(ratios.operatingProfitMarginTTM || ratios.operatingMarginTTM))}
-            ${_fpStatHtml('Net Profit Margin',   _fpFmtPct(ratios.netProfitMarginTTM || ratios.netIncomeMarginTTM))}
-            ${_fpStatHtml('ROE',                 _fpFmtPct(ratios.returnOnEquityTTM || ratios.roeTTM))}
-            ${_fpStatHtml('ROA',                 _fpFmtPct(ratios.returnOnAssetsTTM || ratios.roaTTM))}
-            ${_fpStatHtml('Current Ratio',       _fpFmtNum(ratios.currentRatioTTM, 2))}
-            ${_fpStatHtml('Quick Ratio',         _fpFmtNum(ratios.quickRatioTTM, 2))}
-            ${_fpStatHtml('Debt / Equity',       _fpFmtNum(ratios.debtToEquityRatioTTM || ratios.debtEquityRatioTTM, 2))}
-            ${_fpStatHtml('Dividend Yield',      _fpFmtPct(ratios.dividendYieldTTM))}
-            ${_fpStatHtml('Payout Ratio',        _fpFmtPct(ratios.payoutRatioTTM))}
-            ${_fpStatHtml('FCF per Share',       _fpFmtNum(km.freeCashFlowPerShareTTM, 2))}
-            ${_fpStatHtml('Book Value per Share',_fpFmtNum(km.bookValuePerShareTTM, 2))}
-            ${_fpStatHtml('Revenue per Share',   _fpFmtNum(km.revenuePerShareTTM, 2))}
+
+            <div class="fp-stat-group">Valuation</div>
+            ${_fpStatHtml('P/E',                   _fpFmtNum(ratios.peRatioTTM || ratios.priceEarningsRatioTTM, 2))}
+            ${_fpStatHtml('P/B',                   _fpFmtNum(ratios.priceToBookRatioTTM || ratios.pbRatioTTM, 2))}
+            ${_fpStatHtml('P/S',                   _fpFmtNum(ratios.priceToSalesRatioTTM || ratios.priceSalesRatioTTM, 2))}
+            ${_fpStatHtml('PEG',                   _fpFmtNum(ratios.priceEarningsToGrowthRatioTTM || ratios.pegRatioTTM, 2))}
+            ${_fpStatHtml('P / FCF',               _fpFmtNum(km.pfcfRatioTTM || ratios.priceToFreeCashFlowsRatioTTM, 2))}
+            ${_fpStatHtml('P / OCF',               _fpFmtNum(km.pocfratioTTM || ratios.priceToOperatingCashFlowsRatioTTM || ratios.priceCashFlowRatioTTM, 2))}
+            ${_fpStatHtml('P / Tangible Book',     _fpFmtNum(km.ptbRatioTTM, 2))}
+            ${_fpStatHtml('Earnings Yield',        _fpFmtPct(km.earningsYieldTTM))}
+            ${_fpStatHtml('FCF Yield',             _fpFmtPct(km.freeCashFlowYieldTTM))}
+            ${_fpStatHtml('EV',                    _fpFmtBig(km.enterpriseValueTTM))}
+            ${_fpStatHtml('Market Cap',            _fpFmtBig(km.marketCapTTM))}
+            ${_fpStatHtml('EV / Revenue',          _fpFmtNum(km.evToSalesTTM, 2))}
+            ${_fpStatHtml('EV / EBITDA',           _fpFmtNum(km.enterpriseValueOverEBITDATTM || km.evToEbitdaTTM || ratios.enterpriseValueMultipleTTM, 2))}
+            ${_fpStatHtml('EV / FCF',              _fpFmtNum(km.evToFreeCashFlowTTM, 2))}
+            ${_fpStatHtml('EV / OCF',              _fpFmtNum(km.evToOperatingCashFlowTTM, 2))}
+
+            <div class="fp-stat-group">Profitability</div>
+            ${_fpStatHtml('Gross Margin',          _fpFmtPct(ratios.grossProfitMarginTTM || ratios.grossMarginTTM))}
+            ${_fpStatHtml('Operating Margin',      _fpFmtPct(ratios.operatingProfitMarginTTM || ratios.operatingMarginTTM))}
+            ${_fpStatHtml('Pre-tax Margin',        _fpFmtPct(ratios.pretaxProfitMarginTTM))}
+            ${_fpStatHtml('Net Profit Margin',     _fpFmtPct(ratios.netProfitMarginTTM || ratios.netIncomeMarginTTM))}
+            ${_fpStatHtml('EBIT Margin',           _fpFmtPct(ratios.ebitPerRevenueTTM))}
+            ${_fpStatHtml('Effective Tax Rate',    _fpFmtPct(ratios.effectiveTaxRateTTM))}
+            ${_fpStatHtml('ROE',                   _fpFmtPct(ratios.returnOnEquityTTM || ratios.roeTTM))}
+            ${_fpStatHtml('ROA',                   _fpFmtPct(ratios.returnOnAssetsTTM || ratios.roaTTM))}
+            ${_fpStatHtml('ROIC',                  _fpFmtPct(km.roicTTM))}
+            ${_fpStatHtml('ROCE',                  _fpFmtPct(ratios.returnOnCapitalEmployedTTM))}
+            ${_fpStatHtml('Return on Tangible Assets', _fpFmtPct(km.returnOnTangibleAssetsTTM))}
+            ${_fpStatHtml('Income Quality',        _fpFmtNum(km.incomeQualityTTM, 2))}
+
+            <div class="fp-stat-group">Leverage &amp; Liquidity</div>
+            ${_fpStatHtml('Current Ratio',         _fpFmtNum(ratios.currentRatioTTM, 2))}
+            ${_fpStatHtml('Quick Ratio',           _fpFmtNum(ratios.quickRatioTTM, 2))}
+            ${_fpStatHtml('Cash Ratio',            _fpFmtNum(ratios.cashRatioTTM, 2))}
+            ${_fpStatHtml('Debt / Equity',         _fpFmtNum(ratios.debtToEquityRatioTTM || ratios.debtEquityRatioTTM, 2))}
+            ${_fpStatHtml('Debt / Assets',         _fpFmtPct(ratios.debtRatioTTM || km.debtToAssetsTTM))}
+            ${_fpStatHtml('Net Debt / EBITDA',     _fpFmtNum(km.netDebtToEBITDATTM || ratios.netDebtToEBITDATTM, 2))}
+            ${_fpStatHtml('Interest Coverage',     _fpFmtNum(km.interestCoverageTTM || ratios.interestCoverageTTM, 2))}
+            ${_fpStatHtml('LT Debt / Cap',         _fpFmtPct(ratios.longTermDebtToCapitalizationTTM))}
+            ${_fpStatHtml('Total Debt / Cap',      _fpFmtPct(ratios.totalDebtToCapitalizationTTM))}
+            ${_fpStatHtml('Cash Flow to Debt',     _fpFmtNum(ratios.cashFlowToDebtRatioTTM, 2))}
+            ${_fpStatHtml('Equity Multiplier',     _fpFmtNum(ratios.companyEquityMultiplierTTM, 2))}
+
+            <div class="fp-stat-group">Per Share</div>
+            ${_fpStatHtml('EPS (TTM)',             _fpFmtNum(profile.eps, 2))}
+            ${_fpStatHtml('Net Income / Share',    _fpFmtNum(km.netIncomePerShareTTM, 2))}
+            ${_fpStatHtml('Operating CF / Share',  _fpFmtNum(km.operatingCashFlowPerShareTTM || ratios.operatingCashFlowPerShareTTM, 2))}
+            ${_fpStatHtml('FCF / Share',           _fpFmtNum(km.freeCashFlowPerShareTTM || ratios.freeCashFlowPerShareTTM, 2))}
+            ${_fpStatHtml('Cash / Share',          _fpFmtNum(km.cashPerShareTTM || ratios.cashPerShareTTM, 2))}
+            ${_fpStatHtml('Book Value / Share',    _fpFmtNum(km.bookValuePerShareTTM, 2))}
+            ${_fpStatHtml('Tangible Book / Share', _fpFmtNum(km.tangibleBookValuePerShareTTM, 2))}
+            ${_fpStatHtml('Revenue / Share',       _fpFmtNum(km.revenuePerShareTTM, 2))}
+            ${_fpStatHtml('Capex / Share',         _fpFmtNum(km.capexPerShareTTM, 2))}
+
+            <div class="fp-stat-group">Dividends</div>
+            ${_fpStatHtml('Dividend Yield',        _fpFmtPct(ratios.dividendYieldTTM))}
+            ${_fpStatHtml('Payout Ratio',          _fpFmtPct(ratios.payoutRatioTTM))}
+
+            <div class="fp-stat-group">Efficiency</div>
+            ${_fpStatHtml('Asset Turnover',        _fpFmtNum(ratios.assetTurnoverTTM, 2))}
+            ${_fpStatHtml('Fixed Asset Turnover',  _fpFmtNum(ratios.fixedAssetTurnoverTTM, 2))}
+            ${_fpStatHtml('Receivables Turnover',  _fpFmtNum(km.receivablesTurnoverTTM || ratios.receivablesTurnoverTTM, 2))}
+            ${_fpStatHtml('Inventory Turnover',    _fpFmtNum(km.inventoryTurnoverTTM || ratios.inventoryTurnoverTTM, 2))}
+            ${_fpStatHtml('Payables Turnover',     _fpFmtNum(km.payablesTurnoverTTM || ratios.payablesTurnoverTTM, 2))}
+            ${_fpStatHtml('Days Sales Outstanding',_fpFmtNum(km.daysSalesOutstandingTTM || ratios.daysOfSalesOutstandingTTM, 1))}
+            ${_fpStatHtml('Days Inventory on Hand',_fpFmtNum(km.daysOfInventoryOnHandTTM || ratios.daysOfInventoryOutstandingTTM, 1))}
+            ${_fpStatHtml('Days Payable Outstanding',_fpFmtNum(km.daysPayablesOutstandingTTM || ratios.daysOfPayablesOutstandingTTM, 1))}
+            ${_fpStatHtml('Operating Cycle',       _fpFmtNum(ratios.operatingCycleTTM, 1))}
+            ${_fpStatHtml('Cash Conversion Cycle', _fpFmtNum(ratios.cashConversionCycleTTM, 1))}
+
+            <div class="fp-stat-group">Cash Flow</div>
+            ${_fpStatHtml('OCF / Sales',           _fpFmtPct(ratios.operatingCashFlowSalesRatioTTM))}
+            ${_fpStatHtml('FCF / OCF',             _fpFmtNum(ratios.freeCashFlowOperatingCashFlowRatioTTM, 2))}
+            ${_fpStatHtml('Capex / Revenue',       _fpFmtPct(km.capexToRevenueTTM))}
+            ${_fpStatHtml('Capex / OCF',           _fpFmtNum(km.capexToOperatingCashFlowTTM, 2))}
+            ${_fpStatHtml('Cash Flow Coverage',    _fpFmtNum(ratios.cashFlowCoverageRatiosTTM, 2))}
+
+            <div class="fp-stat-group">Expenses</div>
+            ${_fpStatHtml('R&amp;D / Revenue',     _fpFmtPct(km.researchAndDevelopementToRevenueTTM))}
+            ${_fpStatHtml('SG&amp;A / Revenue',    _fpFmtPct(km.salesGeneralAndAdministrativeToRevenueTTM))}
+            ${_fpStatHtml('SBC / Revenue',         _fpFmtPct(km.stockBasedCompensationToRevenueTTM))}
+
+            <div class="fp-stat-group">Other</div>
+            ${_fpStatHtml('Working Capital',       _fpFmtBig(km.workingCapitalTTM))}
+            ${_fpStatHtml('Intangibles / Assets',  _fpFmtPct(km.intangiblesToTotalAssetsTTM))}
+            ${_fpStatHtml('Graham Number',         _fpFmtNum(km.grahamNumberTTM, 2))}
         </div>
     </div>`;
 
@@ -9798,22 +10204,25 @@ function renderFundamentals() {
     }
 
     // ── Section 10: Insider Activity ──
-    const insiders = _fpList(data.insider_trading).slice(0, 15);
+    const insiders = _fpList(data.insider_trading)
+        .filter(i => _insiderTxnKind(i) !== null)   // purchases + sales only
+        .sort((a, b) => new Date(b.transactionDate || b.filingDate || 0) - new Date(a.transactionDate || a.filingDate || 0))
+        .slice(0, 15);
     if (insiders.length) {
         const insiderItems = insiders.map(i => {
-            const isBuy = (i.transactionType || '').toLowerCase().includes('purchase')
-                       || (i.acquisitionOrDisposition || '') === 'A';
+            const isBuy = _insiderTxnKind(i) === 'buy';
             const color = isBuy ? '#3fb950' : '#f85149';
             const label = isBuy ? 'Buy' : 'Sell';
             return `<li>
                 <span class="fp-list-date">${escHtml(_fpFmtDate(i.transactionDate || i.filingDate))}</span>
                 <span><strong>${escHtml(i.reportingName || i.typeOfOwner || '')}</strong> · <span style="color:${color};font-weight:600">${label}</span> <span style="color:var(--muted)">${escHtml(i.transactionType || '')}</span></span>
-                <span class="fp-list-amount" style="color:${color}">${_fpFmtInt(i.securitiesTransacted)}${i.price ? ' @ $' + _fpFmtNum(i.price, 2) : ''}</span>
+                <span class="fp-list-amount" style="color:${color}">${_fpFmtInt(i.securitiesTransacted)}${i.price ? ' @ $' + _fpFmtNum(i.price, 2) : ''}${i.url ? ` <a href="${escHtml(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:13px;margin-left:4px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>` : ''}</span>
             </li>`;
         }).join('');
         html += `<div class="fp-section fp-section--insiders">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Recent Insider Activity</div>
+                <button class="insider-view-all-btn" onclick="showInsiderPage()">View All</button>
             </div>
             <ul class="fp-list">${insiderItems}</ul>
         </div>`;
@@ -10265,6 +10674,7 @@ const _ESCAPE_PAGES = [
     ['transcriptPage',     () => hideTranscriptPage()],
     ['fundamentalsPage',   () => hideFundamentals()],
     ['analystPage',        () => hideAnalystActivity()],
+    ['insiderPage',        () => hideInsiderPage()],
     ['institutionalPage',  () => hideInstitutionalActivity()],
     ['chartPage',          () => hideChart()],
     ['analyzePage',        () => hideAnalyzePage()],
