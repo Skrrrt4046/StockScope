@@ -44,7 +44,7 @@
 
         .logo { font-size: 17px; font-weight: 700; color: var(--blue); white-space: nowrap; }
 
-        .search-row { display: flex; gap: 8px; flex: 1; min-width: 200px; max-width: 380px; }
+        .search-row { display: flex; gap: 8px; flex: 1; min-width: 200px; max-width: 380px; position: relative; }
 
         #tickerInput {
             flex: 1;
@@ -117,6 +117,7 @@
             gap: 10px;
             max-width: 460px;
             margin: 0 auto 28px;
+            position: relative;
         }
         .welcome-search input {
             flex: 1;
@@ -133,6 +134,74 @@
         .welcome-search input::placeholder { text-transform: none; font-weight: 400; letter-spacing: 0; color: var(--muted); }
         .welcome-search input:focus { outline: none; border-color: var(--blue); }
         .welcome-search .btn { padding: 12px 22px; font-size: 15px; border-radius: 10px; }
+
+        /* ── Universal search dropdown (stocks / ETFs / funds / institutions) ── */
+        .search-dd {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 0; right: 0;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+            max-height: 430px;
+            overflow-y: auto;
+            z-index: 300;
+            display: none;
+            text-align: left;
+        }
+        .search-dd.open { display: block; }
+        .search-dd-group {
+            padding: 9px 14px 3px;
+            font-size: 10.5px; font-weight: 700;
+            letter-spacing: 0.09em; text-transform: uppercase;
+            color: var(--muted);
+        }
+        .search-dd-item { display: flex; align-items: center; gap: 10px; padding: 8px 14px; cursor: pointer; }
+        .search-dd-item.active { background: var(--surface2); }
+        .search-dd-sym { font-weight: 700; font-size: 13.5px; min-width: 58px; letter-spacing: 0.03em; color: var(--text); }
+        .search-dd-name {
+            flex: 1; color: var(--muted); font-size: 12.5px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            font-weight: 400; text-transform: none; letter-spacing: 0;
+        }
+        .search-dd-badge {
+            font-size: 10px; font-weight: 600; padding: 2px 8px;
+            border-radius: 20px; border: 1px solid var(--border);
+            color: var(--muted); white-space: nowrap;
+            text-transform: none; letter-spacing: 0;
+        }
+
+        /* ── "Did you mean" similar-results page (no exact search match) ── */
+        .sim-item {
+            display: flex; align-items: center; gap: 12px;
+            padding: 11px 14px; cursor: pointer;
+            border-bottom: 1px solid var(--border);
+            border-radius: 6px;
+        }
+        .sim-item:last-child { border-bottom: none; }
+        .sim-item:hover { background: var(--surface2); }
+        .sim-sym { font-weight: 700; font-size: 14px; min-width: 64px; color: var(--blue); }
+        .sim-name {
+            flex: 1; color: var(--text); font-size: 13.5px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .sim-badge {
+            font-size: 10px; font-weight: 600; padding: 2px 8px;
+            border-radius: 20px; border: 1px solid var(--border);
+            color: var(--muted); white-space: nowrap;
+        }
+
+        /* ── Weight bars (fund sectors / institution industries) ── */
+        .wt-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; }
+        .wt-label {
+            width: 220px; min-width: 120px; color: var(--text);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .wt-bar-wrap { flex: 1; height: 8px; background: var(--surface2); border-radius: 4px; overflow: hidden; }
+        .wt-bar { height: 100%; background: var(--blue); border-radius: 4px; }
+        .wt-val { width: 64px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+        @media (max-width: 600px) { .wt-label { width: 130px; } }
         .recent-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 10px; }
 
         .key-prompt {
@@ -1482,6 +1551,16 @@
         .insider-search-input:focus { border-color: var(--blue); }
         .insider-search-input::placeholder { color: var(--muted); }
         .insider-filter-count { font-size: 12px; color: var(--muted); }
+        .ih-select {
+            padding: 5px 10px; border-radius: 6px; font-size: 12px;
+            border: 1px solid var(--border); background: var(--bg); color: var(--text);
+            cursor: pointer; outline: none; transition: border-color .15s;
+        }
+        .ih-select:focus { border-color: var(--blue); }
+        .ih-divider { width:1px; height:16px; background:var(--border); margin:0 4px; flex-shrink:0; }
+        .ih-th-sort { cursor:pointer; user-select:none; transition:color .12s; }
+        .ih-th-sort:hover { color: var(--text); }
+        .ih-th-active { color: var(--blue) !important; }
         .insider-totals {
             text-align: center; font-size: 13px; color: var(--muted);
             padding: 8px 0 4px; margin-bottom: 4px;
@@ -2410,8 +2489,9 @@
 <div class="topbar">
     <div class="logo" onclick="goHome()" style="cursor:pointer">StockScope</div>
     <div class="search-row">
-        <input id="tickerInput" type="text" placeholder="Ticker (e.g. AAPL)" maxlength="10" autocomplete="off" spellcheck="false" onfocus="this.select()" />
+        <input id="tickerInput" type="text" placeholder="Stocks, ETFs, funds, institutions…" maxlength="60" autocomplete="off" spellcheck="false" onfocus="this.select()" />
         <button class="btn" onclick="searchStock()">Search</button>
+        <div class="search-dd" id="searchDDtop"></div>
     </div>
     <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
     <a class="btn" href="/logout" style="border: 1px solid transparent; text-decoration: none; margin-left: auto;" title="Sign out">Sign out</a>
@@ -3042,6 +3122,131 @@ const Store = (() => {
 })();
 
 
+// ── Universal search dropdown ────────────────────────────────
+// The search bar matches more than stock tickers: the backend /api/search
+// returns stocks, ETFs, mutual funds (FMP symbol+name search) and 13F
+// institutions (name→CIK index). This component renders the grouped typeahead
+// under an input and routes a pick to the right page: symbols go through
+// quickSearch (whose profile check dispatches stock vs ETF vs fund page),
+// institutions go to showInstitutionPage(cik).
+const _searchDDs = [];
+
+function attachSearchDropdown(inputId, ddId, onSubmit) {
+    // Drop registrations whose input was removed from the DOM (renderWelcome
+    // recreates its input on every visit to the home screen).
+    for (let i = _searchDDs.length - 1; i >= 0; i--) {
+        if (!document.contains(_searchDDs[i].input)) _searchDDs.splice(i, 1);
+    }
+    const input = document.getElementById(inputId);
+    const dd    = document.getElementById(ddId);
+    if (!input || !dd) return;
+    const st = { input, dd, items: [], active: -1, timer: null, ctrl: null };
+    _searchDDs.push(st);
+
+    const close = () => {
+        dd.classList.remove('open');
+        dd.innerHTML = '';
+        st.items = []; st.active = -1;
+    };
+    st.close = close;
+
+    const pick = (item) => {
+        close();
+        if (item.type === 'institution') {
+            input.value = '';
+            showInstitutionPage(item.cik, item.name);
+        } else {
+            input.value = item.symbol;
+            quickSearch(item.symbol);
+        }
+    };
+
+    const setActive = (i) => {
+        st.active = i;
+        dd.querySelectorAll('.search-dd-item').forEach(el =>
+            el.classList.toggle('active', +el.dataset.idx === i));
+        const el = dd.querySelector(`.search-dd-item[data-idx="${i}"]`);
+        if (el) el.scrollIntoView({ block: 'nearest' });
+    };
+
+    const render = (res) => {
+        const securities = res.securities || [];
+        const groups = [
+            ['Stocks',       securities.filter(s => s.type === 'stock')],
+            ['ETFs',         securities.filter(s => s.type === 'etf')],
+            ['Mutual Funds', securities.filter(s => s.type === 'fund')],
+            ['Institutions', res.institutions || []],
+        ];
+        st.items = [];
+        let html = '';
+        for (const [label, list] of groups) {
+            if (!list.length) continue;
+            html += `<div class="search-dd-group">${label}</div>`;
+            for (const item of list.slice(0, 6)) {
+                const idx = st.items.length;
+                st.items.push(item);
+                html += item.type === 'institution'
+                    ? `<div class="search-dd-item" data-idx="${idx}">
+                           <span class="search-dd-name" style="color:var(--text);font-weight:600">${escHtml(item.name)}</span>
+                           <span class="search-dd-badge">13F</span>
+                       </div>`
+                    : `<div class="search-dd-item" data-idx="${idx}">
+                           <span class="search-dd-sym">${escHtml(item.symbol)}</span>
+                           <span class="search-dd-name">${escHtml(item.name)}</span>
+                           ${item.exchange ? `<span class="search-dd-badge">${escHtml(item.exchange)}</span>` : ''}
+                       </div>`;
+            }
+        }
+        if (!st.items.length) { close(); return; }
+        dd.innerHTML = html;
+        st.active = -1;
+        dd.classList.add('open');
+        dd.querySelectorAll('.search-dd-item').forEach(el => {
+            // mousedown (not click) so the pick beats the input's blur-close.
+            el.addEventListener('mousedown', e => { e.preventDefault(); pick(st.items[+el.dataset.idx]); });
+            el.addEventListener('mouseenter', () => setActive(+el.dataset.idx));
+        });
+    };
+
+    input.addEventListener('input', () => {
+        const q = input.value.trim();
+        clearTimeout(st.timer);
+        if (q.length < 2) { close(); return; }
+        st.timer = setTimeout(async () => {
+            if (st.ctrl) st.ctrl.abort();
+            st.ctrl = new AbortController();
+            try {
+                const res = await fi(`/api/search?q=${encodeURIComponent(q)}`, st.ctrl.signal);
+                if (input.value.trim() !== q) return;            // stale response
+                render(res || {});
+            } catch (e) { /* aborted or transient search failure — stay quiet */ }
+        }, 220);
+    });
+
+    input.addEventListener('keydown', (e) => {
+        const open = dd.classList.contains('open');
+        if (e.key === 'ArrowDown' && open) {
+            e.preventDefault();
+            setActive(Math.min(st.active + 1, st.items.length - 1));
+        } else if (e.key === 'ArrowUp' && open) {
+            e.preventDefault();
+            setActive(Math.max(st.active - 1, 0));
+        } else if (e.key === 'Escape' && open) {
+            close();
+        } else if (e.key === 'Enter') {
+            if (open && st.active >= 0) { e.preventDefault(); pick(st.items[st.active]); }
+            else { close(); onSubmit(); }
+        }
+    });
+
+    input.addEventListener('blur', () => setTimeout(close, 150));
+}
+
+function hideSearchDropdowns() {
+    _searchDDs.forEach(st => st.close && st.close());
+}
+
+
 // ── Init ─────────────────────────────────────────────────────
 function getRecentTickers() {
     return Store.getRecentTickers();
@@ -3055,15 +3260,15 @@ function renderWelcome() {
     const recent = getRecentTickers();
     document.getElementById('main').innerHTML = `
         <div class="welcome">
-            <h2>Stock Research at a Glance</h2>
-            <p>Enter a ticker symbol to get started.</p>
+            <h2>Research at a Glance</h2>
+            <p>Search a stock, ETF, mutual fund, or institution to get started.</p>
             <div class="welcome-search">
-                <input id="welcomeInput" type="text" placeholder="Search ticker…" maxlength="10"
+                <input id="welcomeInput" type="text" placeholder="Search stocks, ETFs, funds, institutions…" maxlength="60"
                     autocomplete="off" spellcheck="false"
-                    onkeydown="if(event.key==='Enter')welcomeSearch()"
                     oninput="this.value=this.value.toUpperCase()"
                     onfocus="this.select()" />
                 <button class="btn" onclick="welcomeSearch()">Search</button>
+                <div class="search-dd" id="searchDDwelcome"></div>
             </div>
             ${recent.length ? `
                 <div class="recent-label">Recently Searched</div>
@@ -3071,6 +3276,7 @@ function renderWelcome() {
                     ${recent.map(t => `<div class="hint-tag" onclick="quickSearch('${t}')">${t}</div>`).join('')}
                 </div>` : ''}
         </div>`;
+    attachSearchDropdown('welcomeInput', 'searchDDwelcome', welcomeSearch);
     document.getElementById('welcomeInput').focus();
 }
 
@@ -3100,9 +3306,7 @@ if (window.location.protocol === 'file:') {
     Store._hydrate().then(renderWelcome);
 }
 
-document.getElementById('tickerInput').addEventListener('keydown', e => {
-    if (e.key === 'Enter') searchStock();
-});
+attachSearchDropdown('tickerInput', 'searchDDtop', searchStock);
 
 function quickSearch(t) {
     document.getElementById('tickerInput').value = t;
@@ -6326,6 +6530,7 @@ async function searchStock() {
     const ticker = input.value.trim().toUpperCase();
     if (!ticker) return;
     input.value = ticker;
+    hideSearchDropdowns();
 
     if (_searchController) _searchController.abort();
     _searchController = new AbortController();
@@ -6338,6 +6543,18 @@ async function searchStock() {
     try {
         const abort = fallback => e => { if (e.name === 'AbortError') throw e; return fallback; };
 
+        // ── Type dispatch ──
+        // One profile call up front decides which page this symbol gets: ETFs
+        // and mutual funds have their own layout (loadFundPage); everything
+        // else continues to the stock page. The stock path reuses this profile
+        // (it's no longer in the parallel batch below).
+        const profile = await fi(`/api/profile/${ticker}`, signal).catch(abort({}));
+        if (signal.aborted) return;
+        if (profile && (profile.isEtf || profile.isFund)) {
+            await loadFundPage(ticker, profile.isEtf ? 'etf' : 'fund', profile, signal);
+            return;
+        }
+
         // ── Resilient parallel fetch ──
         // Every per-ticker endpoint falls back to a safe empty value on upstream
         // failure (FMP timeout, sparse coverage on a small-cap, etc.) so a single
@@ -6345,12 +6562,11 @@ async function searchStock() {
         // sentinel so we can distinguish "fetch failed" from "ticker doesn't exist"
         // — they need different error messages.
         const FETCH_FAILED = Symbol('quote-fetch-failed');
-        const [quote, profile, metrics, candles, news, recommendations, targets, institutional] = await Promise.all([
+        const [quote, metrics, candles, news, recommendations, targets, institutional] = await Promise.all([
             fi(`/api/quote/${ticker}`,            signal).catch(e => {
                 if (e.name === 'AbortError') throw e;
                 return FETCH_FAILED;
             }),
-            fi(`/api/profile/${ticker}`,         signal).catch(abort({})),
             fi(`/api/metrics/${ticker}`,         signal).catch(abort({})),
             fi(`/api/candles/${ticker}?range=6mo`,signal).catch(abort(null)),
             fi(`/api/news/${ticker}`,            signal).catch(abort([])),
@@ -6374,7 +6590,12 @@ async function searchStock() {
             (quote.c != null && quote.c !== 0) ||
             (quote.pc != null && quote.pc !== 0)
         );
-        if (!quoteOk) throw new Error(`Ticker "${ticker}" not found`);
+        if (!quoteOk) {
+            // No exact symbol match — offer similar results instead of an error.
+            const e = new Error(`Ticker "${ticker}" not found`);
+            e.code = 'NOT_FOUND';
+            throw e;
+        }
 
         // Backfill profile.name from the ticker symbol when the profile call
         // didn't return anything, so renderPage doesn't choke on undefined.
@@ -6387,6 +6608,12 @@ async function searchStock() {
                    recommendations || [], targets || {}, institutional);
     } catch (err) {
         if (err.name === 'AbortError') return;
+        // No exact symbol match → show similar search results instead of an
+        // error page (the typed text is often a company/fund/manager name).
+        if (err.code === 'NOT_FOUND') {
+            await showSimilarResults(ticker, signal);
+            return;
+        }
         console.error(err);
         // 401/403 = session expired, send the user back to the login page.
         if (err.message.includes('401') || err.message.includes('403')) {
@@ -6404,6 +6631,869 @@ async function searchStock() {
             </div>`;
     }
 }
+
+// ── Similar-results page (no exact search match) ─────────────
+// Shown when a typed search isn't a known symbol: instead of a "Could not
+// load data" error, run the same /api/search the dropdown uses and render the
+// matches as a clickable, grouped list. Items are kept in a module array and
+// picked by index (not inline string args) so names with quotes can't break
+// the onclick handlers.
+let _similarItems = [];
+
+function _pickSimilar(i) {
+    const item = _similarItems[i];
+    if (!item) return;
+    if (item.type === 'institution') showInstitutionPage(item.cik, item.name);
+    else quickSearch(item.symbol);
+}
+
+async function showSimilarResults(query, signal) {
+    const main = document.getElementById('main');
+    main.innerHTML = `${skelCard(1)}<div class="card">${skelLines(6)}</div>`;
+
+    let res = null;
+    try {
+        res = await fi(`/api/search?q=${encodeURIComponent(query)}`, signal);
+    } catch (e) {
+        if (e.name === 'AbortError') return;
+    }
+    if (signal && signal.aborted) return;
+
+    const securities   = res?.securities   || [];
+    const institutions = res?.institutions || [];
+    if (!securities.length && !institutions.length) {
+        main.innerHTML = `
+            <div class="error-box">
+                <strong>No results for "${escHtml(query)}"</strong>
+                <span>Nothing matched that search. Check the spelling, or try a
+                ticker symbol, company name, fund, or institution.</span>
+            </div>`;
+        return;
+    }
+
+    _similarItems = [];
+    const groups = [
+        ['Stocks',       securities.filter(s => s.type === 'stock')],
+        ['ETFs',         securities.filter(s => s.type === 'etf')],
+        ['Mutual Funds', securities.filter(s => s.type === 'fund')],
+        ['Institutions', institutions],
+    ];
+    let cards = '';
+    for (const [label, list] of groups) {
+        if (!list.length) continue;
+        let rows = '';
+        for (const item of list) {
+            const idx = _similarItems.length;
+            _similarItems.push(item);
+            rows += item.type === 'institution'
+                ? `<div class="sim-item" onclick="_pickSimilar(${idx})">
+                       <span class="sim-name" style="font-weight:600">${escHtml(item.name)}</span>
+                       <span class="sim-badge">13F</span>
+                   </div>`
+                : `<div class="sim-item" onclick="_pickSimilar(${idx})">
+                       <span class="sim-sym">${escHtml(item.symbol)}</span>
+                       <span class="sim-name">${escHtml(item.name)}</span>
+                       ${item.exchange ? `<span class="sim-badge">${escHtml(item.exchange)}</span>` : ''}
+                   </div>`;
+        }
+        cards += `<div class="card"><div class="card-title">${label}</div>${rows}</div>`;
+    }
+
+    main.innerHTML = `
+        <div class="card">
+            <div class="card-title">No exact match for "${escHtml(query)}"</div>
+            <p style="color:var(--muted);font-size:13.5px;margin:0">
+                Here are the closest matches — click one to open it.</p>
+        </div>
+        ${cards}`;
+
+    _chartTicker = null;   // not a research page — disable stock-only sub-pages
+}
+
+
+// ── ETF / mutual fund page ───────────────────────────────────
+// Same visual language as the stock page (header + tile grid + cards), but
+// built from /api/fund-overview (FMP's /etf/* endpoints, which answer for
+// mutual funds too). Reached from searchStock's type dispatch — never called
+// with a plain stock symbol.
+async function loadFundPage(ticker, kind, profile, signal) {
+    const abort = fallback => e => { if (e.name === 'AbortError') throw e; return fallback; };
+    const FETCH_FAILED = Symbol('quote-fetch-failed');
+    const [quote, overview, candles, news, fundHistory] = await Promise.all([
+        fi(`/api/quote/${ticker}`, signal).catch(e => {
+            if (e.name === 'AbortError') throw e;
+            return FETCH_FAILED;
+        }),
+        fi(`/api/fund-overview/${ticker}`,     signal).catch(abort({})),
+        fi(`/api/candles/${ticker}?range=6mo`, signal).catch(abort(null)),
+        fi(`/api/news/${ticker}`,              signal).catch(abort([])),
+        fi(`/api/fund-history/${ticker}`,      signal).catch(abort([])),
+    ]);
+    if (signal.aborted) return;
+
+    if (quote === FETCH_FAILED) {
+        throw new Error('Quote feed is unreachable right now. Please try again in a moment.');
+    }
+    const quoteOk = quote && (
+        (quote.c != null && quote.c !== 0) ||
+        (quote.pc != null && quote.pc !== 0)
+    );
+    if (!quoteOk) {
+        const e = new Error(`Symbol "${ticker}" not found`);
+        e.code = 'NOT_FOUND';
+        throw e;
+    }
+
+    saveRecentTicker(ticker);
+    renderFundPage(ticker, kind, quote, profile || {}, overview || {}, candles, news || [], fundHistory || []);
+}
+
+function renderFundPage(ticker, kind, quote, profile, overview, candles, newsItems, fundHistory) {
+    const info      = overview.info || {};
+    const sectors   = overview.sectors || [];
+    const countries = (overview.countries || []).filter(c => c.weight != null);
+    const holdings  = overview.topHoldings || [];
+
+    const isPos = (quote.d ?? 0) >= 0;
+    const cc    = isPos ? 'pos' : 'neg';
+    const sign  = isPos ? '+' : '';
+    const kindLabel = kind === 'etf' ? 'ETF' : 'Mutual Fund';
+    const name  = info.name || profile.name || ticker;
+
+    const symCell = s => s.symbol
+        ? `<a href="javascript:void(0)" onclick="quickSearch('${escHtml(s.symbol)}')"
+             style="color:var(--blue);text-decoration:none;font-weight:700">${escHtml(s.symbol)}</a>`
+        : '<span style="color:var(--muted)">—</span>';
+
+    document.getElementById('main').innerHTML = `
+        <!-- Header -->
+        <div class="stock-header">
+            <div class="company-left">
+                ${profile.logo ? `<img class="company-logo" src="${escHtml(profile.logo)}" alt="" onerror="this.style.display='none'" />` : ''}
+                <div>
+                    <div class="company-name">${escHtml(name)}</div>
+                    <div class="ticker-row">
+                        <span class="ticker-sym">${ticker}</span>
+                        <span class="badge" style="color:var(--blue);border-color:var(--blue)">${kindLabel}</span>
+                        ${info.assetClass ? `<span class="badge">${escHtml(info.assetClass)}</span>` : ''}
+                        ${info.company ? `<span class="badge">${escHtml(info.company)}</span>` : ''}
+                        ${profile.exchange ? `<span class="badge">${escHtml(profile.exchange)}</span>` : ''}
+                        ${info.website ? `<a class="key-link" href="${escHtml(info.website)}" target="_blank" rel="noopener">${escHtml(info.website.replace(/^https?:\/\//, '').replace(/\/.*$/, ''))}</a>` : ''}
+                    </div>
+                </div>
+            </div>
+            <div class="price-right">
+                <div class="spark-col">${sparkline(candles, isPos)}</div>
+                <div class="price-block">
+                    <div class="current-price">${fmtP(quote.c)}</div>
+                    <div class="price-change ${cc}">${sign}${fmtP(quote.d)} (${sign}${fmtN(quote.dp)}%)</div>
+                    <div class="price-note">Open ${fmtP(quote.o)} · Prev close ${fmtP(quote.pc)}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Snapshot -->
+        <div class="card">
+            <div class="card-title">${kindLabel} Snapshot</div>
+            <div class="grid">
+                ${met('Expense Ratio', info.expenseRatio != null ? fmtN(info.expenseRatio) + '%' : '—')}
+                ${met('AUM', fmtUsdRaw(info.aum))}
+                ${met('NAV', info.nav != null ? fmtP(info.nav) : '—', info.navCurrency && info.navCurrency !== 'USD' ? escHtml(info.navCurrency) : '')}
+                ${met('Holdings', info.holdingsCount ?? '—')}
+                ${met('Avg Volume', info.avgVolume ? fmtCount(info.avgVolume) : '—')}
+                ${met('Inception', info.inceptionDate ? escHtml(info.inceptionDate) : '—')}
+                ${met('Market Cap', fmtCap(profile.marketCapitalization))}
+            </div>
+        </div>
+
+        ${(fundHistory || []).length >= 2 ? `
+        <div class="card">
+            <div class="card-title">Price History</div>
+            ${fundPriceChartSvg(fundHistory)}
+        </div>` : ''}
+
+        ${sectors.length ? `
+        <div class="card">
+            <div class="card-title">Sector Weightings</div>
+            ${wtBars(sectors.map(s => ({ label: s.sector, weight: s.weight })))}
+        </div>` : ''}
+
+        ${holdings.length ? `
+        <div class="card">
+            <div class="card-title">Top Holdings</div>
+            <table class="ap-table">
+                <thead><tr>
+                    <th>#</th><th>Symbol</th><th>Name</th>
+                    <th class="ap-num">Weight</th><th class="ap-num">Shares</th><th class="ap-num">Market Value</th>
+                </tr></thead>
+                <tbody>
+                    ${holdings.map((h, i) => `<tr>
+                        <td style="color:var(--muted)">${i + 1}</td>
+                        <td>${symCell(h)}</td>
+                        <td>${escHtml(h.name || '')}</td>
+                        <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
+                        <td class="ap-num">${fmtCount(h.shares)}</td>
+                        <td class="ap-num">${fmtUsdRaw(h.marketValue)}</td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+            ${info.holdingsCount > holdings.length
+                ? `<div style="margin-top:10px;font-size:12px;color:var(--muted)">Top ${holdings.length} of ${info.holdingsCount} holdings</div>` : ''}
+        </div>` : ''}
+
+        ${countries.length > 1 ? `
+        <div class="card">
+            <div class="card-title">Country Exposure</div>
+            ${wtBars(countries.map(c => ({ label: c.country, weight: c.weight })))}
+        </div>` : ''}
+
+        ${info.description ? `
+        <div class="card">
+            <div class="card-title">About</div>
+            <p class="desc-text" style="color:var(--text)">${escHtml(info.description)}</p>
+            <div style="margin-top:12px;font-size:12px;color:var(--muted)">
+                ${[info.company && `Issuer: ${escHtml(info.company)}`,
+                   info.domicile && `Domicile: ${escHtml(info.domicile)}`,
+                   info.isin && `ISIN: ${escHtml(info.isin)}`].filter(Boolean).join(' · ')}
+            </div>
+        </div>` : ''}
+
+        ${newsItems.length ? `
+        <div class="card">
+            <div class="card-title">News</div>
+            <div class="news-note">${newsItems.length} article${newsItems.length !== 1 ? 's' : ''} found</div>
+            <div class="news-grid">${
+                newsItems.slice()
+                    .sort((a, b) => (b.datetime ?? 0) - (a.datetime ?? 0))
+                    .map(renderNews).join('')
+            }</div>
+        </div>` : ''}
+    `;
+
+    // Chart/fundamentals/analyst sub-pages are stock-only — clear the stock
+    // page's globals so their entry points no-op instead of showing stale data.
+    _chartTicker = null;
+}
+
+
+// ── Institution (13F manager) page ───────────────────────────
+// Keyed by SEC CIK, reached only from the search dropdown's Institutions
+// group. Same card language as the other research pages.
+
+// Holdings sub-page state — all filters reset when the page is opened.
+let _instHoldingsData = null;     // full institution payload (d) for the holdings page
+let _ihFilter     = 'all';   // type: all|share|put|call
+let _ihChange     = 'all';   // QoQ change: all|new|added|reduced|flat
+let _ihWeight     = 'all';   // portfolio weight: all|5|1|0.1|tiny
+let _ihSortCol    = null;    // null = default (value desc); else: value|weight|shares|chg|sym|name
+let _ihSortDir    = 'desc';  // 'asc' | 'desc'
+let _ihSortClicks = 0;       // clicks on the current column; reset on 3rd click
+let _ihSearch     = '';      // free-text symbol/company search
+
+async function showInstitutionPage(cik, name) {
+    hideSearchDropdowns();
+    if (_searchController) _searchController.abort();
+    _searchController = new AbortController();
+    const { signal } = _searchController;
+
+    document.getElementById('main').innerHTML = skeletonPage();
+    try {
+        const data = await fi(`/api/institution/${cik}`, signal);
+        if (signal.aborted) return;
+        if (!data || !data.cik) throw new Error('No 13F filings found for this institution.');
+        renderInstitutionPage(data, name);
+    } catch (err) {
+        if (err.name === 'AbortError') return;
+        console.error(err);
+        document.getElementById('main').innerHTML = `
+            <div class="error-box">
+                <strong>Could not load data for "${escHtml(name || cik)}"</strong>
+                <span>${escHtml(err.message)}</span>
+            </div>`;
+    }
+}
+
+function renderInstitutionPage(d, fallbackName) {
+    _instHoldingsData = d;      // preserve for the "View All Holdings" sub-page
+    const s    = d.summary || {};
+    const name = d.name || fallbackName || `CIK ${d.cik}`;
+    const chgPct = s.changeInMarketValuePct;
+    const pn = v => (v ?? 0) >= 0 ? 'pos' : 'neg';
+    const signed = v => v == null ? '—' : (v >= 0 ? '+' : '') + fmtN(v) + '%';
+
+    const allHoldings = d.holdings || [];
+    const holdings = allHoldings.slice(0, 100);   // main page shows top 100
+    const totalVal = d.totalValue || s.marketValue;
+
+    const symCell = h => h.symbol
+        ? `<a href="javascript:void(0)" onclick="quickSearch('${escHtml(h.symbol)}')"
+             style="color:var(--blue);text-decoration:none;font-weight:700">${escHtml(h.symbol)}</a>`
+        : '<span style="color:var(--muted)">—</span>';
+    const pcBadge = h => {
+        const pc = (h.putCallShare || '').toLowerCase();
+        if (pc.startsWith('put'))  return ' <span class="badge" style="color:var(--red);border-color:var(--red)">PUT</span>';
+        if (pc.startsWith('call')) return ' <span class="badge" style="color:var(--green);border-color:var(--green)">CALL</span>';
+        return '';
+    };
+    const chgCell = h => {
+        if (h.isNew) return '<span style="color:var(--gold);font-weight:700">NEW</span>';
+        if (h.sharesChange == null) return '<span style="color:var(--muted)">—</span>';
+        if (h.sharesChange === 0)   return '<span style="color:var(--muted)">0</span>';
+        const pos = h.sharesChange > 0;
+        return `<span class="${pos ? 'pos' : 'neg'}">${pos ? '+' : '−'}${fmtCount(Math.abs(h.sharesChange))}</span>`;
+    };
+
+    document.getElementById('main').innerHTML = `
+        <!-- Header -->
+        <div class="stock-header">
+            <div class="company-left">
+                <div>
+                    <div class="company-name">${escHtml(name)}</div>
+                    <div class="ticker-row">
+                        <span class="badge" style="color:var(--blue);border-color:var(--blue)">Institution · 13F</span>
+                        <span class="badge">CIK ${escHtml(d.cik)}</span>
+                        ${d.asOf ? `<span class="badge">Q${d.quarter} ${d.year} · filed as of ${escHtml(d.asOf)}</span>` : ''}
+                    </div>
+                </div>
+            </div>
+            <div class="price-right">
+                <div class="price-block">
+                    <div class="current-price">${fmtUsdRaw(s.marketValue ?? totalVal)}</div>
+                    <div class="price-change ${pn(chgPct)}">${signed(chgPct)}</div>
+                    <div class="price-note">Portfolio value · change vs prior quarter</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Portfolio stats -->
+        <div class="card">
+            <div class="card-title">Portfolio Stats</div>
+            <div class="grid">
+                ${met('Positions', d.positionsCount ?? s.portfolioSize ?? '—')}
+                ${met('Added', s.securitiesAdded ?? '—', 'new positions', 'pos')}
+                ${met('Removed', s.securitiesRemoved ?? '—', 'closed positions', 'neg')}
+                ${met('Avg Holding', s.averageHoldingPeriod != null ? s.averageHoldingPeriod + ' qtrs' : '—')}
+                ${met('Turnover', s.turnover != null ? fmtN(s.turnover) + '%' : '—', 'last quarter')}
+                ${met('1Y Return', signed(s.perf1yPct), '', pn(s.perf1yPct))}
+                ${met('1Y vs S&P 500', signed(s.perf1yVsSp500Pct), '', pn(s.perf1yVsSp500Pct))}
+                ${met('3Y Return', signed(s.perf3yPct), '', pn(s.perf3yPct))}
+            </div>
+        </div>
+
+        ${(d.aumHistory || []).length > 1 ? `
+        <div class="card">
+            <div class="card-title">Portfolio Value History</div>
+            ${aumChartSvg(d.aumHistory)}
+        </div>` : ''}
+
+        ${(d.industries || []).length ? `
+        <div class="card">
+            <div class="card-title">Industry Allocation</div>
+            ${wtBars(d.industries.slice(0, 12).map(b => ({ label: b.industry, weight: b.weight })))}
+        </div>` : ''}
+
+        ${holdings.length ? `
+        <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Holdings</div>
+                <a href="javascript:void(0)" onclick="showInstitutionHoldingsPage()"
+                   style="color:var(--blue);text-decoration:none;font-size:13px;font-weight:600">View All →</a>
+            </div>
+            <table class="ap-table">
+                <thead><tr>
+                    <th>#</th><th>Symbol</th><th>Company</th>
+                    <th class="ap-num">Market Value</th><th class="ap-num">% of Portfolio</th>
+                    <th class="ap-num">Shares</th><th class="ap-num">Δ Shares (QoQ)</th>
+                </tr></thead>
+                <tbody>
+                    ${holdings.map((h, i) => `<tr>
+                        <td style="color:var(--muted)">${i + 1}</td>
+                        <td style="white-space:nowrap">${symCell(h)}${pcBadge(h)}</td>
+                        <td>${escHtml(h.name || '')}</td>
+                        <td class="ap-num">${fmtUsdRaw(h.value)}</td>
+                        <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
+                        <td class="ap-num">${fmtCount(h.shares)}</td>
+                        <td class="ap-num">${chgCell(h)}</td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+            ${allHoldings.length > 100 ? `<div style="margin-top:10px;font-size:12px;color:var(--muted)">Top 100 of ${allHoldings.length} positions by market value</div>` : ''}
+        </div>` : `
+        <div class="card">
+            <div class="card-title">Holdings</div>
+            <p style="color:var(--muted);font-size:13px">No portfolio holdings available for the latest quarter.</p>
+        </div>`}
+    `;
+
+    _chartTicker = null;   // stock-only sub-pages must not act on a stale ticker
+}
+
+// ── Shared helpers for the fund / institution pages ──────────
+// Raw-dollar formatter (fmtCap takes millions; AUM and 13F values arrive in
+// plain dollars).
+function fmtUsdRaw(v) {
+    if (v == null || isNaN(v)) return '—';
+    const n = Number(v);
+    if (n >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
+    if (n >= 1e9)  return '$' + (n / 1e9).toFixed(2)  + 'B';
+    if (n >= 1e6)  return '$' + (n / 1e6).toFixed(2)  + 'M';
+    if (n >= 1e3)  return '$' + (n / 1e3).toFixed(1)  + 'K';
+    return '$' + Math.round(n).toLocaleString();
+}
+
+// Raw-count formatter (shares, volume — fmtVol/fmtShares assume millions).
+function fmtCount(v) {
+    if (v == null || isNaN(v)) return '—';
+    const n = Number(v);
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return Math.round(n).toLocaleString();
+}
+
+// Horizontal weight bars, scaled to the largest row.
+function wtBars(rows) {
+    const valid = rows.filter(r => r.weight != null && r.label);
+    if (!valid.length) return '';
+    const maxW = Math.max(...valid.map(r => r.weight), 0.0001);
+    return valid.map(r => `
+        <div class="wt-row">
+            <div class="wt-label" title="${escHtml(r.label)}">${escHtml(r.label)}</div>
+            <div class="wt-bar-wrap"><div class="wt-bar" style="width:${Math.max(0, Math.min(100, r.weight / maxW * 100))}%"></div></div>
+            <div class="wt-val">${fmtN(r.weight)}%</div>
+        </div>`).join('');
+}
+
+// Area chart of the manager's quarterly portfolio value (13F market value).
+// Y-axis labels are HTML (not SVG text) so they don't stretch with the SVG.
+// Hover shows a crosshair + tooltip via _aumHover / _aumLeave.
+function aumChartSvg(history) {
+    const pts = (history || []).filter(h => h && h.marketValue != null && h.marketValue > 0);
+    if (pts.length < 2) return '';
+    const W = 600, H = 140;
+    const vals = pts.map(p => p.marketValue);
+    const mn = Math.min(...vals), mx = Math.max(...vals);
+    const range = (mx - mn) || 1;
+
+    const cx = i => (i / (vals.length - 1)) * W;
+    const cy = v => H - ((v - mn) / range) * (H - 16) - 8;
+
+    const coords = vals.map((v, i) => `${cx(i).toFixed(1)},${cy(v).toFixed(1)}`).join(' ');
+
+    // 5 evenly-spaced Y-axis ticks
+    const tickVals = Array.from({length: 5}, (_, i) => mn + (i / 4) * range);
+    const gridLines = tickVals.map(v => {
+        const y = cy(v).toFixed(1);
+        return `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="var(--border)" stroke-width="1" stroke-dasharray="3,4" vector-effect="non-scaling-stroke"/>`;
+    }).join('');
+    const yLabels = tickVals.map(v => {
+        const top = cy(v).toFixed(0);
+        return `<span style="position:absolute;right:8px;top:${top}px;transform:translateY(-50%);font-size:10px;color:var(--muted);white-space:nowrap;line-height:1">${fmtUsdRaw(v)}</span>`;
+    }).join('');
+
+    // Compact point data for hover: [date, val, viewBoxX, viewBoxY]
+    const aumData = JSON.stringify(pts.map((p, i) => [p.date, p.marketValue, +cx(i).toFixed(2), +cy(p.marketValue).toFixed(2)]));
+
+    const first = pts[0], last = pts[pts.length - 1];
+    return `
+        <div style="display:flex;align-items:stretch">
+            <div style="width:58px;min-width:58px;position:relative;height:${H}px;flex-shrink:0;overflow:visible">
+                ${yLabels}
+                <div style="position:absolute;right:0;top:0;height:${H}px;width:1px;background:var(--border)"></div>
+            </div>
+            <div style="flex:1;position:relative">
+                <svg id="aum-svg" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+                     style="display:block;cursor:crosshair" data-pts='${aumData}'
+                     onmousemove="_aumHover(this,event)" onmouseleave="_aumLeave()">
+                    <defs><linearGradient id="aumg" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="var(--blue)" stop-opacity="0.28"/>
+                        <stop offset="100%" stop-color="var(--blue)" stop-opacity="0"/>
+                    </linearGradient></defs>
+                    ${gridLines}
+                    <polygon points="0,${H} ${coords} ${W},${H}" fill="url(#aumg)"/>
+                    <polyline points="${coords}" fill="none" stroke="var(--blue)" stroke-width="2"
+                              stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                    <line id="aum-cursor" x1="0" y1="0" x2="0" y2="${H}"
+                          stroke="var(--muted)" stroke-width="1" stroke-dasharray="3,3"
+                          vector-effect="non-scaling-stroke" style="display:none"/>
+                    <circle id="aum-dot" cx="0" cy="0" r="4" fill="var(--blue)"
+                            stroke="var(--bg)" stroke-width="2"
+                            vector-effect="non-scaling-stroke" style="display:none"/>
+                </svg>
+                <div id="aum-tip" style="position:absolute;top:0;left:0;pointer-events:none;display:none;
+                     background:var(--surface);border:1px solid var(--border);border-radius:6px;
+                     padding:5px 10px;font-size:12px;white-space:nowrap;
+                     box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:10"></div>
+            </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--muted);padding-left:60px">
+            <span>${escHtml(first.date || '')} · ${fmtUsdRaw(first.marketValue)}</span>
+            <span>Peak ${fmtUsdRaw(mx)}</span>
+            <span>${escHtml(last.date || '')} · ${fmtUsdRaw(last.marketValue)}</span>
+        </div>`;
+}
+
+function _aumHover(svg, e) {
+    let pts;
+    try { pts = JSON.parse(svg.dataset.pts || '[]'); } catch { return; }
+    if (!pts.length) return;
+    const W = 600, H = 140;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const vbX = (e.clientX - rect.left) * (W / rect.width);
+
+    // nearest data point
+    let closest = 0, minDist = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(p[2] - vbX); if (d < minDist) { minDist = d; closest = i; } });
+    const [date, val, pX, pY] = pts[closest];
+
+    const cursor = document.getElementById('aum-cursor');
+    if (cursor) { cursor.setAttribute('x1', pX); cursor.setAttribute('x2', pX); cursor.style.display = ''; }
+    const dot = document.getElementById('aum-dot');
+    if (dot) { dot.setAttribute('cx', pX); dot.setAttribute('cy', pY); dot.style.display = ''; }
+
+    const tip = document.getElementById('aum-tip');
+    if (!tip) return;
+    tip.innerHTML = `<span style="color:var(--muted);margin-right:6px">${escHtml(date)}</span><strong style="color:var(--fg)">${fmtUsdRaw(val)}</strong>`;
+    tip.style.display = 'block';
+    const tipW = tip.offsetWidth || 140;
+    const dotPxX = pX / W * rect.width;
+    let left = dotPxX + 14;
+    if (left + tipW > rect.width - 4) left = dotPxX - tipW - 14;
+    tip.style.left = Math.max(0, left).toFixed(0) + 'px';
+    tip.style.top = Math.max(4, pY - 32).toFixed(0) + 'px';
+}
+
+function _aumLeave() {
+    const cursor = document.getElementById('aum-cursor');
+    if (cursor) cursor.style.display = 'none';
+    const dot = document.getElementById('aum-dot');
+    if (dot) dot.style.display = 'none';
+    const tip = document.getElementById('aum-tip');
+    if (tip) tip.style.display = 'none';
+}
+
+// ── ETF / fund price history chart ───────────────────────────
+// Monthly EOD close prices going back to inception, with Y-axis labels,
+// vertical year tick lines, and a hover crosshair+tooltip.
+function fundPriceChartSvg(history) {
+    const pts = (history || []).filter(h => h && h.price != null && h.price > 0);
+    if (pts.length < 2) return '';
+    const W = 600, H = 160;
+    const prices = pts.map(p => p.price);
+    const mn = Math.min(...prices), mx = Math.max(...prices);
+    const range = (mx - mn) || 1;
+
+    const cx = i => (i / (pts.length - 1)) * W;
+    const cy = v => H - ((v - mn) / range) * (H - 16) - 8;
+
+    const coords = pts.map((p, i) => `${cx(i).toFixed(1)},${cy(p.price).toFixed(1)}`).join(' ');
+
+    // Y-axis: 5 ticks with smart decimal precision
+    const tickVals = Array.from({length: 5}, (_, i) => mn + (i / 4) * range);
+    const pLabel = v => fmtP(v, v >= 10 ? 0 : 2);
+    const gridLines = tickVals.map(v =>
+        `<line x1="0" y1="${cy(v).toFixed(1)}" x2="${W}" y2="${cy(v).toFixed(1)}"
+               stroke="var(--border)" stroke-width="1" stroke-dasharray="3,4"
+               vector-effect="non-scaling-stroke"/>`
+    ).join('');
+    const yLabels = tickVals.map(v =>
+        `<span style="position:absolute;right:8px;top:${cy(v).toFixed(0)}px;transform:translateY(-50%);font-size:10px;color:var(--muted);white-space:nowrap;line-height:1">${pLabel(v)}</span>`
+    ).join('');
+
+    // X-axis: vertical year lines + HTML year labels below the SVG.
+    // Step = 1yr / 2yr / 5yr / 10yr depending on history length.
+    const y0 = parseInt(pts[0].date), y1 = parseInt(pts[pts.length - 1].date);
+    const span = y1 - y0;
+    const step = span > 30 ? 10 : span > 15 ? 5 : span > 7 ? 2 : 1;
+    const yearLines = [], yearLabels = [];
+    for (let yr = (Math.floor(y0 / step) + 1) * step; yr <= y1; yr += step) {
+        const idx = pts.findIndex(p => parseInt(p.date) >= yr);
+        if (idx < 1 || idx >= pts.length - 1) continue;
+        const x = cx(idx).toFixed(1);
+        const pct = (idx / (pts.length - 1) * 100).toFixed(2);
+        yearLines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${H}"
+            stroke="var(--border)" stroke-width="1" stroke-dasharray="2,6"
+            vector-effect="non-scaling-stroke"/>`);
+        yearLabels.push(`<span style="position:absolute;left:${pct}%;transform:translateX(-50%);font-size:10px;color:var(--muted);white-space:nowrap">${yr}</span>`);
+    }
+
+    // Point data for hover: [date, price, viewBoxX, viewBoxY]
+    const chartData = JSON.stringify(pts.map((p, i) => [p.date, p.price, +cx(i).toFixed(2), +cy(p.price).toFixed(2)]));
+    const first = pts[0], last = pts[pts.length - 1];
+
+    return `
+        <div style="display:flex;align-items:stretch">
+            <div style="width:58px;min-width:58px;position:relative;height:${H}px;flex-shrink:0;overflow:visible">
+                ${yLabels}
+                <div style="position:absolute;right:0;top:0;height:${H}px;width:1px;background:var(--border)"></div>
+            </div>
+            <div style="flex:1;position:relative">
+                <svg id="fund-svg" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+                     style="display:block;cursor:crosshair" data-pts='${chartData}'
+                     onmousemove="_fundHover(this,event)" onmouseleave="_fundLeave()">
+                    <defs><linearGradient id="fundg" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="var(--blue)" stop-opacity="0.25"/>
+                        <stop offset="100%" stop-color="var(--blue)" stop-opacity="0"/>
+                    </linearGradient></defs>
+                    ${gridLines}${yearLines.join('')}
+                    <polygon points="0,${H} ${coords} ${W},${H}" fill="url(#fundg)"/>
+                    <polyline points="${coords}" fill="none" stroke="var(--blue)" stroke-width="2"
+                              stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                    <line id="fund-cursor" x1="0" y1="0" x2="0" y2="${H}"
+                          stroke="var(--muted)" stroke-width="1" stroke-dasharray="3,3"
+                          vector-effect="non-scaling-stroke" style="display:none"/>
+                    <circle id="fund-dot" cx="0" cy="0" r="4" fill="var(--blue)"
+                            stroke="var(--bg)" stroke-width="2"
+                            vector-effect="non-scaling-stroke" style="display:none"/>
+                </svg>
+                ${yearLabels.length ? `<div style="position:relative;height:18px;margin-top:1px">${yearLabels.join('')}</div>` : ''}
+                <div id="fund-tip" style="position:absolute;top:0;left:0;pointer-events:none;display:none;
+                     background:var(--surface);border:1px solid var(--border);border-radius:6px;
+                     padding:5px 10px;font-size:12px;white-space:nowrap;
+                     box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:10"></div>
+            </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--muted);padding-left:60px">
+            <span>${escHtml(first.date)} · ${fmtP(first.price)}</span>
+            <span>Peak ${pLabel(mx)}</span>
+            <span>${escHtml(last.date)} · ${fmtP(last.price)}</span>
+        </div>`;
+}
+
+function _fundHover(svg, e) {
+    let pts;
+    try { pts = JSON.parse(svg.dataset.pts || '[]'); } catch { return; }
+    if (!pts.length) return;
+    const W = 600;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const vbX = (e.clientX - rect.left) * (W / rect.width);
+    let closest = 0, minDist = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(p[2] - vbX); if (d < minDist) { minDist = d; closest = i; } });
+    const [date, price, pX, pY] = pts[closest];
+
+    const cursor = document.getElementById('fund-cursor');
+    if (cursor) { cursor.setAttribute('x1', pX); cursor.setAttribute('x2', pX); cursor.style.display = ''; }
+    const dot = document.getElementById('fund-dot');
+    if (dot) { dot.setAttribute('cx', pX); dot.setAttribute('cy', pY); dot.style.display = ''; }
+
+    const tip = document.getElementById('fund-tip');
+    if (!tip) return;
+    tip.innerHTML = `<span style="color:var(--muted);margin-right:6px">${escHtml(date)}</span><strong style="color:var(--fg)">${fmtP(price)}</strong>`;
+    tip.style.display = 'block';
+    const tipW = tip.offsetWidth || 120;
+    const dotPxX = pX / W * rect.width;
+    let left = dotPxX + 14;
+    if (left + tipW > rect.width - 4) left = dotPxX - tipW - 14;
+    tip.style.left = Math.max(0, left).toFixed(0) + 'px';
+    tip.style.top = Math.max(4, pY - 32).toFixed(0) + 'px';
+}
+
+function _fundLeave() {
+    const cursor = document.getElementById('fund-cursor');
+    if (cursor) cursor.style.display = 'none';
+    const dot = document.getElementById('fund-dot');
+    if (dot) dot.style.display = 'none';
+    const tip = document.getElementById('fund-tip');
+    if (tip) tip.style.display = 'none';
+}
+
+// ── Institution holdings sub-page ────────────────────────────
+// Full filterable / searchable list of all 13F positions for a manager.
+// Data comes from _instHoldingsData (set when the institution page loaded —
+// no second network call). Filters are kept in module-level state so typing
+// in the search box doesn't reset other filters.
+
+function showInstitutionHoldingsPage() {
+    if (!_instHoldingsData) return;
+    _ihFilter = 'all'; _ihChange = 'all'; _ihWeight = 'all';
+    _ihSortCol = null; _ihSortDir = 'desc'; _ihSortClicks = 0; _ihSearch = '';
+    _renderIhPage();
+}
+
+function _renderIhPage() {
+    const d    = _instHoldingsData;
+    const name = d.name || `CIK ${d.cik}`;
+    const qTag = d.year && d.quarter ? ` · Q${d.quarter} ${d.year}` : '';
+    document.getElementById('main').innerHTML = `
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+            <button class="insider-filter-btn" onclick="renderInstitutionPage(_instHoldingsData)"
+                    style="flex-shrink:0;padding:6px 14px">← Back</button>
+            <div>
+                <div class="company-name">${escHtml(name)}</div>
+                <div class="ticker-row">
+                    <span class="badge" style="color:var(--blue);border-color:var(--blue)">All Holdings${escHtml(qTag)}</span>
+                    <span class="badge">${(d.holdings || []).length} positions</span>
+                </div>
+            </div>
+        </div>
+        <div class="card" style="padding:16px 20px">
+            <div id="ihControls"></div>
+        </div>`;
+    _renderIhBar();
+}
+
+function _renderIhBar() {
+    const c = document.getElementById('ihControls');
+    if (!c) return;
+    const btn = (val, cur, fn, label) =>
+        `<button class="insider-filter-btn${cur === val ? ' active' : ''}" onclick="${fn}('${val}')">${escHtml(label)}</button>`;
+    c.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <input type="text" class="insider-search-input" id="ihSearchInput"
+                   placeholder="Search symbol or company…"
+                   value="${escHtml(_ihSearch)}" oninput="_setIhSearch(this.value)"
+                   style="flex:1;max-width:300px;min-width:140px;margin-left:0">
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+            <span style="font-size:11px;color:var(--muted)">Type</span>
+            ${btn('all',   _ihFilter, '_setIhFilter', 'All')}
+            ${btn('share', _ihFilter, '_setIhFilter', 'Shares')}
+            ${btn('put',   _ihFilter, '_setIhFilter', 'Puts')}
+            ${btn('call',  _ihFilter, '_setIhFilter', 'Calls')}
+            <span class="ih-divider"></span>
+            <span style="font-size:11px;color:var(--muted)">Change</span>
+            ${btn('all',     _ihChange, '_setIhChange', 'All')}
+            ${btn('new',     _ihChange, '_setIhChange', 'New')}
+            ${btn('added',   _ihChange, '_setIhChange', 'Added')}
+            ${btn('reduced', _ihChange, '_setIhChange', 'Reduced')}
+            ${btn('flat',    _ihChange, '_setIhChange', 'No Change')}
+            <span class="ih-divider"></span>
+            <span style="font-size:11px;color:var(--muted)">Weight</span>
+            ${btn('all',  _ihWeight, '_setIhWeight', 'All')}
+            ${btn('5',    _ihWeight, '_setIhWeight', '≥ 5%')}
+            ${btn('1',    _ihWeight, '_setIhWeight', '≥ 1%')}
+            ${btn('0.1',  _ihWeight, '_setIhWeight', '≥ 0.1%')}
+            ${btn('tiny', _ihWeight, '_setIhWeight', '< 0.1%')}
+        </div>
+        <div id="ihCount" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+        <div id="ihTableWrap"></div>`;
+    _renderIhTable();
+}
+
+function _ihFiltered() {
+    const hlds = (_instHoldingsData && _instHoldingsData.holdings) || [];
+    const q = _ihSearch.toLowerCase().trim();
+    return hlds.filter(h => {
+        const pc = (h.putCallShare || '').toLowerCase();
+        if (_ihFilter === 'share' && (pc.startsWith('put') || pc.startsWith('call'))) return false;
+        if (_ihFilter === 'put'   && !pc.startsWith('put'))  return false;
+        if (_ihFilter === 'call'  && !pc.startsWith('call')) return false;
+        if (_ihChange === 'new'     && !h.isNew) return false;
+        if (_ihChange === 'added'   && !(h.sharesChange > 0 && !h.isNew)) return false;
+        if (_ihChange === 'reduced' && !(h.sharesChange < 0)) return false;
+        if (_ihChange === 'flat'    && !(h.sharesChange === 0)) return false;
+        const w = h.weight || 0;
+        if (_ihWeight === '5'    && w < 5)   return false;
+        if (_ihWeight === '1'    && w < 1)   return false;
+        if (_ihWeight === '0.1'  && w < 0.1) return false;
+        if (_ihWeight === 'tiny' && w >= 0.1) return false;
+        if (q && !(h.symbol || '').toLowerCase().includes(q) && !(h.name || '').toLowerCase().includes(q)) return false;
+        return true;
+    }).sort((a, b) => {
+        const col = _ihSortCol || 'value';
+        const d   = _ihSortDir === 'asc' ? 1 : -1;
+        if (col === 'value')  return d * ((a.value  || 0) - (b.value  || 0));
+        if (col === 'weight') return d * ((a.weight || 0) - (b.weight || 0));
+        if (col === 'shares') return d * ((a.shares || 0) - (b.shares || 0));
+        if (col === 'chg')    return d * ((a.sharesChange || 0) - (b.sharesChange || 0));
+        if (col === 'sym')    return d * (a.symbol || '').localeCompare(b.symbol || '');
+        if (col === 'name')   return d * (a.name   || '').localeCompare(b.name   || '');
+        return 0;
+    });
+}
+
+function _renderIhTable() {
+    const wrap  = document.getElementById('ihTableWrap');
+    const count = document.getElementById('ihCount');
+    if (!wrap) return;
+
+    const rows = _ihFiltered();
+    const total = (_instHoldingsData && _instHoldingsData.holdings || []).length;
+    if (count) count.textContent = `Showing ${rows.length} of ${total} position${total !== 1 ? 's' : ''}`;
+
+    if (!rows.length) {
+        wrap.innerHTML = `<p style="color:var(--muted);font-size:13px;padding:8px 0">No positions match the current filters.</p>`;
+        return;
+    }
+
+    const symCell = h => h.symbol
+        ? `<a href="javascript:void(0)" onclick="quickSearch('${escHtml(h.symbol)}')"
+             style="color:var(--blue);text-decoration:none;font-weight:700">${escHtml(h.symbol)}</a>`
+        : '<span style="color:var(--muted)">—</span>';
+    const pcBadge = h => {
+        const pc = (h.putCallShare || '').toLowerCase();
+        if (pc.startsWith('put'))  return ' <span class="badge" style="color:var(--red);border-color:var(--red)">PUT</span>';
+        if (pc.startsWith('call')) return ' <span class="badge" style="color:var(--green);border-color:var(--green)">CALL</span>';
+        return '';
+    };
+    const chgCell = h => {
+        if (h.isNew) return '<span style="color:var(--gold);font-weight:700">NEW</span>';
+        if (h.sharesChange == null) return '<span style="color:var(--muted)">—</span>';
+        if (h.sharesChange === 0)   return '<span style="color:var(--muted)">0</span>';
+        const pos = h.sharesChange > 0;
+        return `<span class="${pos ? 'pos' : 'neg'}">${pos ? '+' : '−'}${fmtCount(Math.abs(h.sharesChange))}</span>`;
+    };
+
+    // Sortable th helper — highlights active column and shows direction arrow.
+    // Arrow: ↓ = desc (default for numerics), ↑ = asc.
+    const effectiveCol = _ihSortCol || 'value';
+    const arrow = col => effectiveCol === col ? (_ihSortDir === 'asc' ? ' ↑' : ' ↓') : '';
+    const th = (col, label, extra = '') => {
+        const active = effectiveCol === col;
+        const title = active
+            ? (_ihSortClicks < 2 ? `Click to reverse sort` : `Click to reset sort`)
+            : `Sort by ${label}`;
+        return `<th class="${extra}ih-th-sort${active ? ' ih-th-active' : ''}"
+                    onclick="_clickIhSort('${col}')" title="${title}">${label}${arrow(col)}</th>`;
+    };
+
+    wrap.innerHTML = `<table class="ap-table">
+        <thead><tr>
+            <th>#</th>
+            ${th('sym',    'Symbol')}
+            ${th('name',   'Company')}
+            ${th('value',  'Market Value',   'ap-num ')}
+            ${th('weight', '% of Portfolio', 'ap-num ')}
+            ${th('shares', 'Shares',         'ap-num ')}
+            ${th('chg',    'Δ Shares (QoQ)', 'ap-num ')}
+        </tr></thead>
+        <tbody>${rows.map((h, i) => `<tr>
+            <td style="color:var(--muted)">${i + 1}</td>
+            <td style="white-space:nowrap">${symCell(h)}${pcBadge(h)}</td>
+            <td>${escHtml(h.name || '')}</td>
+            <td class="ap-num">${fmtUsdRaw(h.value)}</td>
+            <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
+            <td class="ap-num">${fmtCount(h.shares)}</td>
+            <td class="ap-num">${chgCell(h)}</td>
+        </tr>`).join('')}</tbody>
+    </table>`;
+}
+
+function _clickIhSort(col) {
+    const defaultDirs = { value:'desc', weight:'desc', shares:'desc', chg:'desc', sym:'asc', name:'asc' };
+    if (_ihSortCol === col) {
+        _ihSortClicks++;
+        if (_ihSortClicks >= 3) {
+            // Third click: reset to default (value desc)
+            _ihSortCol = null; _ihSortDir = 'desc'; _ihSortClicks = 0;
+        } else {
+            _ihSortDir = _ihSortDir === 'asc' ? 'desc' : 'asc';
+        }
+    } else {
+        _ihSortCol    = col;
+        _ihSortDir    = defaultDirs[col] || 'desc';
+        _ihSortClicks = 1;
+    }
+    _renderIhTable();
+}
+
+function _setIhFilter(v)  { _ihFilter = v; _renderIhBar(); }
+function _setIhChange(v)  { _ihChange = v; _renderIhBar(); }
+function _setIhWeight(v)  { _ihWeight = v; _renderIhBar(); }
+function _setIhSearch(v)  { _ihSearch = v; _renderIhTable(); }
+
 
 // ── Local server fetch ────────────────────────────────────────
 async function fi(path, signal) {

@@ -33,6 +33,7 @@ from fmp import (
     _institutional_activity_fmp, _institutional_activity_stream,
     _fundamentals_fmp, _analyst_activity_fmp, _insider_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
+    _search_fmp, _fund_overview_fmp, _fund_history_fmp, _institution_fmp,
 )
 import ai
 import analyze
@@ -212,6 +213,19 @@ def api(endpoint, ticker):
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
     return handler(ticker.upper())
+
+
+# ── Universal search ──────────────────────────────────────────
+# Off the /api/<endpoint>/<ticker> dispatcher because the query is free text
+# (institution names contain spaces), so it travels as ?q= instead of a path
+# segment. Delegates straight to the data layer like every other adapter.
+@app.route('/api/search')
+@requires_auth
+def api_search():
+    if not FMP_KEY:
+        return json_error(503,
+            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    return _search_fmp(request.args.get('q') or '')
 
 
 # ── Institutional Activity streaming loader ───────────────────
@@ -722,6 +736,12 @@ _API_ROUTES = {
     'earnings-history': _earnings_history,
     'fundamentals':     _fundamentals_fmp,
     'earnings-transcript': _ep_earnings_transcript,
+    # ETF / mutual fund / institution pages. 'fund-overview' serves both fund
+    # types (FMP's /etf/* endpoints answer for mutual funds too); 'institution'
+    # takes a CIK in the <ticker> slot (digits — upper-casing is a no-op).
+    'fund-overview':    _fund_overview_fmp,
+    'fund-history':     _fund_history_fmp,
+    'institution':      _institution_fmp,
     # Claude-backed.
     'summarize':           _ep_summarize,
     'events':              ai.upcoming_events,
@@ -735,4 +755,5 @@ _API_FMP_REQUIRED = {
     'targets', 'analyst-activity', 'institutional', 'institutional-activity',
     'candles', 'earnings-history', 'fundamentals', 'insider-activity',
     'earnings-transcript', 'events', 'company-description',
+    'fund-overview', 'fund-history', 'institution',
 }

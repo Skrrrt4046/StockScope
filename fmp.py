@@ -17,6 +17,7 @@ When you swap FMP for another data provider, this is the only file you need
 to rewrite. Keep it that way: no Flask, no Claude, no statistical math here.
 """
 import concurrent.futures
+import re
 import threading, time
 from datetime import datetime, timedelta
 
@@ -202,6 +203,7 @@ def _fmp_to_finnhub_profile(fmp_profile):
         'shareOutstanding':      _to_ms_per_share(p.get('sharesOutstanding')),
         'description':           p.get('description', ''),
         'isEtf':                 p.get('isEtf', False),
+        'isFund':                p.get('isFund', False),
     }
 
 
@@ -1308,3 +1310,487 @@ def _earnings_transcript_fmp(ticker):
     """Flask wrapper around `_earnings_transcript_data`. Returns
     `{transcript: {...}}` or `{transcript: None}` as a JSON response."""
     return json_ok({'transcript': _earnings_transcript_data(ticker)})
+
+
+# ── Universal search (stocks / ETFs / mutual funds / institutions) ──
+# The search bar matches more than stock tickers now. Symbol-type results come
+# from FMP's /search-symbol + /search-name; institutions come from a name→CIK
+# index built out of the 13F latest-filings feed (FMP has no institution name
+# search on this tier, but every active manager files within ~45 days of each
+# quarter end, so one quarter's worth of the feed enumerates virtually all of
+# them).
+
+# /etf-list is a single ~14k-row call whose content barely changes — cache it in
+# Redis for 3 days, plus a process-local daily memo so a no-Redis dev setup
+# doesn't refetch it on every keystroke. (The memo follows the per-feature
+# module-level-dict convention, like _FMP_CACHE.)
+_ETF_SET_TTL       = 3 * 24 * 3600
+_ETF_SET_MEMO      = {'ts': 0.0, 'set': None}
+_ETF_SET_MEMO_TTL  = 24 * 3600
+
+# US mutual funds are 5-letter symbols ending in X (NASDAQ convention). FMP has
+# no fund list endpoint on this tier, so classification falls back to this; a
+# miss is harmless because the page loader re-checks profile.isFund anyway.
+_FUND_SYMBOL_RE = re.compile(r'^[A-Z]{4}X$')
+
+
+def _etf_symbol_set():
+    """Set of every ETF symbol, used to tag search results as 'etf'."""
+    now  = time.monotonic()
+    memo = _ETF_SET_MEMO
+    if memo['set'] is not None and now - memo['ts'] < _ETF_SET_MEMO_TTL:
+        return memo['set']
+    rows = cache.get_or_fetch('etf-symbol-list', _ETF_SET_TTL,
+                              lambda: _fmp_get('/etf-list', _timeout=20))
+    s = {r.get('symbol') for r in (rows or [])
+         if isinstance(r, dict) and r.get('symbol')}
+    if s:
+        memo['set'], memo['ts'] = s, now
+    return s
+
+
+_INST_INDEX_TTL      = 3 * 24 * 3600
+_INST_INDEX_MEMO     = {'ts': 0.0, 'list': None}
+_INST_INDEX_MEMO_TTL = 24 * 3600
+_INST_INDEX_PAGES    = 20          # × 1000 rows ≈ one quarter of 13F filings
+
+
+def _institution_index_build():
+    """Build the {cik, name} index from the latest-filings feed, newest first,
+    deduped by CIK. Only 13F-HR (holdings report) filers are indexed: 13F-NT
+    "notice" filers (e.g. the foreign BlackRock subsidiaries) report their
+    holdings under a parent entity, so FMP's per-CIK analytics endpoints have
+    nothing for them and their institution page would always come up empty.
+    Returns None when the very first page fails (so the cache wrapper retries
+    instead of caching an empty index)."""
+    seen = {}
+    for page in range(_INST_INDEX_PAGES):
+        batch = _fmp_get('/institutional-ownership/latest',
+                         page=page, limit=1000, _timeout=20, _retries=1)
+        if batch is None:
+            if page == 0:
+                return None
+            break                       # later page failed → keep what we have
+        if not batch:
+            break
+        for row in batch:
+            if not isinstance(row, dict):
+                continue
+            if (row.get('formType') or '').upper().startswith('13F-NT'):
+                continue                # notice filing — no holdings of its own
+            cik  = (row.get('cik') or '').strip()
+            name = (row.get('name') or '').strip()
+            if not cik or not name or cik in seen:
+                continue
+            seen[cik] = {'cik': cik, 'name': name,
+                         'filingDate': (row.get('filingDate') or '')[:10]}
+        if len(batch) < 1000:
+            break
+    return sorted(seen.values(), key=lambda r: r['name'])
+
+
+def _institution_index():
+    """Cached entry point for the institution name index (Redis 3d + a
+    process-local daily memo, same two-tier pattern as _etf_symbol_set)."""
+    now  = time.monotonic()
+    memo = _INST_INDEX_MEMO
+    if memo['list'] is not None and now - memo['ts'] < _INST_INDEX_MEMO_TTL:
+        return memo['list']
+    # Key versioned (:hr) so indexes cached before the 13F-NT filter shipped
+    # don't keep serving dead notice-filer entries for up to 3 days.
+    rows = cache.get_or_fetch('inst-name-index:hr', _INST_INDEX_TTL,
+                              _institution_index_build) or []
+    if rows:
+        memo['list'], memo['ts'] = rows, now
+    return rows
+
+
+_INST_OK_TTL = 3 * 24 * 3600
+
+
+def _institution_has_data(cik):
+    """True when FMP's per-CIK 13F analytics actually cover this filer. A small
+    slice (~1%) of the filers in the latest-filings feed have no processed data
+    on ANY institutional endpoint (e.g. operating companies like Chevron filing
+    13F for treasury holdings) — their institution page can never load, so the
+    search dropdown hides them. The verdict is a tiny /dates probe cached 3
+    days; a FAILED probe (None) is not cached and the filer is kept (fail open
+    — never let a transient FMP error empty the Institutions group)."""
+    def probe():
+        d = _fmp_get('/institutional-ownership/dates', cik=cik)
+        return None if d is None else bool(d)
+    return cache.get_or_fetch(f'instok:{cik}', _INST_OK_TTL, probe) is not False
+
+
+def _search_institutions(query, limit=8):
+    """Case-insensitive substring match over the institution index; earlier
+    match position ranks first (prefix matches beat mid-name matches). Hits are
+    then verified loadable via _institution_has_data (parallel, cached)."""
+    q = query.strip().upper()
+    if len(q) < 2:
+        return []
+    hits = []
+    for r in _institution_index():
+        pos = r['name'].upper().find(q)
+        if pos >= 0:
+            hits.append((pos, r))
+    hits.sort(key=lambda t: (t[0], t[1]['name']))
+    # Probe a few extra so a hidden dead filer doesn't shrink the group below
+    # `limit` when more real matches exist.
+    candidates = [r for _, r in hits[:limit + 4]]
+    if not candidates:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        keep = list(ex.map(lambda r: _institution_has_data(r['cik']), candidates))
+    return [r for r, k in zip(candidates, keep) if k][:limit]
+
+
+def _search_fmp(query):
+    """GET /api/search?q= — unified search bar backend. Returns
+      • securities   — stocks / ETFs / mutual funds from FMP symbol+name search,
+                       deduped and tagged with `type` ('stock' | 'etf' | 'fund')
+      • institutions — 13F managers from the name index, tagged 'institution'
+    The `type` tag drives the dropdown grouping only; the page loader re-checks
+    profile.isEtf / profile.isFund on selection, so a mistag self-corrects."""
+    q = (query or '').strip()
+    if not q:
+        return json_ok({'securities': [], 'institutions': []})
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        f_sym  = ex.submit(_fmp_get, '/search-symbol', query=q, limit=10)
+        f_name = ex.submit(_fmp_get, '/search-name',   query=q, limit=10)
+        f_etfs = ex.submit(_etf_symbol_set)
+        f_inst = ex.submit(_search_institutions, q)
+
+    etf_set = set()
+    institutions = []
+    try:
+        etf_set = f_etfs.result()
+    except Exception as e:
+        print(f'  [search] etf set failed: {e}')
+    try:
+        institutions = f_inst.result()
+    except Exception as e:
+        print(f'  [search] institution search failed: {e}')
+
+    securities, seen = [], set()
+    qu = q.upper()
+    for fut in (f_sym, f_name):          # symbol matches rank above name matches
+        try:
+            rows = fut.result() or []
+        except Exception:
+            rows = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            sym = (r.get('symbol') or '').strip().upper()
+            exch = (r.get('exchange') or r.get('exchangeShortName') or '').upper()
+            # Tradeable listings only — crypto/forex pairs would render a
+            # broken research page.
+            if not sym or sym in seen or exch in ('CRYPTO', 'FOREX', 'COMMODITY'):
+                continue
+            seen.add(sym)
+            kind = ('etf'  if sym in etf_set else
+                    'fund' if _FUND_SYMBOL_RE.match(sym) else 'stock')
+            securities.append({
+                'symbol':   sym,
+                'name':     r.get('name') or '',
+                'exchange': exch,
+                'type':     kind,
+            })
+    # FMP's own ordering buries obvious hits (e.g. AAPL ranks 7th for "appl"),
+    # so re-rank: exact symbol match, then symbol-prefix matches, then the rest
+    # — each bucket keeping FMP's relative order (sort is stable).
+    securities.sort(key=lambda s: 0 if s['symbol'] == qu else
+                                  1 if s['symbol'].startswith(qu) else 2)
+    securities = securities[:15]
+
+    # Validate the suggestions against the quote feed in ONE batch call and drop
+    # symbols with no usable price. FMP's search index includes listings its
+    # quote feed can't serve (e.g. some XETRA mirrors return a quote row with
+    # null prices), and a clicked suggestion that then fails its quote check
+    # shows a "Could not load data" page. Mirrors the frontend's quoteOk test
+    # (price OR previousClose non-zero). Fails OPEN: if the batch call itself
+    # errors, keep the unvalidated list rather than emptying the dropdown.
+    if securities:
+        batch = _fmp_get('/batch-quote',
+                         symbols=','.join(s['symbol'] for s in securities))
+        if isinstance(batch, list) and batch:
+            quotable = {b.get('symbol') for b in batch if isinstance(b, dict)
+                        and (b.get('price') or b.get('previousClose'))}
+            securities = [s for s in securities if s['symbol'] in quotable]
+
+    return json_ok({'securities': securities,
+                    'institutions': [dict(r, type='institution') for r in institutions]})
+
+
+# ── ETF / mutual fund overview ────────────────────────────────
+# One endpoint serves both asset types: FMP's /etf/* endpoints accept mutual
+# fund symbols too (verified — /etf/info and /etf/holdings both answer for
+# VFIAX). Quote, candles, and news stay on the existing live endpoints; this
+# bundles the slow-moving descriptive data, cached to end of the Eastern day.
+
+def _fund_nport_holdings(symbol):
+    """Holdings from the fund's latest N-PORT disclosure, shaped like the
+    /etf/holdings translation in _fund_overview_data. Sorted largest-first.
+    None on a failed fetch (don't cache), [] when the fund has no disclosures."""
+    dates = _fmp_get('/funds/disclosure-dates', symbol=symbol)
+    if dates is None:
+        return None
+    metas = [d for d in dates if isinstance(d, dict) and d.get('year') and d.get('quarter')]
+    if not metas:
+        return []
+    metas.sort(key=lambda d: (d['year'], d['quarter']), reverse=True)
+    rows = _fmp_get('/funds/disclosure', symbol=symbol,
+                    year=metas[0]['year'], quarter=metas[0]['quarter'], _timeout=20)
+    if rows is None:
+        return None
+    rows  = [r for r in rows if isinstance(r, dict) and (r.get('valUsd') or 0) > 0]
+    total = sum(r.get('valUsd') or 0 for r in rows)
+    rows.sort(key=lambda r: r.get('valUsd') or 0, reverse=True)
+    return [{
+        'symbol':      (r.get('symbol') or '').strip(),
+        'name':        r.get('name') or r.get('title') or '',
+        'weight':      (r['valUsd'] / total * 100) if total else None,
+        'shares':      r.get('balance'),
+        'marketValue': r.get('valUsd'),
+    } for r in rows]
+
+
+def _fund_overview_data(symbol):
+    """Uncached producer: /etf/info (+ its embedded sector list) + top holdings
+    + country weightings, composed into one payload. Mutual funds that the
+    /etf/* endpoints don't cover (e.g. Fidelity index funds) fall back to their
+    N-PORT disclosure for holdings. None when FMP knows nothing at all about
+    the symbol (so the failure isn't cached)."""
+    info      = _first(_fmp_get('/etf/info', symbol=symbol)) or {}
+    holdings  = _fmp_get('/etf/holdings', symbol=symbol) or []
+    countries = _fmp_get('/etf/country-weightings', symbol=symbol) or []
+
+    if not info and not holdings:
+        nport = _fund_nport_holdings(symbol)
+        if nport is None and not countries:
+            return None
+        return {
+            'info': {'symbol': symbol, 'holdingsCount': len(nport or []) or None},
+            'sectors': [], 'countries': [],
+            'topHoldings': (nport or [])[:25],
+        }
+
+    top = sorted((h for h in holdings if isinstance(h, dict)),
+                 key=lambda h: h.get('weightPercentage') or 0, reverse=True)[:25]
+
+    def _pct(v):
+        """Country weights arrive as '97.76%' strings; sectors as floats."""
+        if v is None:
+            return None
+        try:
+            return float(str(v).rstrip('%'))
+        except Exception:
+            return None
+
+    return {
+        'info': {
+            'symbol':        info.get('symbol') or symbol,
+            'name':          info.get('name') or '',
+            'description':   info.get('description') or '',
+            'assetClass':    info.get('assetClass') or '',
+            'company':       info.get('etfCompany') or '',
+            'expenseRatio':  info.get('expenseRatio'),
+            'aum':           info.get('assetsUnderManagement'),
+            'avgVolume':     info.get('avgVolume'),
+            'inceptionDate': info.get('inceptionDate') or '',
+            'nav':           info.get('nav'),
+            'navCurrency':   info.get('navCurrency') or 'USD',
+            'domicile':      info.get('domicile') or '',
+            'website':       info.get('website') or '',
+            'isin':          info.get('isin') or '',
+            'holdingsCount': info.get('holdingsCount') or (len(holdings) or None),
+        },
+        'sectors': [{'sector': s.get('industry') or '', 'weight': _pct(s.get('exposure'))}
+                    for s in (info.get('sectorsList') or []) if isinstance(s, dict)],
+        'countries': [{'country': c.get('country') or '', 'weight': _pct(c.get('weightPercentage'))}
+                      for c in countries if isinstance(c, dict)],
+        'topHoldings': [{
+            'symbol':      (h.get('asset') or '').strip(),
+            'name':        h.get('name') or '',
+            'weight':      h.get('weightPercentage'),
+            'shares':      h.get('sharesNumber'),
+            'marketValue': h.get('marketValue'),
+        } for h in top],
+    }
+
+
+def _fund_overview_fmp(symbol):
+    """ETF / mutual fund overview for the dedicated fund page. Cached per symbol,
+    reset at the end of each US/Eastern day (holdings/AUM update daily at most)."""
+    data = cache.get_or_fetch(f'fundinfo:{symbol}',
+                              cache.seconds_until_eod_eastern(),
+                              lambda: _fund_overview_data(symbol))
+    return json_ok(data or {})
+
+
+def _fund_history_monthly(symbol):
+    """Fetch all EOD close prices and downsample to last-trading-day-of-month.
+    Returns [{date, price}, ...] sorted oldest-first, or None on a fetch failure
+    so the cache layer retries on the next request."""
+    raw = (_fmp_get('/historical-price-eod/full', symbol=symbol)
+           or _fmp_get('/historical-price-eod/light', symbol=symbol))
+    if raw is None:
+        return None          # failed fetch — don't cache, retry next call
+    rows = (raw.get('historical') or raw.get('data') or []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    # Keep only valid rows, sort oldest → newest
+    clean = sorted(
+        (r for r in rows if isinstance(r, dict) and r.get('date') and r.get('close') is not None),
+        key=lambda r: r['date']
+    )
+    # Last trading day of each month (YYYY-MM key deduped)
+    monthly = {}
+    for r in clean:
+        monthly[r['date'][:7]] = {'date': r['date'][:10], 'price': float(r['close'])}
+    return [monthly[ym] for ym in sorted(monthly)]   # [] if no data, which is cached fine
+
+
+def _fund_history_fmp(symbol):
+    """Full monthly close price history for an ETF/fund since inception.
+    Cached per symbol, reset at end of each US/Eastern day."""
+    data = cache.get_or_fetch(f'fundhist:{symbol}',
+                              cache.seconds_until_eod_eastern(),
+                              lambda: _fund_history_monthly(symbol))
+    return json_ok(data or [])
+
+
+# ── Institution (13F manager) page ────────────────────────────
+# Keyed by SEC CIK, not ticker. Composes the holder-performance summary (whole
+# quarterly history → headline stats + AUM chart), the industry breakdown, and
+# the full 13F portfolio extract diffed against the prior quarter for per-
+# position share changes.
+
+_QUARTER_END = {1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31'}
+
+
+def _institution_latest_quarter(cik):
+    """(year, quarter) of the manager's most recent 13F filing, from the tiny
+    /dates probe. (None, None) when the CIK is unknown."""
+    rows = [d for d in (_fmp_get('/institutional-ownership/dates', cik=cik) or [])
+            if isinstance(d, dict) and d.get('year') and d.get('quarter')]
+    if not rows:
+        return None, None
+    rows.sort(key=lambda d: (d['year'], d['quarter']), reverse=True)
+    return rows[0]['year'], rows[0]['quarter']
+
+
+def _institution_build(cik, year, quarter):
+    """Uncached producer for the institution page payload."""
+    # Paginate the performance summary so the AUM history goes all the way back.
+    # Most institutions fit in 1–2 pages; cap at 10 (≈ 400 quarters) for safety.
+    perf_rows = []
+    for _pg in range(10):
+        batch = _fmp_get('/institutional-ownership/holder-performance-summary',
+                         cik=cik, page=_pg)
+        if batch is None:
+            if _pg == 0:
+                perf_rows = []
+            break
+        if not batch:
+            break
+        perf_rows.extend(r for r in batch if isinstance(r, dict))
+    perf_rows.sort(key=lambda r: r.get('date') or '', reverse=True)
+    # Headline stats from the row matching the 13F quarter we're showing; the
+    # performance feed can run one quarter ahead of the extract.
+    q_end = f'{year}-{_QUARTER_END[quarter]}'
+    perf  = next((r for r in perf_rows if (r.get('date') or '')[:10] == q_end),
+                 perf_rows[0] if perf_rows else {})
+
+    breakdown = _fmp_get('/institutional-ownership/holder-industry-breakdown',
+                         cik=cik, year=year, quarter=quarter) or []
+    industries = sorted(({'industry': b.get('industryTitle') or '',
+                          'weight':   b.get('weight'),
+                          'changeInWeight': b.get('changeInWeight')}
+                         for b in breakdown if isinstance(b, dict)),
+                        key=lambda b: b.get('weight') or 0, reverse=True)
+
+    # Full current-quarter portfolio + prior quarter for share-change diffs.
+    # These are the heavy calls (a mega-manager files thousands of positions).
+    curr = _fmp_get('/institutional-ownership/extract',
+                    cik=cik, year=year, quarter=quarter, _timeout=25, _retries=1)
+    if curr is None and not perf_rows:
+        return None                      # nothing at all → don't cache
+    py, pq = (year - 1, 4) if quarter == 1 else (year, quarter - 1)
+    prev = _fmp_get('/institutional-ownership/extract',
+                    cik=cik, year=py, quarter=pq, _timeout=25, _retries=1) or []
+
+    # Aggregate by (cusip, put/call/share) — a filing can repeat a CUSIP across
+    # share classes and option legs, and puts must not net against shares.
+    def _agg(rows):
+        agg = {}
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            k = (r.get('securityCusip') or r.get('symbol') or r.get('nameOfIssuer') or '',
+                 (r.get('putCallShare') or '').strip().lower())
+            e = agg.setdefault(k, {'symbol': (r.get('symbol') or '').strip(),
+                                   'name':   r.get('nameOfIssuer') or '',
+                                   'putCallShare': (r.get('putCallShare') or '').strip(),
+                                   'shares': 0, 'value': 0})
+            e['shares'] += r.get('shares') or 0
+            e['value']  += r.get('value')  or 0
+        return agg
+
+    cur_map  = _agg(curr)
+    prev_map = _agg(prev)
+    total_value = sum(e['value'] for e in cur_map.values())
+
+    holdings = []
+    for k, e in cur_map.items():
+        p = prev_map.get(k)
+        e['weight']       = (e['value'] / total_value * 100) if total_value else None
+        e['sharesChange'] = (e['shares'] - p['shares']) if p else (e['shares'] if prev else None)
+        e['isNew']        = bool(prev) and p is None
+        holdings.append(e)
+    holdings.sort(key=lambda e: e['value'], reverse=True)
+
+    return {
+        'cik':            cik,
+        'name':           perf.get('investorName') or '',
+        'year':           year,
+        'quarter':        quarter,
+        'asOf':           (perf.get('date') or q_end)[:10],
+        'summary': {
+            'portfolioSize':          perf.get('portfolioSize'),
+            'securitiesAdded':        perf.get('securitiesAdded'),
+            'securitiesRemoved':      perf.get('securitiesRemoved'),
+            'marketValue':            perf.get('marketValue'),
+            'previousMarketValue':    perf.get('previousMarketValue'),
+            'changeInMarketValuePct': perf.get('changeInMarketValuePercentage'),
+            'averageHoldingPeriod':   perf.get('averageHoldingPeriod'),
+            'turnover':               perf.get('turnover'),
+            'perf1yPct':              perf.get('performancePercentage1year'),
+            'perf3yPct':              perf.get('performancePercentage3year'),
+            'perf5yPct':              perf.get('performancePercentage5year'),
+            'perf1yVsSp500Pct':       perf.get('performance1yearRelativeToSP500Percentage'),
+        },
+        'aumHistory': [{'date': (r.get('date') or '')[:10], 'marketValue': r.get('marketValue')}
+                       for r in reversed(perf_rows) if r.get('date')],
+        'industries':     industries[:20],
+        'holdings':       holdings,
+        'positionsCount': len(cur_map),
+        'totalValue':     total_value,
+    }
+
+
+def _institution_fmp(cik):
+    """Institution page payload, cached per (CIK, latest 13F quarter) for 12h —
+    the quarter rolls the key via the tiny /dates probe, and 12h catches
+    late/amended filings within the quarter (same cadence as the other recent-
+    quarter 13F caches)."""
+    cik = ''.join(ch for ch in str(cik) if ch.isdigit())
+    if not cik:
+        return json_error(400, 'Invalid CIK.')
+    cik = cik.zfill(10)
+    year, quarter = _institution_latest_quarter(cik)
+    if not year:
+        return json_ok({})               # unknown CIK / no 13F filings
+    data = cache.get_or_fetch(f'instpage:{cik}:{year}Q{quarter}', _INST_RECENT_TTL,
+                              lambda: _institution_build(cik, year, quarter))
+    return json_ok(data or {})

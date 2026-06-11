@@ -283,8 +283,30 @@ add_table(
     ],
     [2.2, 1.2, 0.8, 2.3])
 
+# ============================================================ SEARCH + FUND/INSTITUTION PAGES
+doc.add_heading('9. Universal Search, ETF / Mutual Fund & Institution Pages', level=1)
+body('The search bar matches stocks, ETFs, mutual funds, and 13F institutions, and each of '
+     'the three new asset types has its own research page. Their caching:')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Search results (per keystroke)', 'Not cached', '—',
+         'Each query hits FMP symbol + name search live (deduplicated within 5 seconds by the burst cache), then one batch-quote call drops suggestions with no usable price so every clicked result loads. Only the two classification indexes below are cached.'],
+        ['ETF symbol list (classifies search results as “ETF”)', '3 days', 'No',
+         'One ~14k-row /etf-list fetch shared by every search. Also memoized in-process for a day so a no-Redis setup doesn’t refetch it per keystroke. Source: _etf_symbol_set.'],
+        ['Institution name index (the search bar’s “Institutions” group)', '3 days', 'No',
+         'Built from up to 20 pages of the 13F latest-filings feed (one quarter ≈ every active manager), deduplicated by CIK. Only 13F-HR (holdings report) filers are indexed — 13F-NT “notice” filers report their holdings under a parent entity and would always load empty. FMP has no institution name search, so this index IS the search. Same in-process daily memo as the ETF list. Source: _institution_index.'],
+        ['Institution “loadable” verdict (per CIK)', '3 days', 'No',
+         'A tiny /dates probe run on each institution hit before it is suggested: ~1% of 13F-HR filers have no processed data on any FMP endpoint (e.g. operating companies filing for treasury holdings), and this hides them so every suggested institution actually loads. A failed probe is not cached and the filer is kept (fail open). Source: _institution_has_data (instok:{cik}).'],
+        ['ETF / Mutual Fund page overview (info, expense ratio, AUM, sectors, top holdings, countries)', 'End of Eastern day', 'No',
+         'One bundle per symbol (fundinfo:{symbol}) from /etf/info + /etf/holdings + country weightings; funds without /etf coverage fall back to their latest N-PORT disclosure. Holdings/AUM update daily at most. Quote, chart, and news on these pages stay live.'],
+        ['Institution page (portfolio, performance, industry breakdown, AUM history)', '12 hours', 'Yes — filing-dates probe',
+         'Cached per (CIK, latest 13F quarter) under instpage:{cik}:{quarter}. A tiny /dates probe resolves the newest quarter, so a new quarterly filing rolls the key immediately; the 12-hour timer catches amendments within the quarter. The build diffs the latest portfolio against the prior quarter for per-position share changes.'],
+    ],
+    [1.9, 0.95, 1.05, 2.6])
+
 # ============================================================ PROBES
-doc.add_heading('9. The Probes', level=1)
+doc.add_heading('10. The Probes', level=1)
 body('A probe is a tiny one-row FMP call whose only job is to reveal whether new data exists, '
      'so the relevant cache key can roll. Probes are deduplicated within 5 seconds per worker '
      'by the in-process burst cache, and are NOT themselves stored in Redis.')
@@ -301,18 +323,22 @@ add_table(
          'Once per Analyst Activity load and per main-page load'],
         ['Filing-state probe', '/.../symbol-positions-summary', 'a new/amended 13F filing in a recent quarter',
          'Newest 2 quarters of the View Activity history', 'Once per View Activity load, per newest quarter (×2)'],
+        ['Filing-dates probe', '/institutional-ownership/dates', 'a new 13F quarter for a manager (by CIK)',
+         'Institution page cache key (instpage:{cik}:{quarter})', 'Once per Institution page load'],
     ],
     [1.1, 1.3, 1.2, 1.95, 0.95])
 
 # ============================================================ TTL REFERENCE
-doc.add_heading('10. TTL & Constants Reference', level=1)
+doc.add_heading('11. TTL & Constants Reference', level=1)
 add_table(
     ['Constant', 'Value', 'Used by'],
     [
         ['seconds_until_eod_eastern()', 'Until next midnight US/Eastern',
-         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History'],
+         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History, ETF/Mutual-Fund page overview'],
         ['_INST_RECENT_TTL', '12 hours',
-         'Main-page Institutional Activity; View Activity newest-quarter holder fallback and newest-quarter Put/Call summary'],
+         'Main-page Institutional Activity; View Activity newest-quarter holder fallback and newest-quarter Put/Call summary; Institution page bundle'],
+        ['_ETF_SET_TTL / _INST_INDEX_TTL', '3 days',
+         'ETF symbol list and institution name index behind the universal search bar'],
         ['_INST_IMMUTABLE_TTL', '90 days',
          'View Activity closed quarters (holders + Put/Call summary) and the newest-quarter frozen state'],
         ['_FUNDAMENTALS_TTL', '180 days', 'Fundamentals statements + YoY growth'],
@@ -323,7 +349,7 @@ add_table(
     [2.1, 1.7, 2.7])
 
 # ============================================================ CROSS-CUTTING
-doc.add_heading('11. Cross-Cutting Behavior', level=1)
+doc.add_heading('12. Cross-Cutting Behavior', level=1)
 bullet('Shared store: the Redis-backed cache.py layer is shared across all gunicorn worker '
        'processes (and hosts), so one fetch serves every worker and every user.')
 bullet('Graceful fallback: if Redis is unset or unreachable, every cache becomes a direct '
@@ -344,13 +370,15 @@ bullet('Recommended Redis config: set a memory cap with the allkeys-lru eviction
        'cached data is re-derivable, so eviction is harmless.')
 
 # ============================================================ NOT CACHED
-doc.add_heading('12. Not Cached (Always Live)', level=1)
+doc.add_heading('13. Not Cached (Always Live)', level=1)
 body('The following are intentionally fetched fresh on every request:')
 bullet('Quote (real-time price).')
 bullet('Company Profile.')
 bullet('Key Statistics / TTM metrics (key-metrics-ttm + ratios-ttm).')
 bullet('Enterprise Values.')
 bullet('News Summary (“Analyze Period”) — depends on user-selected input, so not shareable.')
+bullet('Search-bar queries — each keystroke’s FMP symbol/name search (only the ETF list and '
+       'institution index behind the classification are cached).')
 
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    'StockScope_Caching_Reference.docx')

@@ -2,6 +2,9 @@
 
 A single-page Flask + HTML stock research app. The frontend is a single SPA
 (`stock_research.html`). The backend is split into 8 modules by concern.
+Research covers four asset types — stocks (the main page) plus ETFs, mutual
+funds, and 13F institutions, each with its own page — all reachable from the
+universal search bar (`/api/search` + the SPA's `attachSearchDropdown`).
 **When adding features, place new code in the module matching its concern —
 do not pile everything into `routes.py`.**
 
@@ -50,9 +53,11 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     (incl. []) is cached for `ttl`. Used by fmp.py for the
                    #     institutional data (main + per-quarter), fundamentals
                    #     statements (period-keyed) + daily lists, analyst grades /
-                   #     price targets (keyed on the latest item), and earnings
-                   #     history; and by ai.py for the three Claude features
-                   #     (company desc, transcript, events).
+                   #     price targets (keyed on the latest item), earnings
+                   #     history, the ETF/fund page overview, the institution page
+                   #     bundle, and the search classification indexes (ETF list +
+                   #     institution name index); and by ai.py for the three
+                   #     Claude features (company desc, transcript, events).
                    #   • `peek(key)` / `put(key, value, ttl)` — plain get/set
                    #     companions to get_or_fetch, for "last-good" fallbacks
                    #     (serve a stable copy when a volatile primary key is
@@ -85,6 +90,18 @@ fmp.py             # Financial Modeling Prep data layer.
                    #     frontend already knows how to render
                    #   • Composite endpoints with their own business logic
                    #     (institutional ownership, earnings history)
+                   #   • Universal search (`_search_fmp`) — FMP symbol+name
+                   #     search classified into stock/etf/fund (via the cached
+                   #     `_etf_symbol_set` + the 5-letters-ending-in-X fund
+                   #     convention) + 13F institutions matched against the
+                   #     cached `_institution_index` (built from the latest-
+                   #     filings feed — FMP has no institution name search)
+                   #   • `_fund_overview_fmp` — the ETF/mutual-fund page bundle
+                   #     (/etf/info + holdings + countries; N-PORT disclosure
+                   #     fallback for funds without /etf coverage)
+                   #   • `_institution_fmp(cik)` — the institution page bundle
+                   #     (performance summary + industry breakdown + portfolio
+                   #     extract diffed against the prior quarter)
                    # If you ever swap data providers, this is the one and
                    # only file that needs rewriting.
 
@@ -139,7 +156,11 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #   • `/api/store` (GET) + `/api/store/<key>` (PUT/DELETE) —
                    #     the per-user key/value API backing the frontend Store
                    #   • `/api/<endpoint>/<ticker>` dispatcher + `_API_ROUTES`
-                   #     dict + `_ep_*` adapters
+                   #     dict + `_ep_*` adapters (incl. `fund-overview` and
+                   #     `institution` — the latter takes a CIK in the
+                   #     <ticker> slot)
+                   #   • `/api/search?q=` — universal search (off the
+                   #     dispatcher because institution names contain spaces)
                    #   • `/api/analyze`, `/api/analyze-history` family
                    #     (user-scoped via db.* + current_user_id())
                    #   • `/api/strategy/{describe,find,find-auto}`
@@ -366,6 +387,33 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
        `_is_open_market_insider_txn`, and sorts newest-first — all server-side.
        (The fundamentals bundle's `insider_trading` slice uses the SAME search
        endpoint, page 0, and is filtered client-side for the on-page preview.)
+     • `fmp._etf_symbol_set` + `fmp._institution_index` — the universal search
+       bar's classification indexes. `etf-symbol-list` (one ~14k-row /etf-list
+       fetch) tags search results as ETFs; `inst-name-index:hr` (up to
+       20×1000-row pages of the 13F latest-filings feed, deduped by CIK,
+       13F-HR filers only — 13F-NT notice filers have no holdings of their
+       own) IS the institution name search — FMP has none. Both Redis-cached
+       3 days AND memoized in a
+       process-local daily dict so a no-Redis dev setup doesn't refetch per
+       keystroke. The per-keystroke /search-symbol + /search-name calls
+       themselves are NOT cached (only the 5s burst cache applies). Every
+       suggestion is verified loadable before it's returned: securities via
+       one /batch-quote call (no usable price → dropped), institutions via a
+       per-CIK /dates probe (`_institution_has_data`, verdict cached 3d under
+       `instok:{cik}`, fail-open) — ~1% of 13F-HR filers have no processed
+       data on any FMP endpoint and would otherwise 'Could not load data'.
+     • `fmp._fund_overview_fmp` — the ETF / mutual-fund page bundle
+       (`fundinfo:{symbol}`): /etf/info + /etf/holdings + country weightings
+       (with an N-PORT `/funds/disclosure` fallback for mutual funds without
+       /etf coverage). Reset at end of each US/Eastern day. Quote, candles, and
+       news on those pages stay on the existing live endpoints.
+     • `fmp._institution_fmp` — the institution (13F manager) page bundle
+       (`instpage:{cik}:{y}Q{q}`, 12h via `_INST_RECENT_TTL`): holder
+       performance summary (headline stats + AUM history), industry breakdown,
+       and the full portfolio extract diffed against the prior quarter. The
+       tiny `/institutional-ownership/dates` probe resolves the newest quarter,
+       so a new quarterly filing rolls the key on the next load; 12h catches
+       amendments within the quarter.
      • `ai.upcoming_events` and `ai.format_company_description` — paid Claude
        features keyed per ticker, reset at the end of each US/Eastern day via
        `cache.seconds_until_eod_eastern()`.
@@ -398,7 +446,22 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
 
 ## Frontend notes (`stock_research.html`)
 
-- All per-user data access goes through the `Store` object near the top of the
+- **Universal search + asset-type dispatch.** Both search inputs (topbar +
+  welcome screen) get a grouped typeahead via `attachSearchDropdown(inputId,
+  ddId, onSubmit)` (debounced `/api/search?q=` → Stocks / ETFs / Mutual Funds /
+  Institutions). Picking a symbol — or pressing Enter on a raw ticker — goes
+  through `searchStock()`, which fetches the profile FIRST and dispatches on
+  its `isEtf` / `isFund` flags: ETFs and mutual funds render via
+  `loadFundPage`/`renderFundPage`, stocks continue down the original parallel
+  fetch to `renderPage`. So the dropdown's type tags are cosmetic — a mistag
+  self-corrects at dispatch. Institutions render via
+  `showInstitutionPage(cik, name)` → `renderInstitutionPage` (keyed by CIK,
+  not ticker; not saved to recent tickers). When the typed text matches no
+  known symbol (`NOT_FOUND`), `showSimilarResults` renders the same /api/search
+  matches as a clickable grouped page instead of an error. The
+  fund/institution/similar renderers set `_chartTicker = null` so the
+  stock-only sub-pages (chart, fundamentals, analyst, 13F history) can't act
+  on a stale ticker.
   inline `<script>`. Keys: `recent_tickers`, `ss_trades`, `ss_closed_trades`,
   `ss_folders`, `ss_current_folder`, `ss_pnl_mode`, plus per-folder
   `ss_strategy_<id>`, `ss_watchlist_<id>`, `ss_setups_<id>`, `ss_last_viewed_<id>`.
