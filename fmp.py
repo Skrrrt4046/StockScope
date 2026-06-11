@@ -1362,11 +1362,20 @@ def _institution_index_build():
     holdings under a parent entity, so FMP's per-CIK analytics endpoints have
     nothing for them and their institution page would always come up empty.
     Returns None when the very first page fails (so the cache wrapper retries
-    instead of caching an empty index)."""
+    instead of caching an empty index).
+
+    The pages are fetched in PARALLEL (a cold build is otherwise ~20 sequential
+    fetches ≈ 20s, which the first /api/search blocks on); results are then
+    walked in page order so the page-0-failure and short-page stop conditions
+    behave exactly as the old sequential loop did. 20 calls is well under the
+    shared per-minute FMP budget, and the build runs rarely (3-day cache)."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_INST_INDEX_PAGES) as ex:
+        batches = list(ex.map(
+            lambda p: _fmp_get('/institutional-ownership/latest',
+                               page=p, limit=1000, _timeout=20, _retries=1),
+            range(_INST_INDEX_PAGES)))
     seen = {}
-    for page in range(_INST_INDEX_PAGES):
-        batch = _fmp_get('/institutional-ownership/latest',
-                         page=page, limit=1000, _timeout=20, _retries=1)
+    for page, batch in enumerate(batches):
         if batch is None:
             if page == 0:
                 return None
@@ -1680,27 +1689,66 @@ def _institution_latest_quarter(cik):
     return rows[0]['year'], rows[0]['quarter']
 
 
-def _institution_build(cik, year, quarter):
-    """Uncached producer for the institution page payload."""
-    # Paginate the performance summary so the AUM history goes all the way back.
-    # Most institutions fit in 1–2 pages; cap at 10 (≈ 400 quarters) for safety.
-    perf_rows = []
+# Successor → predecessor CIK for managers that re-registered under a new SEC
+# entity, orphaning their filing history on the old CIK (e.g. BlackRock's 2024
+# reorg: the new entity's 13Fs start 2024Q3; 2006–2024Q2 live on the old CIK).
+# FMP has no endpoint linking the two, so known successions are mapped here.
+# The predecessor only extends the AUM-history chart — headline stats, holdings,
+# and diffs all stay strictly on the requested (successor) entity.
+_CIK_PREDECESSORS = {2012383: '0001364742'}   # BlackRock, Inc.
+
+
+def _holder_perf_rows(cik):
+    """All holder-performance-summary rows for a CIK, deduped by date, newest
+    first. `limit=1000` is REQUIRED: without it the endpoint returns only its
+    default recent page (~7 quarters). We still walk a few pages and dedupe by
+    date as a safety net — some responses repeat the same quarters across pages
+    (a sliding window), and the dupes would otherwise pile up and wreck the
+    chart's index-spaced time axis."""
+    seen = set()
+    rows = []
     for _pg in range(10):
         batch = _fmp_get('/institutional-ownership/holder-performance-summary',
-                         cik=cik, page=_pg)
-        if batch is None:
-            if _pg == 0:
-                perf_rows = []
-            break
+                         cik=cik, page=_pg, limit=1000)
         if not batch:
             break
-        perf_rows.extend(r for r in batch if isinstance(r, dict))
-    perf_rows.sort(key=lambda r: r.get('date') or '', reverse=True)
+        for r in batch:
+            if not isinstance(r, dict):
+                continue
+            d = (r.get('date') or '')[:10]
+            if d and d not in seen:
+                seen.add(d)
+                rows.append(r)
+    rows.sort(key=lambda r: r.get('date') or '', reverse=True)
+    return rows
+
+
+def _institution_build(cik, year, quarter):
+    """Uncached producer for the institution page payload."""
+    perf_rows = _holder_perf_rows(cik)
+
+    # Stitch a predecessor entity's older history onto the AUM chart so it
+    # spans the manager's real lifetime across an SEC re-registration. Only
+    # quarters strictly before the successor's first filing are taken.
+    hist_rows = perf_rows
+    try:
+        pred_cik = _CIK_PREDECESSORS.get(int(cik))
+    except (TypeError, ValueError):
+        pred_cik = None
+    if pred_cik and perf_rows:
+        first = (perf_rows[-1].get('date') or '')[:10]
+        older = [r for r in _holder_perf_rows(pred_cik)
+                 if (r.get('date') or '')[:10] < first]
+        hist_rows = perf_rows + older    # both newest-first; older all precede
     # Headline stats from the row matching the 13F quarter we're showing; the
     # performance feed can run one quarter ahead of the extract.
     q_end = f'{year}-{_QUARTER_END[quarter]}'
     perf  = next((r for r in perf_rows if (r.get('date') or '')[:10] == q_end),
                  perf_rows[0] if perf_rows else {})
+    # Chart cutoff: only the last 15 years of quarterly history, measured back
+    # from the newest filing date (hist_rows is sorted newest-first).
+    _newest = (hist_rows[0].get('date') or '')[:10] if hist_rows else ''
+    _aum_cutoff = f'{int(_newest[:4]) - 15}{_newest[4:]}' if _newest[:4].isdigit() else ''
 
     breakdown = _fmp_get('/institutional-ownership/holder-industry-breakdown',
                          cik=cik, year=year, quarter=quarter) or []
@@ -1771,7 +1819,8 @@ def _institution_build(cik, year, quarter):
             'perf1yVsSp500Pct':       perf.get('performance1yearRelativeToSP500Percentage'),
         },
         'aumHistory': [{'date': (r.get('date') or '')[:10], 'marketValue': r.get('marketValue')}
-                       for r in reversed(perf_rows) if r.get('date')],
+                       for r in reversed(hist_rows)
+                       if r.get('date') and (r.get('date') or '')[:10] >= _aum_cutoff],
         'industries':     industries[:20],
         'holdings':       holdings,
         'positionsCount': len(cur_map),
@@ -1794,3 +1843,26 @@ def _institution_fmp(cik):
     data = cache.get_or_fetch(f'instpage:{cik}:{year}Q{quarter}', _INST_RECENT_TTL,
                               lambda: _institution_build(cik, year, quarter))
     return json_ok(data or {})
+
+
+# ── Search-index warm-up ──────────────────────────────────────
+# The universal search bar's two classification indexes are expensive to build
+# cold: _institution_index() fetches 20 sequential 13F pages (~20s), and a
+# /api/search request blocks on it. Left cold, the FIRST search after a worker
+# starts takes ~20s — long enough that the user types, sees no dropdown, and
+# gives up (the request still finishes and warms the cache, so every later
+# search is instant — hence "only the first one after a refresh"). Pre-build
+# both in a daemon thread at startup so they're warm before anyone types.
+# Cheap when warm (Redis hit / process memo); skipped without an FMP key.
+
+def _warm_search_indexes():
+    try:
+        _etf_symbol_set()
+        _institution_index()
+    except Exception as e:                # never let warm-up crash a worker
+        print(f'  [search] index warm-up failed: {e}')
+
+
+if FMP_KEY:
+    threading.Thread(target=_warm_search_indexes, name='search-warmup',
+                     daemon=True).start()

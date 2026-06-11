@@ -3220,7 +3220,7 @@ function attachSearchDropdown(inputId, ddId, onSubmit) {
                 if (input.value.trim() !== q) return;            // stale response
                 render(res || {});
             } catch (e) { /* aborted or transient search failure — stay quiet */ }
-        }, 220);
+        }, 140);
     });
 
     input.addEventListener('keydown', (e) => {
@@ -5315,6 +5315,92 @@ function createBaseChart(container, overrides = {}) {
     return LightweightCharts.createChart(container, opts);
 }
 
+// ── Rounded-corner bar series ─────────────────────────────────
+// lightweight-charts' built-in histogram series only draws hard, square bars —
+// there's no `borderRadius` option. To get bars with softened corners we render
+// them ourselves via the v4.1 custom-series API: a thin canvas renderer that
+// draws each column as a rounded rect, rounding only the two corners at the
+// bar's TIP (away from the baseline) so bars still sit flush on the zero line.
+//
+// Used by the Institutional Activity charts (Total Institutional Shares Held,
+// Historical Put/Call Ratio, Ownership Over Time). Add a series with:
+//   chart.addCustomSeries(new RoundedBarsSeries(base), { color, base, radius,
+//                                                        widthFactor, priceFormat })
+//   • base        baseline value the bars grow from (default 0). Pass it BOTH to
+//                 the constructor (so autoscale spans base→value) and in options.
+//   • radius      corner radius as a fraction of bar width (default 0.35)
+//   • widthFactor bar width as a fraction of bar spacing (default 0.8)
+// Negative values draw downward and round their bottom corners — so a pair of
+// these (positive + negative) reproduces a bidirectional above/below-zero chart.
+class _RoundedBarsRenderer {
+    update(data, options) { this._data = data; this._options = options; }
+    draw(target, priceConverter) {
+        const data = this._data, opts = this._options;
+        if (!data || !opts || !data.bars.length || data.visibleRange === null) return;
+        target.useBitmapCoordinateSpace(scope => {
+            const ctx = scope.context;
+            const hpr = scope.horizontalPixelRatio, vpr = scope.verticalPixelRatio;
+            const baseMedia = priceConverter(opts.base ?? 0);
+            if (baseMedia === null) return;
+            const baseY  = baseMedia * vpr;
+            const fullW  = data.barSpacing * (opts.widthFactor ?? 0.8) * hpr;
+            const halfW  = Math.max(0.5, fullW / 2);
+            ctx.fillStyle = opts.color;
+            for (let i = data.visibleRange.from; i < data.visibleRange.to; i++) {
+                const bar   = data.bars[i];
+                const value = bar.originalData && bar.originalData.value;
+                if (value === undefined || value === null) continue;
+                const yMedia = priceConverter(value);
+                if (yMedia === null) continue;
+                const yVal   = yMedia * vpr;
+                const xMid   = bar.x * hpr;
+                const left   = xMid - halfW;
+                const w      = halfW * 2;
+                const top    = Math.min(yVal, baseY);
+                const h      = Math.abs(yVal - baseY);
+                if (h <= 0) continue;
+                const roundTop = yVal < baseY;   // bar grows upward → round the top
+                const r = Math.min((opts.radius ?? 0.35) * w, w / 2, h);
+                this._barPath(ctx, left, top, w, h, r, roundTop);
+                ctx.fill();
+            }
+        });
+    }
+    // Rectangle with only the two tip-side corners rounded.
+    _barPath(ctx, x, y, w, h, r, roundTop) {
+        ctx.beginPath();
+        if (roundTop) {
+            ctx.moveTo(x, y + h);
+            ctx.lineTo(x, y + r);
+            ctx.arcTo(x, y, x + r, y, r);
+            ctx.lineTo(x + w - r, y);
+            ctx.arcTo(x + w, y, x + w, y + r, r);
+            ctx.lineTo(x + w, y + h);
+        } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+            ctx.lineTo(x + r, y + h);
+            ctx.arcTo(x, y + h, x, y + h - r, r);
+        }
+        ctx.closePath();
+    }
+}
+class RoundedBarsSeries {
+    constructor(base = 0) { this._base = base; this._renderer = new _RoundedBarsRenderer(); }
+    renderer() { return this._renderer; }
+    update(data, options) { this._renderer.update(data, options); }
+    // Include the baseline so the price scale spans base→value like a real
+    // histogram; the last entry is the value used for the crosshair/price line.
+    priceValueBuilder(plotRow) { return [this._base, plotRow.value]; }
+    isWhitespace(data) { return data.value === undefined || data.value === null; }
+    defaultOptions() {
+        return { color: '#58a6ff', base: 0, radius: 0.35, widthFactor: 0.8,
+                 lastValueVisible: false, priceLineVisible: false };
+    }
+}
+
 
 // ── Chart helper: OHLC + Volume hover bar ────────────────────
 // Renders the floating "O / H / L / C / Vol  +1.23%" pill that follows the
@@ -7068,7 +7154,13 @@ function wtBars(rows) {
 // Y-axis labels are HTML (not SVG text) so they don't stretch with the SVG.
 // Hover shows a crosshair + tooltip via _aumHover / _aumLeave.
 function aumChartSvg(history) {
-    const pts = (history || []).filter(h => h && h.marketValue != null && h.marketValue > 0);
+    let pts = (history || []).filter(h => h && h.marketValue != null && h.marketValue > 0);
+    if (pts.length < 2) return '';
+    // Drop corrupt outliers: a value 5+ orders of magnitude below the peak is
+    // bad source data (e.g. a $6M filing among $T ones), not a real datapoint —
+    // it would otherwise draw a spurious spike down to the axis.
+    const peak = Math.max(...pts.map(p => p.marketValue));
+    pts = pts.filter(p => p.marketValue >= peak / 1e5);
     if (pts.length < 2) return '';
     const W = 600, H = 140;
     const vals = pts.map(p => p.marketValue);
@@ -9613,12 +9705,12 @@ function _renderInsiderTable() {
 let _iaData   = null;   // last loaded payload, reused for the holder-detail ↔ list toggle
 let _iaTicker = null;   // ticker the payload belongs to (guards async navigation races)
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
-let _iaSharesChart  = null;   // lightweight-charts histogram: total inst. shares per quarter (main page)
-let _iaPutCallChart = null;   // lightweight-charts histogram: puts (green, +) and calls (red, -) per quarter
+let _iaSharesChart  = null;   // lightweight-charts rounded bars: total inst. shares per quarter (main page)
+let _iaPutCallChart = null;   // lightweight-charts rounded bars: puts (green, +) and calls (red, -) per quarter
 let _iaViewingHolder = false;   // true while a single-holder detail is open (drives ← Back)
 
 // Tear down both institutional-activity charts (the main-page quarterly-shares
-// histogram and the per-holder ownership chart). Called wherever the page DOM is
+// bar chart and the per-holder ownership chart). Called wherever the page DOM is
 // rebuilt or closed, so lightweight-charts instances + their ResizeObservers
 // don't leak across re-renders.
 function _iaDestroyCharts() {
@@ -10255,9 +10347,10 @@ function _iaQuarterlySharePoints() {
         .filter(p => p.time);
 }
 
-// Main-page histogram of total institutional shares held per quarter. Mirrors
-// _iaRenderOwnershipChart's setup (createBaseChart + fixed, non-interactive
-// scales) but uses a histogram series. Called after the page HTML is inserted.
+// Main-page rounded-bar chart of total institutional shares held per quarter.
+// Mirrors _iaRenderOwnershipChart's setup (createBaseChart + fixed, non-
+// interactive scales) using the RoundedBarsSeries custom series. Called after
+// the page HTML is inserted.
 function _iaRenderSharesChart() {
     const container = document.getElementById('iaSharesChart');
     if (!container) return;
@@ -10272,8 +10365,10 @@ function _iaRenderSharesChart() {
     _iaSharesChart = chart;
     new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
 
-    const series = chart.addHistogramSeries({
+    const series = chart.addCustomSeries(new RoundedBarsSeries(0), {
         color:       '#58a6ff',
+        base:        0,
+        radius:      0.4,
         priceFormat: { type: 'custom', formatter: v => _iaShares(v) },
     });
     const barData = points.map(p => ({ time: p.time, value: p.value, label: p.label }));
@@ -10328,7 +10423,7 @@ function _iaQuarterlyPutCallPoints() {
         }));
 }
 
-// Historical Put/Call ratio chart. Two histogram series on the same chart:
+// Historical Put/Call ratio chart. Two rounded-bar custom series on one chart:
 //   • Green bars (+) above the zero line = total put contracts that quarter
 //   • Red bars  (-) below the zero line  = total call contracts (negated)
 // A zero-line baseline and a floating tooltip complete the picture.
@@ -10349,18 +10444,20 @@ function _iaRenderPutCallChart() {
 
     const fmt = v => _iaShares(Math.abs(v));
 
-    // Puts — green bars above the axis.
-    const putSeries = chart.addHistogramSeries({
+    // Puts — green rounded bars above the zero line.
+    const putSeries = chart.addCustomSeries(new RoundedBarsSeries(0), {
         color:       '#3fb950',
         base:        0,
+        radius:      0.4,
         priceFormat: { type: 'custom', formatter: fmt },
     });
     putSeries.setData(points.map(p => ({ time: p.time, value: p.puts })));
 
-    // Calls — red bars below the axis (negated so they hang down).
-    const callSeries = chart.addHistogramSeries({
+    // Calls — red rounded bars below the zero line (negated so they hang down).
+    const callSeries = chart.addCustomSeries(new RoundedBarsSeries(0), {
         color:       '#f85149',
         base:        0,
+        radius:      0.4,
         priceFormat: { type: 'custom', formatter: fmt },
     });
     callSeries.setData(points.map(p => ({ time: p.time, value: -p.calls })));
@@ -10414,8 +10511,10 @@ function _iaRenderOwnershipChart(points) {
     _iaChart = chart;
     new ResizeObserver(() => chart.resize(container.clientWidth, container.clientHeight)).observe(container);
 
-    const series = chart.addHistogramSeries({
+    const series = chart.addCustomSeries(new RoundedBarsSeries(0), {
         color:       '#58a6ff',
+        base:        0,
+        radius:      0.4,
         priceFormat: { type: 'custom', formatter: v => _iaShares(v) },
     });
     series.setData(points.map(p => ({ time: p.time, value: p.value })));
