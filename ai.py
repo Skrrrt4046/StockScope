@@ -2,10 +2,11 @@
 StockScope — Claude (Anthropic API) wrapper.
 
 This module owns every outbound call to api.anthropic.com. It centralizes:
-  • The six system prompts (_SYS_*) that drive every AI feature
+  • The nine system prompts (_SYS_*) that drive every AI feature
   • A single claude_call() helper so the HTTP boilerplate exists in one place
   • Self-contained feature functions for news summary, events extraction,
-    statistical-analysis summary, and screener-filter generation
+    statistical-analysis summary, screener-filter generation, company
+    descriptions, transcript summaries, and the home-page market brief
   • _build_metrics_brief() — the prompt-builder for the analysis summary
 
 What does NOT live here:
@@ -20,7 +21,10 @@ from datetime import datetime, timedelta
 
 import cache
 from config import ANTHROPIC_KEY, HTTP, FMP_SECTORS, json_ok, json_error
-from fmp import _fmp_get, _fmp_to_finnhub_news, _earnings_history_data
+from fmp import (
+    _fmp_get, _fmp_to_news, _earnings_history_data,
+    market_indexes, market_sectors, market_movers, market_news, market_calendar,
+)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -96,7 +100,7 @@ def summarize_news(ticker, from_date, to_date):
     try:
         raw = (_fmp_get('/news/stock', symbols=ticker, **{'from': from_date, 'to': to_date}, limit=50)
                or _fmp_get('/news/stock', symbols=ticker, limit=50) or [])
-        articles = _fmp_to_finnhub_news(raw)
+        articles = _fmp_to_news(raw)
     except Exception as e:
         return json_error(502, f'Failed to fetch news: {e}')
 
@@ -254,7 +258,7 @@ def upcoming_events(ticker):
         try:
             news_from = (today - timedelta(days=60)).strftime('%Y-%m-%d')
             raw = _fmp_get('/news/stock', symbols=ticker, **{'from': news_from, 'to': from_date}, limit=25) or []
-            articles = _fmp_to_finnhub_news(raw)[:25]
+            articles = _fmp_to_news(raw)[:25]
             for a in articles:
                 dt = datetime.utcfromtimestamp(a.get('datetime', 0)).strftime('%Y-%m-%d')
                 news_lines.append(f'- [{dt}] {a.get("headline", "")}')
@@ -806,3 +810,94 @@ def summarize_earnings_transcript(ticker, date_str, content):
     result = cache.get_or_fetch(f'transcript:{ticker.upper()}:{date_str or ""}',
                                 _TRANSCRIPT_TTL, _produce)
     return result if result is not None else []
+
+
+# ─────────────────────────────────────────────────────────────
+# Feature 9 — Daily market brief (home dashboard)
+# ─────────────────────────────────────────────────────────────
+# Turns the cached market-overview data (indexes, sectors, movers, headlines,
+# the week's calendar) into a 4-6 bullet "what is the market doing today"
+# brief for the home page. Bullets reuse the [+]/[-]/[~] sentiment-tag format
+# the frontend's renderMarkdown already colorizes for the news summary.
+_SYS_MARKET_SUMMARY = (
+    'You are writing the "Today\'s Market" brief at the top of a stock research '
+    'dashboard. You receive index quotes, sector performance, top movers, market '
+    'headlines, and the week\'s calendar.\n'
+    'Output ONLY 4-6 markdown bullet lines — no intro line, no closing line. '
+    'Each bullet starts with "- [+] ", "- [-] ", or "- [~] " ([+] = '
+    'bullish/risk-on, [-] = bearish/risk-off, [~] = neutral/mixed), followed by '
+    '"**Short label:** one sentence." Keep each bullet under ~30 words.\n'
+    'Bullet 1: the overall tape — what the major indexes are doing and the '
+    "day's dominant theme. Then cover, in rough order of importance: the "
+    'biggest story moving markets, notable sector rotation (leaders vs '
+    'laggards), anything striking among the movers, and what to watch next '
+    'from the calendar (data releases, big earnings).\n'
+    'Use only facts present in the input — never invent numbers or events. '
+    'Round figures sensibly. No advice, no disclaimers.'
+)
+
+# 30 min: long enough that the whole user base costs at most ~2 Claude calls
+# per hour, short enough that the brief follows the trading day.
+_MARKET_SUMMARY_TTL = 1800
+
+
+def market_summary():
+    """GET /api/market/summary — Claude's market brief for the home dashboard.
+    Returns a Flask response. Cached in the shared store (single-flight), so
+    concurrent users opening the home page share one Claude call."""
+    if not ANTHROPIC_KEY:
+        return json_error(503, 'Set ANTHROPIC_KEY to enable the AI market brief')
+
+    def _produce():
+        idx  = market_indexes()
+        sec  = (market_sectors() or {}).get('sectors') or []
+        mov  = market_movers()
+        news = market_news()
+        cal  = market_calendar() or {}
+        if not idx and not news:
+            return None                 # no data to summarize — retry next call
+
+        L = ['INDEXES:']
+        for q in idx:
+            if q.get('unit') == '%':
+                L.append(f"- {q['label']}: {q['price']:.2f}% ({q['change']:+.2f})")
+            else:
+                L.append(f"- {q['label']}: {q['price']:,.2f} "
+                         f"({(q.get('changePct') or 0):+.2f}%)")
+        if sec:
+            L.append('\nSECTORS (most recent session, % change):')
+            L += [f"- {s['sector']}: {s['changePct']:+.2f}%" for s in sec]
+        for key, label in (('gainers', 'TOP GAINERS'), ('losers', 'TOP LOSERS')):
+            rows = (mov or {}).get(key) or []
+            if rows:
+                L.append(f'\n{label}:')
+                L += [f"- {r['symbol']} ({r.get('name', '')}): "
+                      f"{(r.get('changePct') or 0):+.1f}%" for r in rows[:5]]
+        if news:
+            L.append('\nHEADLINES:')
+            L += [f"- {a.get('headline', '')} ({a.get('source', '')})"
+                  for a in news[:15]]
+        if cal.get('earnings'):
+            L.append('\nNOTABLE EARNINGS THIS WEEK:')
+            L += [f"- {e['date']}: {e['symbol']} ({e.get('name', '')})"
+                  for e in cal['earnings'][:12]]
+        if cal.get('economic'):
+            L.append('\nUS ECONOMIC CALENDAR THIS WEEK:')
+            L += [f"- {(e.get('date') or '')[:16]}: {e['event']}"
+                  for e in cal['economic'][:10]]
+
+        user = (f"DATE: {datetime.utcnow().strftime('%Y-%m-%d')}\n\n"
+                + '\n'.join(L) + '\n\nWrite the brief now.')
+        text, err = claude_call(_SYS_MARKET_SUMMARY, user,
+                                max_tokens=500, temperature=0, timeout=30)
+        if err or not text:
+            if err:
+                print(f'  [market-summary] Claude error: {err}')
+            return None                 # failure — don't cache; retry next call
+        return {'summary': text,
+                'generatedAt': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')}
+
+    data = cache.get_or_fetch('mkt:ai-summary', _MARKET_SUMMARY_TTL, _produce)
+    if not data:
+        return json_error(502, 'Market brief unavailable right now')
+    return json_ok(data)

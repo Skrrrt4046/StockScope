@@ -135,6 +135,106 @@
         .welcome-search input:focus { outline: none; border-color: var(--blue); }
         .welcome-search .btn { padding: 12px 22px; font-size: 15px; border-radius: 10px; }
 
+        /* ── Home dashboard (market overview under the welcome search) ── */
+        .welcome.dash-hero { padding: 40px 24px 6px; }
+        .dash-up   { color: var(--green); }
+        .dash-down { color: var(--red); }
+        /* Index strip */
+        .dash-idx-strip {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .dash-idx {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 14px;
+        }
+        .dash-idx-label {
+            font-size: 10px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px;
+        }
+        .dash-idx-val { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .dash-idx-chg { font-size: 12px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+        /* Two-column body (sectors + news | movers + calendars) */
+        .dash-cols { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; align-items: start; }
+        .dash-cols .card { margin-bottom: 14px; }
+        @media (max-width: 920px) { .dash-cols { grid-template-columns: 1fr; } }
+        .dash-note { font-size: 12.5px; color: var(--muted); padding: 4px 0; }
+        .dash-updated { font-size: 10.5px; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; float: right; }
+        /* Sector performance (diverging bars around a center axis) */
+        .sec-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 12.5px; }
+        .sec-row:last-child { margin-bottom: 0; }
+        .sec-label { width: 172px; min-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sec-bar-wrap { flex: 1; height: 14px; position: relative; background: var(--surface2); border-radius: 4px; }
+        .sec-bar-wrap::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--border); }
+        .sec-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+        .sec-val { width: 58px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+        @media (max-width: 600px) { .sec-label { width: 110px; } }
+        /* Movers card (tabbed gainers / losers / most active) */
+        .dash-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+        .dash-tab {
+            background: none; border: 1px solid var(--border); color: var(--muted);
+            font-size: 11.5px; font-weight: 600; padding: 4px 11px;
+            border-radius: 14px; cursor: pointer;
+        }
+        .dash-tab:hover { border-color: var(--blue); color: var(--blue); }
+        .dash-tab.active { border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,0.08); }
+        .mover-row {
+            display: flex; align-items: center; gap: 10px;
+            padding: 6px 6px; border-radius: 6px; cursor: pointer; font-size: 13px;
+        }
+        .mover-row:hover { background: var(--surface2); }
+        .mover-sym { font-weight: 700; min-width: 52px; color: var(--blue); }
+        .mover-name { flex: 1; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mover-px  { font-variant-numeric: tabular-nums; }
+        .mover-chg { width: 64px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+        /* This-week calendars (earnings chips + economic rows) */
+        .cal-day {
+            font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.07em; color: var(--muted); margin: 12px 0 7px;
+        }
+        .cal-day:first-child { margin-top: 0; }
+        .earn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .earn-chip {
+            display: inline-flex; align-items: baseline; gap: 6px;
+            background: var(--surface2); border: 1px solid transparent;
+            border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 12px;
+        }
+        .earn-chip:hover { border-color: var(--blue); }
+        .earn-chip b { font-weight: 700; color: var(--blue); }
+        .earn-chip span { color: var(--muted); font-size: 10.5px; }
+        .econ-row { display: flex; gap: 9px; align-items: baseline; padding: 4px 0; font-size: 12.5px; }
+        .econ-time { color: var(--muted); font-size: 11px; min-width: 56px; font-variant-numeric: tabular-nums; }
+        .econ-event { flex: 1; }
+        .econ-vals { color: var(--muted); font-size: 11px; white-space: nowrap; }
+        .impact-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; }
+        /* AI market brief — sentiment-tagged rows (own renderer, not renderMarkdown) */
+        .brief { display: flex; flex-direction: column; gap: 9px; }
+        .brief-item {
+            display: flex; gap: 12px; align-items: flex-start;
+            padding: 11px 14px; background: var(--surface2);
+            border-radius: 8px; border-left: 3px solid var(--border);
+        }
+        .brief-item.up   { border-left-color: var(--green); }
+        .brief-item.down { border-left-color: var(--red); }
+        .brief-item.flat { border-left-color: var(--muted); }
+        .brief-icon {
+            flex-shrink: 0; width: 22px; height: 22px; margin-top: 1px;
+            border-radius: 6px; display: flex; align-items: center;
+            justify-content: center; font-size: 11px; font-weight: 700;
+        }
+        .brief-icon.up   { color: var(--green); background: rgba(63, 185, 80, 0.14); }
+        .brief-icon.down { color: var(--red);   background: rgba(248, 81, 73, 0.14); }
+        .brief-icon.flat { color: var(--muted); background: var(--border); }
+        .brief-text { font-size: 14px; line-height: 1.55; color: var(--text); }
+        .brief-label { font-weight: 700; }
+        .brief-label.up   { color: var(--green); }
+        .brief-label.down { color: var(--red); }
+        .brief-label.flat { color: var(--text); }
+
         /* ── Universal search dropdown (stocks / ETFs / funds / institutions) ── */
         .search-dd {
             position: absolute;
@@ -3258,8 +3358,11 @@ function saveRecentTicker(ticker) {
 
 function renderWelcome() {
     const recent = getRecentTickers();
+    // Hero (search) + the market dashboard. Every dashboard section starts as
+    // a skeleton (CLAUDE.md → "Loading states") and is filled in by
+    // loadDashboard() as each of the three /api/market/* fetches lands.
     document.getElementById('main').innerHTML = `
-        <div class="welcome">
+        <div class="welcome dash-hero">
             <h2>Research at a Glance</h2>
             <p>Search a stock, ETF, mutual fund, or institution to get started.</p>
             <div class="welcome-search">
@@ -3272,12 +3375,297 @@ function renderWelcome() {
             </div>
             ${recent.length ? `
                 <div class="recent-label">Recently Searched</div>
-                <div class="hint-row">
+                <div class="hint-row" style="margin-top:0;margin-bottom:8px">
                     ${recent.map(t => `<div class="hint-tag" onclick="quickSearch('${t}')">${t}</div>`).join('')}
                 </div>` : ''}
+        </div>
+        <div class="dash-idx-strip" id="dashIdx">${skelTiles(6)}</div>
+        <div class="card" id="dashSummary">
+            <div class="card-title">Today's Market — AI Brief</div>
+            ${skelLines(4)}
+        </div>
+        <div class="dash-cols">
+            <div>
+                <div class="card" id="dashSectors">
+                    <div class="card-title">Sector Performance</div>
+                    ${skelLines(8)}
+                </div>
+                <div class="card" id="dashNews">
+                    <div class="card-title">Market Headlines</div>
+                    <div class="news-grid">${skelBlocks(4, 80)}</div>
+                </div>
+            </div>
+            <div>
+                <div class="card" id="dashMovers">
+                    <div class="card-title">Top Movers</div>
+                    ${skelTable(8, 3)}
+                </div>
+                <div class="card" id="dashEarnings">
+                    <div class="card-title">Earnings This Week</div>
+                    ${skelLines(5)}
+                </div>
+                <div class="card" id="dashEcon">
+                    <div class="card-title">Economic Calendar</div>
+                    ${skelLines(5)}
+                </div>
+            </div>
         </div>`;
     attachSearchDropdown('welcomeInput', 'searchDDwelcome', welcomeSearch);
     document.getElementById('welcomeInput').focus();
+    loadDashboard();
+}
+
+
+// ── Home-page market dashboard ───────────────────────────────
+// Three parallel fetches (/api/market/overview, /calendar, /summary), each
+// rendering its sections as it arrives. Responses are kept in a short client
+// cache so returning to the home screen (goHome) repaints instantly instead
+// of re-showing skeletons; the backend additionally shares its own Redis
+// cache across users, so even cache-miss reloads are cheap.
+const _DASH_TTL_MS = 120000;
+const _dash = { overview: null, calendar: null, summary: null, at: 0 };
+let _dashMoverTab = 'gainers';
+
+function loadDashboard() {
+    if (_dash.at && Date.now() - _dash.at < _DASH_TTL_MS) {
+        renderDashOverview(_dash.overview);
+        renderDashCalendar(_dash.calendar);
+        renderDashSummary(_dash.summary);
+        return;
+    }
+    fi('/api/market/overview')
+        .then(d => { _dash.overview = d; _dash.at = Date.now(); renderDashOverview(d); })
+        .catch(() => renderDashOverview(null));
+    fi('/api/market/calendar')
+        .then(d => { _dash.calendar = d; renderDashCalendar(d); })
+        .catch(() => renderDashCalendar(null));
+    fi('/api/market/summary')
+        .then(d => { _dash.summary = d; renderDashSummary(d); })
+        .catch(() => renderDashSummary(null));
+}
+
+// All renderers no-op when their container is gone (the user searched away
+// before the fetch landed) — the data still lands in _dash for the next visit.
+function _dashEl(id) { return document.getElementById(id); }
+
+function _dashChgCls(v) { return (v ?? 0) >= 0 ? 'dash-up' : 'dash-down'; }
+
+function renderDashOverview(d) {
+    const strip = _dashEl('dashIdx');
+    if (!strip) return;
+    if (!d) {
+        strip.innerHTML = `<div class="dash-note" style="grid-column:1/-1">Market data unavailable right now.</div>`;
+        const ids = ['dashSectors', 'dashNews', 'dashMovers'];
+        const titles = ['Sector Performance', 'Market Headlines', 'Top Movers'];
+        ids.forEach((id, i) => {
+            const el = _dashEl(id);
+            if (el) el.innerHTML = `<div class="card-title">${titles[i]}</div><div class="dash-note">Unavailable.</div>`;
+        });
+        return;
+    }
+
+    // Index strip
+    strip.innerHTML = (d.indexes || []).map(q => {
+        const pct = q.changePct;
+        const cls = _dashChgCls(q.change);
+        const val = q.unit === '%'
+            ? Number(q.price).toFixed(2) + '%'
+            : Number(q.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const chg = `${q.change >= 0 ? '+' : ''}${Number(q.change).toFixed(2)}`
+            + (pct != null ? ` (${pct >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%)` : '');
+        return `<div class="dash-idx">
+            <div class="dash-idx-label">${escHtml(q.label)}</div>
+            <div class="dash-idx-val">${val}</div>
+            <div class="dash-idx-chg ${cls}">${chg}</div>
+        </div>`;
+    }).join('') || `<div class="dash-note" style="grid-column:1/-1">No index data.</div>`;
+
+    // Sector performance — diverging bars around a centered zero axis.
+    const secCard = _dashEl('dashSectors');
+    if (secCard) {
+        const sec = (d.sectors || {}).sectors || [];
+        const asOf = (d.sectors || {}).date || '';
+        if (!sec.length) {
+            secCard.innerHTML = `<div class="card-title">Sector Performance</div><div class="dash-note">Unavailable.</div>`;
+        } else {
+            const maxAbs = Math.max(...sec.map(s => Math.abs(s.changePct)), 0.01);
+            secCard.innerHTML = `
+                <div class="card-title">Sector Performance
+                    ${asOf ? `<span class="dash-updated">${fmtDate(asOf)}</span>` : ''}</div>
+                ${sec.map(s => {
+                    const pct  = s.changePct;
+                    const wid  = Math.abs(pct) / maxAbs * 50;
+                    const side = pct >= 0 ? `left:50%;width:${wid}%` : `right:50%;width:${wid}%`;
+                    const col  = pct >= 0 ? 'var(--green)' : 'var(--red)';
+                    return `<div class="sec-row">
+                        <div class="sec-label">${escHtml(s.sector)}</div>
+                        <div class="sec-bar-wrap"><div class="sec-bar" style="${side};background:${col}"></div></div>
+                        <div class="sec-val ${_dashChgCls(pct)}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</div>
+                    </div>`;
+                }).join('')}`;
+        }
+    }
+
+    // Movers (tabbed)
+    renderDashMovers();
+
+    // Headlines — reuses the stock page's news-card renderer + major-news flag.
+    const newsCard = _dashEl('dashNews');
+    if (newsCard) {
+        const news = d.news || [];
+        newsCard.innerHTML = `<div class="card-title">Market Headlines</div>`
+            + (news.length
+                ? `<div class="news-grid" style="max-height:620px">${news.map(renderNews).join('')}</div>`
+                : `<div class="dash-note">No headlines right now.</div>`);
+    }
+}
+
+function renderDashMovers() {
+    const card = _dashEl('dashMovers');
+    if (!card) return;
+    const movers = ((_dash.overview || {}).movers) || {};
+    const tabs = [['gainers', 'Gainers'], ['losers', 'Losers'], ['actives', 'Most Active']];
+    const rows = movers[_dashMoverTab] || [];
+    card.innerHTML = `
+        <div class="card-title">Top Movers</div>
+        <div class="dash-tabs">${tabs.map(([k, label]) =>
+            `<button class="dash-tab${k === _dashMoverTab ? ' active' : ''}"
+                     onclick="switchMoverTab('${k}')">${label}</button>`).join('')}</div>
+        ${rows.length ? rows.map(r => `
+            <div class="mover-row" onclick="quickSearch('${escHtml(r.symbol)}')">
+                <span class="mover-sym">${escHtml(r.symbol)}</span>
+                <span class="mover-name">${escHtml(r.name)}</span>
+                <span class="mover-px">${fmtP(r.price)}</span>
+                <span class="mover-chg ${_dashChgCls(r.changePct)}">${(r.changePct ?? 0) >= 0 ? '+' : ''}${Number(r.changePct ?? 0).toFixed(1)}%</span>
+            </div>`).join('')
+        : `<div class="dash-note">Unavailable.</div>`}`;
+}
+
+function switchMoverTab(tab) {
+    _dashMoverTab = tab;
+    renderDashMovers();
+}
+
+function renderDashSummary(d) {
+    const card = _dashEl('dashSummary');
+    if (!card) return;
+    if (!d || !d.summary) {
+        // No ANTHROPIC_KEY (503) or a transient Claude failure — the dashboard
+        // reads fine without the brief, so drop the card instead of erroring.
+        card.style.display = 'none';
+        return;
+    }
+    card.style.display = '';
+    let updated = '';
+    if (d.generatedAt) {
+        const t = new Date(d.generatedAt);
+        if (!isNaN(t)) updated = `<span class="dash-updated">AI-generated · updated ${
+            t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>`;
+    }
+    card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${updated}</div>
+        ${renderDashBrief(d.summary)}`;
+}
+
+// Purpose-built renderer for the market brief. The model emits lines like
+//   "- [+] **Broad rally:** S&P 500 and Nasdaq climb ..."
+// Each becomes a card row with a sentiment icon (▲/▼/◆), a colored bold label,
+// and the body sentence — far more scannable than a plain bullet list.
+// Falls back to renderMarkdown if the text isn't in the expected bullet shape.
+function renderDashBrief(text) {
+    const tagMap = {
+        '[+]': { cls: 'up',   icon: '▲' },
+        '[-]': { cls: 'down', icon: '▼' },
+        '[~]': { cls: 'flat', icon: '◆' },
+    };
+    const lines = String(text ?? '').split('\n').map(l => l.trim())
+        .filter(l => l.startsWith('- '));
+    if (!lines.length) return renderMarkdown(text);
+
+    const items = lines.map(l => {
+        let body = l.slice(2).trim();
+        let meta = tagMap['[~]'];
+        for (const [tag, m] of Object.entries(tagMap)) {
+            if (body.startsWith(tag)) { meta = m; body = body.slice(tag.length).trim(); break; }
+        }
+        // Pull a leading "**Label:**" out so it can be styled distinctly.
+        let label = '', rest = body;
+        const bold = body.match(/^\*\*(.+?)\*\*\s*/);
+        if (bold) {
+            label = bold[1].replace(/[:\s]+$/, '');
+            rest  = body.slice(bold[0].length).trim().replace(/^:\s*/, '');
+        }
+        const restHtml = escHtml(rest).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        return `<div class="brief-item ${meta.cls}">
+            <span class="brief-icon ${meta.cls}">${meta.icon}</span>
+            <div class="brief-text">${
+                label ? `<strong class="brief-label ${meta.cls}">${escHtml(label)}:</strong> ` : ''
+            }${restHtml}</div>
+        </div>`;
+    }).join('');
+    return `<div class="brief">${items}</div>`;
+}
+
+// "2026-06-15" → "Mon, Jun 15" (+ "Today" tag when it's today's date).
+function _dashDayLabel(iso) {
+    const today = new Date().toLocaleDateString('en-CA');   // local YYYY-MM-DD
+    const label = new Date(iso + 'T00:00:00').toLocaleDateString('en-US',
+        { weekday: 'short', month: 'short', day: 'numeric' });
+    return iso === today ? `${label} — Today` : label;
+}
+
+function renderDashCalendar(d) {
+    const earnCard = _dashEl('dashEarnings');
+    const econCard = _dashEl('dashEcon');
+    if (!earnCard && !econCard) return;
+
+    // Earnings — grouped by day, most-valuable reporters as clickable chips.
+    if (earnCard) {
+        const byDay = {};
+        for (const e of (d || {}).earnings || []) {
+            (byDay[e.date] = byDay[e.date] || []).push(e);
+        }
+        const days = Object.keys(byDay).sort();
+        earnCard.innerHTML = `<div class="card-title">Earnings This Week</div>`
+            + (days.length ? days.map(day => `
+                <div class="cal-day">${_dashDayLabel(day)}</div>
+                <div class="earn-chips">${byDay[day].map(e => `
+                    <div class="earn-chip" onclick="quickSearch('${escHtml(e.symbol)}')"
+                         title="${escHtml(e.name)}${e.epsEstimated != null ? ` — est. EPS $${Number(e.epsEstimated).toFixed(2)}` : ''}">
+                        <b>${escHtml(e.symbol)}</b><span>${fmtUsdRaw(e.marketCap)}</span>
+                    </div>`).join('')}</div>`).join('')
+            : `<div class="dash-note">${d ? 'No notable earnings scheduled this week.' : 'Unavailable.'}</div>`);
+    }
+
+    // Economic calendar — grouped by day; dot = impact, times shown local.
+    if (econCard) {
+        const events = (d || {}).economic || [];
+        const byDay = {};
+        for (const ev of events) {
+            const day = (ev.date || '').slice(0, 10);
+            if (!day) continue;
+            (byDay[day] = byDay[day] || []).push(ev);
+        }
+        const days = Object.keys(byDay).sort();
+        econCard.innerHTML = `<div class="card-title">Economic Calendar <span class="dash-updated">US · high impact</span></div>`
+            + (days.length ? days.map(day => `
+                <div class="cal-day">${_dashDayLabel(day)}</div>
+                ${byDay[day].map(ev => {
+                    const t = new Date(ev.date.replace(' ', 'T') + 'Z');   // feed timestamps are UTC
+                    const time = isNaN(t) ? '' :
+                        t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+                    const vals = [
+                        ev.estimate != null ? `est ${ev.estimate}${ev.unit || ''}` : '',
+                        ev.previous != null ? `prev ${ev.previous}${ev.unit || ''}` : '',
+                    ].filter(Boolean).join(' · ');
+                    return `<div class="econ-row">
+                        <span class="impact-dot" style="background:${ev.impact === 'High' ? 'var(--gold)' : 'var(--border)'}"></span>
+                        <span class="econ-time">${time}</span>
+                        <span class="econ-event">${escHtml(ev.event)}</span>
+                        ${vals ? `<span class="econ-vals">${escHtml(vals)}</span>` : ''}
+                    </div>`;
+                }).join('')}`).join('')
+            : `<div class="dash-note">${d ? 'No high-impact US events this week.' : 'Unavailable.'}</div>`);
+    }
 }
 
 function welcomeSearch() {
@@ -7750,7 +8138,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
                     <div class="ticker-row">
                         <span class="ticker-sym">${ticker}</span>
                         ${profile.exchange ? `<span class="badge">${escHtml(profile.exchange)}</span>` : ''}
-                        ${profile.finnhubIndustry ? `<span class="badge">${escHtml(profile.finnhubIndustry)}</span>` : ''}
+                        ${profile.industry ? `<span class="badge">${escHtml(profile.industry)}</span>` : ''}
                         ${profile.country ? `<span class="badge">${escHtml(profile.country)}</span>` : ''}
                         ${profile.weburl ? `<a class="key-link" href="${escHtml(profile.weburl)}" target="_blank" rel="noopener">${escHtml(profile.weburl.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}
                     </div>
@@ -9030,28 +9418,28 @@ function renderInstitutionalSection(data, ticker, companyName) {
     if (!data) return noData;
 
     // Pie chart — institutional ownership %, insider %, holder count
-    const yahooRes  = (data?.yahoo?.quoteSummary?.result || [])[0] || {};
-    const mhb       = yahooRes.majorHoldersBreakdown || {};
+    const ownershipRes = (data?.ownership?.quoteSummary?.result || [])[0] || {};
+    const mhb       = ownershipRes.majorHoldersBreakdown || {};
     const instPct   = mhb.institutionsPercentHeld?.raw ?? 0;
     const insidePct = mhb.insidersPercentHeld?.raw ?? 0;
     const instCount = mhb.institutionsCount?.raw ?? null;
 
     // Aggregate flow data (Institutional Flow Shares panel)
-    const nasdaqData  = data?.nasdaq?.data || {};
-    const activeRows  = nasdaqData?.activePositions?.rows || [];
-    const newSoldRows = nasdaqData?.newSoldOutPositions?.rows || [];
-    const holderRows  = nasdaqData?.holdingsTransactions?.table?.rows || [];
-    const asOfDate    = nasdaqData?.activePositions?.asOfDate
-                     || nasdaqData?.holdingsTransactions?.asOfDate
+    const holdersData = data?.holders?.data || {};
+    const activeRows  = holdersData?.activePositions?.rows || [];
+    const newSoldRows = holdersData?.newSoldOutPositions?.rows || [];
+    const holderRows  = holdersData?.holdingsTransactions?.table?.rows || [];
+    const asOfDate    = holdersData?.activePositions?.asOfDate
+                     || holdersData?.holdingsTransactions?.asOfDate
                      || holderRows[0]?.date
-                     || nasdaqData?.asOfDate || '';
+                     || holdersData?.asOfDate || '';
 
     // Per-institution top buys / sells — built from the institutionOwnership +
     // fundOwnership lists. Each row carries position (current shares held) and
     // pctChange (fractional change vs previous quarter), so the absolute share
     // change is: position * pctChange / (1 + pctChange).
-    const instList = yahooRes?.institutionOwnership?.ownershipList || [];
-    const fundList = yahooRes?.fundOwnership?.ownershipList || [];
+    const instList = ownershipRes?.institutionOwnership?.ownershipList || [];
+    const fundList = ownershipRes?.fundOwnership?.ownershipList || [];
     const allHolders = [...instList, ...fundList];
 
     // Diagnostic: log the first holder so structure issues are easy to spot

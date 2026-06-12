@@ -55,9 +55,12 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     statements (period-keyed) + daily lists, analyst grades /
                    #     price targets (keyed on the latest item), earnings
                    #     history, the ETF/fund page overview, the institution page
-                   #     bundle, and the search classification indexes (ETF list +
-                   #     institution name index); and by ai.py for the three
-                   #     Claude features (company desc, transcript, events).
+                   #     bundle, the home-page market dashboard (indexes / sectors /
+                   #     movers / headlines on short TTLs + the weekly earnings/
+                   #     econ calendar bundle at EOD-Eastern), and the search
+                   #     classification indexes (ETF list + institution name
+                   #     index); and by ai.py for the four Claude features
+                   #     (company desc, transcript, events, market brief).
                    #   • `peek(key)` / `put(key, value, ttl)` — plain get/set
                    #     companions to get_or_fetch, for "last-good" fallbacks
                    #     (serve a stable copy when a volatile primary key is
@@ -86,8 +89,8 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
 fmp.py             # Financial Modeling Prep data layer.
                    #   • `_fmp_get` + 5-second TTL cache
                    #   • Convenience fetchers (`_fmp_get_quote`, etc.)
-                   #   • Translators: FMP shape → Finnhub/Yahoo shapes the
-                   #     frontend already knows how to render
+                   #   • Translators (`_fmp_to_*`): FMP shape → the stable
+                   #     shapes the frontend already knows how to render
                    #   • Composite endpoints with their own business logic
                    #     (institutional ownership, earnings history)
                    #   • Universal search (`_search_fmp`) — FMP symbol+name
@@ -102,6 +105,11 @@ fmp.py             # Financial Modeling Prep data layer.
                    #   • `_institution_fmp(cik)` — the institution page bundle
                    #     (performance summary + industry breakdown + portfolio
                    #     extract diffed against the prior quarter)
+                   #   • Market dashboard helpers — `market_indexes` /
+                   #     `market_sectors` / `market_movers` / `market_news` /
+                   #     `market_calendar` (plain-data, reused by
+                   #     ai.market_summary) + the `_market_overview_fmp` and
+                   #     `_market_calendar_fmp` route adapters for the home page
                    # If you ever swap data providers, this is the one and
                    # only file that needs rewriting.
 
@@ -115,7 +123,8 @@ ai.py              # Claude wrapper.
                    #     `upcoming_events`, `analysis_summary`,
                    #     `generate_filters_from_description`,
                    #     `format_company_description`,
-                   #     `summarize_earnings_transcript`
+                   #     `summarize_earnings_transcript`,
+                   #     `market_summary` (the home-page AI market brief)
                    #   • `_build_metrics_brief` (the analysis-summary
                    #     prompt builder — lives here because its only
                    #     consumer is `analysis_summary`)
@@ -152,6 +161,9 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #   • Auth: `requires_auth` / `requires_admin` decorators +
                    #     `current_user_id()`; login / register / logout / index.
                    #     Session cookie hardening is applied to `app` here.
+                   #   • `/api/market/{overview,calendar,summary}` — the home-
+                   #     page market dashboard (market-wide data, so off the
+                   #     per-ticker dispatcher; `summary` is the Claude brief)
                    #   • `/api/admin/invite` (admin-only) — mint invite codes
                    #   • `/api/store` (GET) + `/api/store/<key>` (PUT/DELETE) —
                    #     the per-user key/value API backing the frontend Store
@@ -295,11 +307,16 @@ Endpoint URLs use the `/stable/` namespace with **query-string** params
 
 ### Frontend ↔ Backend contract
 
-The frontend was originally built against Finnhub + Yahoo + Nasdaq. We migrated
-to FMP-only, but the translators in `fmp.py` (`_fmp_to_finnhub_*`,
-`_fmp_to_yahoo_candles`) preserve the original response shapes. **Don't change
-those shapes** unless you also update the frontend; the SPA reads specific
-field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
+The translators in `fmp.py` (`_fmp_to_quote`, `_fmp_to_profile`,
+`_fmp_to_metrics`, `_fmp_to_news`, `_fmp_to_recommendations`,
+`_fmp_to_candles`, plus the institutional `ownership`/`holders` buckets built
+in `_institutional_data`) define the response shapes the SPA renders. They are
+an interface contract, deliberately decoupled from FMP's wire format so a
+provider swap only ever touches `fmp.py`. **Don't change those shapes** unless
+you also update the frontend; the SPA reads specific field paths like
+`ownership.quoteSummary.result[0].institutionOwnership.ownershipList[].position.raw`.
+(Historical note: the shapes descend from the app's original Finnhub/Yahoo/
+Nasdaq providers — names were scrubbed, nesting kept.)
 
 ---
 
@@ -387,6 +404,25 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
        `_is_open_market_insider_txn`, and sorts newest-first — all server-side.
        (The fundamentals bundle's `insider_trading` slice uses the SAME search
        endpoint, page 0, and is filtered client-side for the on-page preview.)
+     • `fmp.market_indexes` / `market_sectors` / `market_movers` /
+       `market_news` / `market_calendar` — the home-page market dashboard.
+       Indexes (one /batch-quote of ^GSPC/^IXIC/^DJI/^RUT/^VIX/^TNX) and the
+       sector snapshot (most recent trading day — walks back over weekends) →
+       `mkt:indexes|sectors`, 2 min. Movers do NOT use FMP's penny-dominated
+       /biggest-gainers lists; instead a junk-free universe (`mkt:mover-universe`,
+       a /company-screener of US common stocks ≥ $1B, ETFs/funds excluded —
+       ~2,600 names, cached EOD-Eastern) is quoted in parallel /batch-quote
+       chunks and ranked by today's move → `mkt:movers`, 2 min (gainers/losers
+       by change% with a $10M dollar-volume floor, actives by dollar-volume).
+       General headlines → `mkt:news`, 10 min. The week's calendar bundle
+       (`mkt:calendar`, EOD-Eastern reset) filters the global earnings feed to
+       US major-exchange listings ranked by market cap via chunked
+       /batch-quote calls and keeps high-impact US econ events; it ALSO keeps
+       a process-local daily memo (same two-tier pattern as the search
+       indexes) because the build costs ~7 FMP calls and would otherwise
+       re-run per home view on a no-Redis dev box. All market-wide →
+       identical across users. `_market_overview_fmp` composes the four live
+       pieces in parallel for `/api/market/overview`.
      • `fmp._etf_symbol_set` + `fmp._institution_index` — the universal search
        bar's classification indexes. `etf-symbol-list` (one ~14k-row /etf-list
        fetch) tags search results as ETFs; `inst-name-index:hr` (up to
@@ -420,8 +456,13 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
      • `ai.summarize_earnings_transcript` — keyed per ticker + call date; a
        call's transcript is immutable, so it uses a long TTL (`_TRANSCRIPT_TTL`,
        ~180d) — a new call is a new key and a fresh fetch, not a daily reset.
-     (These three used to be the in-process memo dicts in `ai.py`; they moved
-     here so workers share them and they survive restarts.)
+     • `ai.market_summary` — the home-page AI market brief
+       (`mkt:ai-summary`, 30 min): Claude bullets built from the
+       already-cached `fmp.market_*` pieces. Single-flight caps the whole
+       user base at ~2 Claude calls per hour; the frontend hides the card
+       when this endpoint errors (e.g. no ANTHROPIC_KEY).
+     (The first three used to be the in-process memo dicts in `ai.py`; they
+     moved here so workers share them and they survive restarts.)
    It degrades to a no-op when `config.REDIS` is None, so it must never be
    load-bearing for correctness, only for speed and quota. Don't add a *second*
    shared store; extend this one.
@@ -446,6 +487,18 @@ field paths like `yahooRes.institutionOwnership.ownershipList[].position.raw`.
 
 ## Frontend notes (`stock_research.html`)
 
+- **Home dashboard.** `renderWelcome` is no longer just a search box: it
+  renders the hero search plus the market dashboard (index strip, AI brief,
+  sector performance, market headlines, movers tabs, earnings + economic
+  calendars), fed by three parallel fetches — `/api/market/overview`,
+  `/api/market/calendar`, `/api/market/summary` — kicked off by
+  `loadDashboard()`. Every section starts as a skeleton and is filled by its
+  own `renderDash*` function; each renderer no-ops when its container is gone
+  (the user searched away mid-fetch). Responses sit in a ~2-min client-side
+  cache (`_dash`) so `goHome()` repaints instantly instead of re-showing
+  skeletons. The AI-brief card hides itself when `/api/market/summary` errors
+  (no ANTHROPIC_KEY); the other cards degrade to a one-line "Unavailable."
+  note. Mover rows and earnings chips route through `quickSearch(symbol)`.
 - **Universal search + asset-type dispatch.** Both search inputs (topbar +
   welcome screen) get a grouped typeahead via `attachSearchDropdown(inputId,
   ddId, onSubmit)` (debounced `/api/search?q=` → Stocks / ETFs / Mutual Funds /

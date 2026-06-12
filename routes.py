@@ -7,6 +7,7 @@ strategy), shape the response, and return. No business logic in this file.
 
 Layout:
   • Flask app + auth decorator + login/logout/index
+  • Market dashboard          /api/market/{overview,calendar,summary}
   • Single-ticker dispatcher  /api/<endpoint>/<ticker>  (_API_ROUTES table)
   • Analysis endpoints        /api/analyze, /analyze-history, /analyze/cancel
   • Strategy endpoints        /api/strategy/describe, /find, /find-auto
@@ -27,13 +28,14 @@ from config import (
 )
 from fmp import (
     _fmp_get, _fmp_get_quote, _fmp_get_profile, _first, _to_ms_per_share,
-    _fmp_to_finnhub_quote, _fmp_to_finnhub_profile, _fmp_to_finnhub_metrics,
-    _fmp_to_finnhub_news,
+    _fmp_to_quote, _fmp_to_profile, _fmp_to_metrics,
+    _fmp_to_news,
     _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
     _institutional_activity_fmp, _institutional_activity_stream,
     _fundamentals_fmp, _analyst_activity_fmp, _insider_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
     _search_fmp, _fund_overview_fmp, _fund_history_fmp, _institution_fmp,
+    _market_overview_fmp, _market_calendar_fmp,
 )
 import ai
 import analyze
@@ -226,6 +228,35 @@ def api_search():
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
     return _search_fmp(request.args.get('q') or '')
+
+
+# ── Market dashboard (home page) ──────────────────────────────
+# Off the /api/<endpoint>/<ticker> dispatcher because these are market-wide,
+# not per-ticker. (Flask prefers static rules over converter rules, so
+# /api/market/* never falls through to the dispatcher.) Data shaping lives in
+# fmp.py / ai.py; these handlers just gate and delegate.
+@app.route('/api/market/overview')
+@requires_auth
+def api_market_overview():
+    if not FMP_KEY:
+        return json_error(503,
+            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    return _market_overview_fmp()
+
+
+@app.route('/api/market/calendar')
+@requires_auth
+def api_market_calendar():
+    if not FMP_KEY:
+        return json_error(503,
+            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    return _market_calendar_fmp()
+
+
+@app.route('/api/market/summary')
+@requires_auth
+def api_market_summary():
+    return ai.market_summary()
 
 
 # ── Institutional Activity streaming loader ───────────────────
@@ -646,15 +677,15 @@ def api_strategy_find_auto():
 # directly from `request.args` when needed.
 
 def _ep_quote(ticker):
-    return json_ok(_fmp_to_finnhub_quote(_fmp_get_quote(ticker) or []))
+    return json_ok(_fmp_to_quote(_fmp_get_quote(ticker) or []))
 
 def _ep_profile(ticker):
-    """Build the Finnhub-style profile, then attach `floatShares` from FMP's
+    """Build the frontend-shaped profile, then attach `floatShares` from FMP's
     `/shares-float` endpoint. Pass-through: whatever FMP returns is what the
     Float tile shows. No reliability checks, no fallbacks, no derivation —
     if FMP gives a number, the tile shows it; if not, the tile shows "—"."""
     prof_raw = _fmp_get_profile(ticker) or []
-    out      = _fmp_to_finnhub_profile(prof_raw)
+    out      = _fmp_to_profile(prof_raw)
 
     sf = _first(_fmp_get('/shares-float', symbol=ticker)) or {}
     if sf.get('floatShares'):
@@ -667,7 +698,7 @@ def _ep_metrics(ticker):
     keymet = _fmp_get('/key-metrics-ttm', symbol=ticker) or []
     quote  = _fmp_get_quote(ticker)   or []
     prof   = _fmp_get_profile(ticker) or []
-    return json_ok(_fmp_to_finnhub_metrics(ratios, keymet, quote, prof))
+    return json_ok(_fmp_to_metrics(ratios, keymet, quote, prof))
 
 def _ep_news(ticker):
     # 180 days back. FMP uses 'from'/'to' YYYY-MM-DD.
@@ -677,7 +708,7 @@ def _ep_news(ticker):
     raw = (_fmp_get('/news/stock', symbols=ticker, from_=from_str, to=today_str, limit=50)
            or _fmp_get('/news/stock', symbols=ticker, limit=50)
            or [])
-    return json_ok(_fmp_to_finnhub_news(raw))
+    return json_ok(_fmp_to_news(raw))
 
 def _ep_summarize(ticker):
     return ai.summarize_news(ticker,

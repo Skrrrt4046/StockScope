@@ -168,8 +168,37 @@ bullet('End of Eastern day — the entry expires at the next midnight US/Eastern
 bullet('180 days is effectively “until the thing it is keyed to changes” — these entries '
        'are event-driven via a probe; the long duration is only a backstop.')
 
+# ============================================================ HOME DASHBOARD
+doc.add_heading('3. Home Page (Market Dashboard)', level=1)
+body('The screen shown before any ticker is searched: index strip, AI market brief, '
+     'sector performance, top movers, market headlines, and the week’s earnings + '
+     'economic calendars. All of it is market-wide (identical for every user), so every '
+     'section is cached; the live sections use short timers so the page tracks the '
+     'trading day.')
+add_table(
+    ['Feature', 'Cached for', 'Probe', 'How it updates'],
+    [
+        ['Index strip (S&P 500, Nasdaq, Dow, Russell 2000, VIX, 10-Yr Yield)', '2 minutes', 'No',
+         'One /batch-quote call shared by every user (mkt:indexes). The 10-Yr tile is the ^TNX yield index, shown in percent.'],
+        ['Sector Performance (diverging bars)', '2 minutes', 'No',
+         'Sector-performance snapshot for the most recent trading day — the builder walks back over weekends/holidays until a session answers — averaged across exchanges (mkt:sectors).'],
+        ['Top Movers (Gainers / Losers / Most Active tabs)', '2 minutes', 'No',
+         'NOT FMP’s raw biggest-gainers lists (those are full-market and dominated by penny stocks / leveraged ETFs). Instead a junk-free universe — every actively-traded US common stock >= $1B market cap, ETFs and funds excluded, via /company-screener (mkt:mover-universe, ~2,600 names, cached to end of the Eastern day) — is quoted in parallel and ranked by today’s move: gainers/losers by change % (with a $10M day dollar-volume floor), most-active by dollar volume. 8 rows per tab (mkt:movers, 2 min).'],
+        ['Top Movers universe (the ranking pool)', 'End of Eastern day', 'No',
+         'One /company-screener call defining the universe above. Cached daily since membership drifts slowly, and warmed in a startup thread so the first dashboard load of the day doesn’t pay the ~10s screener cost (mkt:mover-universe).'],
+        ['Market Headlines', '10 minutes', 'No',
+         'Latest general market news, deduplicated by title (mkt:news).'],
+        ['Earnings This Week', 'End of Eastern day', 'No',
+         'The global earnings calendar (today through +6 days) filtered to US major-exchange listings, ranked by market cap via chunked batch-quote calls; the top 30 are shown grouped by day. Part of the mkt:calendar bundle, which also keeps a process-local daily memo so a no-Redis dev box doesn’t rebuild it per visit.'],
+        ['Economic Calendar', 'End of Eastern day', 'No',
+         'US economic events for the same window, high-impact only (padded with medium-impact when the week is sparse), same-timestamp duplicate names collapsed. Shares the mkt:calendar bundle.'],
+        ['AI Market Brief (Claude bullets)', '30 minutes', 'No',
+         'Claude summarizes the cached overview pieces (indexes, sectors, movers, headlines, calendar) into 4-6 sentiment-tagged bullets (mkt:ai-summary). Single-flight, so the whole user base costs at most ~2 Claude calls per hour; the card hides itself when Claude is unavailable.'],
+    ],
+    [1.9, 0.95, 0.7, 2.95])
+
 # ============================================================ MAIN PAGE
-doc.add_heading('3. Main Stock Page', level=1)
+doc.add_heading('4. Main Stock Page', level=1)
 body('The primary research page shown when you look up a ticker.')
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
@@ -188,7 +217,7 @@ add_table(
     [1.9, 0.9, 1.0, 2.7])
 
 # ============================================================ FUNDAMENTALS
-doc.add_heading('4. View Fundamentals Page', level=1)
+doc.add_heading('5. View Fundamentals Page', level=1)
 body('Opened from the “View Fundamentals” button. Three caching tiers plus live data.')
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
@@ -214,7 +243,7 @@ add_table(
     [1.9, 0.95, 1.05, 2.6])
 
 # ============================================================ ANALYST ACTIVITY
-doc.add_heading('5. Analyst Activity Page', level=1)
+doc.add_heading('6. Analyst Activity Page', level=1)
 body('Opened from the “Analyst Activity” button. Every section is cached; nothing on this '
      'page is fetched live. All sections use a 180-day backstop TTL and roll via probes.')
 add_table(
@@ -236,7 +265,7 @@ add_table(
     [1.9, 0.9, 1.15, 2.55])
 
 # ============================================================ VIEW ACTIVITY
-doc.add_heading('6. View Activity Page (Institutional History)', level=1)
+doc.add_heading('7. View Activity Page (Institutional History)', level=1)
 body('Opened from the “View Activity” button on the Institutional Activity card. Shows '
      'recent transactions, major holders, a per-holder ownership chart, a Total Institutional '
      'Shares Held bar chart, a Historical Put/Call ratio chart, and Overview tiles — all across '
@@ -261,7 +290,7 @@ body('A full 20-quarter “cold load” happens only the first time a ticker is 
      italic=True)
 
 # ============================================================ CHART PAGE
-doc.add_heading('7. Six-Month Price Chart Page', level=1)
+doc.add_heading('8. Six-Month Price Chart Page', level=1)
 body('Opened from “News On Chart”. Draws earnings markers and an EPS tooltip on the chart.')
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
@@ -272,19 +301,21 @@ add_table(
     [2.2, 1.2, 0.8, 2.3])
 
 # ============================================================ OTHER AI
-doc.add_heading('8. Other AI (Claude) Features', level=1)
+doc.add_heading('9. Other AI (Claude) Features', level=1)
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
     [
         ['Upcoming Events (catalysts in the next 90 days)', 'End of Eastern day', 'No',
          'Paid Claude call cached per ticker; reset daily, since events genuinely change day to day.'],
+        ['AI Market Brief (home page)', '30 minutes', 'No',
+         'See the Home Page section — listed here for completeness as the fourth Claude-backed cache (mkt:ai-summary).'],
         ['News Summary (“Analyze Period” on the chart)', 'Not cached', '—',
          'The summary depends on the user-selected date range, so it is not identical across users and is intentionally left live.'],
     ],
     [2.2, 1.2, 0.8, 2.3])
 
 # ============================================================ SEARCH + FUND/INSTITUTION PAGES
-doc.add_heading('9. Universal Search, ETF / Mutual Fund & Institution Pages', level=1)
+doc.add_heading('10. Universal Search, ETF / Mutual Fund & Institution Pages', level=1)
 body('The search bar matches stocks, ETFs, mutual funds, and 13F institutions, and each of '
      'the three new asset types has its own research page. Their caching:')
 add_table(
@@ -306,7 +337,7 @@ add_table(
     [1.9, 0.95, 1.05, 2.6])
 
 # ============================================================ PROBES
-doc.add_heading('10. The Probes', level=1)
+doc.add_heading('11. The Probes', level=1)
 body('A probe is a tiny one-row FMP call whose only job is to reveal whether new data exists, '
      'so the relevant cache key can roll. Probes are deduplicated within 5 seconds per worker '
      'by the in-process burst cache, and are NOT themselves stored in Redis.')
@@ -329,12 +360,16 @@ add_table(
     [1.1, 1.3, 1.2, 1.95, 0.95])
 
 # ============================================================ TTL REFERENCE
-doc.add_heading('11. TTL & Constants Reference', level=1)
+doc.add_heading('12. TTL & Constants Reference', level=1)
 add_table(
     ['Constant', 'Value', 'Used by'],
     [
         ['seconds_until_eod_eastern()', 'Until next midnight US/Eastern',
-         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History, ETF/Mutual-Fund page overview'],
+         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History, ETF/Mutual-Fund page overview, home-page earnings + economic calendar bundle, home-page mover universe'],
+        ['_MKT_LIVE_TTL', '2 minutes',
+         'Home-page index strip, sector performance, and top movers (the mover universe they rank is cached separately, end of Eastern day)'],
+        ['_MKT_NEWS_TTL', '10 minutes', 'Home-page market headlines'],
+        ['_MARKET_SUMMARY_TTL', '30 minutes', 'Home-page AI market brief'],
         ['_INST_RECENT_TTL', '12 hours',
          'Main-page Institutional Activity; View Activity newest-quarter holder fallback and newest-quarter Put/Call summary; Institution page bundle'],
         ['_ETF_SET_TTL / _INST_INDEX_TTL', '3 days',
@@ -349,7 +384,7 @@ add_table(
     [2.1, 1.7, 2.7])
 
 # ============================================================ CROSS-CUTTING
-doc.add_heading('12. Cross-Cutting Behavior', level=1)
+doc.add_heading('13. Cross-Cutting Behavior', level=1)
 bullet('Shared store: the Redis-backed cache.py layer is shared across all gunicorn worker '
        'processes (and hosts), so one fetch serves every worker and every user.')
 bullet('Graceful fallback: if Redis is unset or unreachable, every cache becomes a direct '
@@ -370,7 +405,7 @@ bullet('Recommended Redis config: set a memory cap with the allkeys-lru eviction
        'cached data is re-derivable, so eviction is harmless.')
 
 # ============================================================ NOT CACHED
-doc.add_heading('13. Not Cached (Always Live)', level=1)
+doc.add_heading('14. Not Cached (Always Live)', level=1)
 body('The following are intentionally fetched fresh on every request:')
 bullet('Quote (real-time price).')
 bullet('Company Profile.')

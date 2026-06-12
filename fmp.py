@@ -3,13 +3,13 @@ StockScope — Financial Modeling Prep data layer.
 
 This module is the ONLY place that knows the FMP wire format. Everything
 else (routes, AI features, strategy code) calls these helpers and receives
-Finnhub/Yahoo-shaped responses the frontend already understands.
+responses in the stable shapes the frontend already understands.
 
 Structure inside:
   1. _fmp_get + TTL cache         — the primitive every other call wraps
   2. Convenience fetchers          — _fmp_get_quote, _fmp_get_profile
   3. Normalizer helpers            — _first, _to_ms_per_share, _iso_to_epoch
-  4. Translators                   — _fmp_to_finnhub_* / _fmp_to_yahoo_candles
+  4. Translators                   — _fmp_to_* (FMP wire → frontend shapes)
   5. Composite endpoints           — multi-call endpoints with their own
                                      business logic (institutional / earnings)
 
@@ -131,7 +131,7 @@ def _fmp_get_profile(ticker):
 
 # ── Normalizer helpers ────────────────────────────────────────
 def _to_ms_per_share(n):
-    """FMP returns shares in absolute count; Finnhub uses millions. Convert."""
+    """FMP returns shares in absolute count; the frontend expects millions. Convert."""
     if n is None: return None
     try:
         return float(n) / 1_000_000.0
@@ -164,8 +164,8 @@ def _first(obj):
 
 
 # ── Translators (FMP → frontend-known shapes) ─────────────────
-def _fmp_to_finnhub_quote(fmp_quote):
-    """FMP /quote → Finnhub /quote shape {c, d, dp, h, l, o, pc, t}."""
+def _fmp_to_quote(fmp_quote):
+    """FMP /quote → the frontend's quote shape {c, d, dp, h, l, o, pc, t}."""
     q = _first(fmp_quote)
     if not q:
         return {'c': 0, 'd': 0, 'dp': 0, 'h': 0, 'l': 0, 'o': 0, 'pc': 0, 't': 0}
@@ -181,8 +181,8 @@ def _fmp_to_finnhub_quote(fmp_quote):
     }
 
 
-def _fmp_to_finnhub_profile(fmp_profile):
-    """FMP /profile → Finnhub /stock/profile2 shape."""
+def _fmp_to_profile(fmp_profile):
+    """FMP /profile → the frontend's company-profile shape."""
     p = _first(fmp_profile)
     if not p:
         return {}
@@ -193,7 +193,7 @@ def _fmp_to_finnhub_profile(fmp_profile):
         'country':               p.get('country', ''),
         'currency':              p.get('currency', 'USD'),
         'exchange':              p.get('exchangeShortName') or p.get('exchange', ''),
-        'finnhubIndustry':       p.get('industry', ''),
+        'industry':              p.get('industry', ''),
         'sector':                p.get('sector', ''),
         'ipo':                   p.get('ipoDate', ''),
         'logo':                  p.get('image', ''),
@@ -207,9 +207,9 @@ def _fmp_to_finnhub_profile(fmp_profile):
     }
 
 
-def _fmp_to_finnhub_metrics(ratios_ttm, key_metrics_ttm, quote_list, profile_list):
-    """Merge FMP's TTM ratios + key metrics + quote + profile into a
-    Finnhub-style `{metric: {...}}` dict the frontend already knows how to read."""
+def _fmp_to_metrics(ratios_ttm, key_metrics_ttm, quote_list, profile_list):
+    """Merge FMP's TTM ratios + key metrics + quote + profile into the
+    `{metric: {...}}` dict the frontend already knows how to read."""
     r  = _first(ratios_ttm)     or {}
     k  = _first(key_metrics_ttm) or {}
     q  = _first(quote_list)     or {}
@@ -274,8 +274,8 @@ def _fmp_to_finnhub_metrics(ratios_ttm, key_metrics_ttm, quote_list, profile_lis
             'series': {}}
 
 
-def _fmp_to_finnhub_news(fmp_news_list):
-    """FMP /news/stock → Finnhub /company-news array."""
+def _fmp_to_news(fmp_news_list):
+    """FMP /news/stock → the frontend's news-card article array."""
     if not isinstance(fmp_news_list, list):
         return []
     out = []
@@ -295,8 +295,8 @@ def _fmp_to_finnhub_news(fmp_news_list):
     return out
 
 
-def _fmp_to_finnhub_recommendations(fmp_grades):
-    """FMP /grades-consensus → Finnhub recommendation array.
+def _fmp_to_recommendations(fmp_grades):
+    """FMP /grades-consensus → the frontend's recommendation array.
     Returns a single-element array (current month) since FMP doesn't expose
     a clean monthly time series for free."""
     g = _first(fmp_grades)
@@ -313,7 +313,7 @@ def _fmp_to_finnhub_recommendations(fmp_grades):
     }]
 
 
-def _fmp_to_yahoo_candles(fmp_eod):
+def _fmp_to_candles(fmp_eod):
     """FMP /historical-price-eod → the {s,t,o,h,l,c,v} candle shape the chart
     renderers expect. Accepts either {historical:[...]} or [...] list response."""
     if isinstance(fmp_eod, dict):
@@ -354,7 +354,7 @@ def _candles_fmp(ticker, range_par='1mo'):
     raw = (_fmp_get('/historical-price-eod/full', symbol=ticker, **{'from': from_str, 'to': to_str})
            or _fmp_get('/historical-price-eod/full', symbol=ticker)
            or _fmp_get('/historical-price-eod/light', symbol=ticker, **{'from': from_str, 'to': to_str}))
-    return json_ok(_fmp_to_yahoo_candles(raw))
+    return json_ok(_fmp_to_candles(raw))
 
 
 def _fmp_fetch_candles_raw(ticker, days):
@@ -502,13 +502,13 @@ def _earnings_history(ticker):
 
 
 def _recommendations_fmp(ticker):
-    """Main-page Analyst Consensus: /grades-consensus translated to the Finnhub
+    """Main-page Analyst Consensus: /grades-consensus translated to the
     recommendation shape the frontend reads. Cached keyed on the latest grade, so
     it refetches only when a new grade is published (a None fetch isn't cached)."""
     grades = cache.get_or_fetch(f'recommendations:{ticker}:{_latest_grade_tag(ticker)}',
                                 _ANALYST_TTL,
                                 lambda: _fmp_get('/grades-consensus', symbol=ticker))
-    return json_ok(_fmp_to_finnhub_recommendations(grades or []))
+    return json_ok(_fmp_to_recommendations(grades or []))
 
 
 def _targets_fmp(ticker):
@@ -699,14 +699,13 @@ def _analyst_activity_fmp(ticker):
 
 def _institutional_data(ticker):
     """Build the institutional response the frontend renderer expects from FMP's
-    institutional-ownership endpoints. The two-bucket shape (`yahoo` /
-    `nasdaq`) is purely a naming convention preserved for the frontend's parser:
-      • `yahoo` bucket  → aggregate ownership % + Top 10 Buys/Sells holder list
-      • `nasdaq` bucket → flat row list used for Institutional Flow share aggregates
+    institutional-ownership endpoints. Two buckets:
+      • `ownership` bucket → aggregate ownership % + Top 10 Buys/Sells holder list
+      • `holders` bucket   → flat row list used for Institutional Flow share aggregates
     Returns the dict, or None when FMP returned nothing (so the cache wrapper
     `_institutional_fmp` doesn't cache an empty result).
     """
-    out = {'yahoo': None, 'nasdaq': None}
+    out = {'ownership': None, 'holders': None}
 
     # FMP's `symbol-positions-summary` requires both year AND quarter. 13F
     # filings lag ~45 days after quarter end, so the most-recent reliable
@@ -758,7 +757,7 @@ def _institutional_data(ticker):
     inst_cnt = (summary_obj.get('investorsHolding')
                 or summary_obj.get('institutionalHoldersCount')
                 or summary_obj.get('numberOfInstitutionsHolding'))
-    # Convert percentage (e.g. 59.28) → fraction (0.5928) for the Yahoo shape.
+    # Convert percentage (e.g. 59.28) → fraction (0.5928) for the breakdown shape.
     # Cap at 1.0 in case a tier reports overlapping fund + institutional positions
     # that aggregate above 100% (a real but display-distorting quirk of 13F data).
     if inst_pct_raw is None:
@@ -768,7 +767,7 @@ def _institutional_data(ticker):
     else:
         inst_pct_norm = min(float(inst_pct_raw), 1.0)
 
-    # Translate FMP holder rows → Yahoo's institutionOwnership shape so the
+    # Translate FMP holder rows → the institutionOwnership shape so the
     # Top 10 Buys / Sells panel can render. The frontend computes per-holder
     # share changes from `position.raw * pctChange.raw / (1 + pctChange.raw)`,
     # so we need to provide both fields in fractional form (0.05 = +5%).
@@ -791,8 +790,8 @@ def _institutional_data(ticker):
                 'reportDate':    {'fmt': h.get('filingDate') or h.get('date', '')},
             })
 
-    # Yahoo-shaped breakdown.
-    out['yahoo'] = {'quoteSummary': {'result': [{
+    # Aggregate ownership breakdown.
+    out['ownership'] = {'quoteSummary': {'result': [{
         'majorHoldersBreakdown': {
             'insidersPercentHeld':            {'raw': 0},
             'institutionsPercentHeld':        {'raw': inst_pct_norm if inst_pct_norm is not None else 0},
@@ -803,7 +802,7 @@ def _institutional_data(ticker):
         'fundOwnership':        {'ownershipList': []},
     }]}}
 
-    # Nasdaq-shaped holder rows from FMP's extract-analytics/holder endpoint.
+    # Flat holder rows from FMP's extract-analytics/holder endpoint.
     if isinstance(holders, list) and holders:
         rows = []
         for h in holders[:100]:
@@ -820,7 +819,7 @@ def _institutional_data(ticker):
                 'isNew':                 h.get('isNew', False),
                 'isSoldOut':             h.get('isSoldOut', False),
             })
-        out['nasdaq'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
+        out['holders'] = {'data': {'holdingsTransactions': {'table': {'rows': rows}}}}
 
     return out
 
@@ -831,10 +830,12 @@ def _institutional_fmp(ticker):
     'recent quarter' tier the View Activity page uses), shared across workers, so
     the FMP quarter-walk doesn't rerun on every page load. No probe: the quarter is
     resolved inside `_institutional_data`; 12h comfortably catches late 13F filings
-    and the quarterly roll. A None result (no data) isn't cached, so it's retried."""
-    data = cache.get_or_fetch(f'institutional-main:{ticker}', _INST_RECENT_TTL,
+    and the quarterly roll. A None result (no data) isn't cached, so it's retried.
+    (Key is versioned `:v2` — the bucket names changed from yahoo/nasdaq to
+    ownership/holders, so pre-rename cached blobs must not be served.)"""
+    data = cache.get_or_fetch(f'institutional-main:v2:{ticker}', _INST_RECENT_TTL,
                               lambda: _institutional_data(ticker))
-    return json_ok(data or {'yahoo': None, 'nasdaq': None})
+    return json_ok(data or {'ownership': None, 'holders': None})
 
 
 # Cache TTLs for the institutional-activity per-quarter data. Closed 13F
@@ -1845,24 +1846,373 @@ def _institution_fmp(cik):
     return json_ok(data or {})
 
 
-# ── Search-index warm-up ──────────────────────────────────────
-# The universal search bar's two classification indexes are expensive to build
-# cold: _institution_index() fetches 20 sequential 13F pages (~20s), and a
-# /api/search request blocks on it. Left cold, the FIRST search after a worker
-# starts takes ~20s — long enough that the user types, sees no dropdown, and
-# gives up (the request still finishes and warms the cache, so every later
-# search is instant — hence "only the first one after a refresh"). Pre-build
-# both in a daemon thread at startup so they're warm before anyone types.
-# Cheap when warm (Redis hit / process memo); skipped without an FMP key.
+# ── Market overview (home dashboard) ──────────────────────────
+# Market-wide data for the home page: index quotes, sector performance, top
+# movers, general headlines, and the week's earnings + economic calendars.
+# Every piece is identical for every user, so each lives in the shared cache
+# (cache.py): the live sections on short TTLs, the calendar bundle reset at the
+# end of the Eastern day. The plain `market_*()` helpers return data (ai.py's
+# market_summary composes the same cached pieces into its Claude prompt); the
+# two `_market_*_fmp` adapters wrap them in Flask responses for routes.py.
 
-def _warm_search_indexes():
-    try:
-        _etf_symbol_set()
-        _institution_index()
-    except Exception as e:                # never let warm-up crash a worker
-        print(f'  [search] index warm-up failed: {e}')
+_MKT_INDEXES = [
+    # (FMP symbol, display label). ^TNX is the CBOE 10-year Treasury yield
+    # index; FMP quotes it as the yield in percent directly (4.46 = 4.46%),
+    # so it only needs the '%' unit tag, no rescaling (verified by probe).
+    ('^GSPC', 'S&P 500'),
+    ('^IXIC', 'Nasdaq'),
+    ('^DJI',  'Dow Jones'),
+    ('^RUT',  'Russell 2000'),
+    ('^VIX',  'VIX'),
+    ('^TNX',  '10-Yr Yield'),
+]
+_MKT_LIVE_TTL        = 120     # indexes / movers / sectors — quote-grade data
+_MKT_NEWS_TTL        = 600     # general market headlines
+_MKT_MOVER_LIMIT     = 8       # rows per movers tab
+_MKT_EARNINGS_LIMIT  = 30      # most-valuable US reporters kept for the week
+# Movers universe. FMP's raw /biggest-gainers lists are the absolute top-50 by
+# % change across the WHOLE market — structurally all microcaps + leveraged
+# ETFs, with no large/mid cap ever in them — so filtering them can't surface
+# quality movers. Instead we R A N K our own junk-free universe by today's
+# move: every actively-traded US common stock at/above the cap floor, ETFs and
+# funds excluded (via the screener). ~2,600 names at $1B spans large, mid, and
+# small caps — the "S&P 1500 spirit" (FMP serves no S&P 400/600/1500 list, so a
+# market-cap screen is the closest broad universe). Gainers/losers also require
+# a tradable day dollar-volume so a thin micro-mover can't top the list.
+_MKT_MOVER_UNIVERSE_MIN_CAP = 1_000_000_000   # >= $1B market cap (no penny/ETF)
+_MKT_MOVER_MIN_DOLLAR_VOL   = 10_000_000      # gainers/losers: >= $10M traded
+_MKT_MOVER_BATCH            = 500             # symbols per /batch-quote chunk
+                                             # (~6 chunks → one parallel wave)
+
+
+def _market_indexes_build():
+    """One /batch-quote for the index strip. None on a failed fetch (or when
+    no symbol resolved) so the cache layer retries instead of pinning a gap."""
+    rows = _fmp_get('/batch-quote', symbols=','.join(s for s, _ in _MKT_INDEXES))
+    if rows is None:
+        return None
+    by_sym = {r.get('symbol'): r for r in rows if isinstance(r, dict)}
+    out = []
+    for sym, label in _MKT_INDEXES:
+        q = by_sym.get(sym)
+        if not q or q.get('price') is None:
+            continue
+        price  = float(q['price'])
+        change = float(q.get('change') or 0)
+        unit   = '%' if sym == '^TNX' else ''
+        out.append({
+            'symbol':    sym,
+            'label':     label,
+            'price':     price,
+            'change':    change,
+            'changePct': q.get('changePercentage'),
+            'unit':      unit,
+        })
+    return out or None
+
+
+def market_indexes():
+    return cache.get_or_fetch('mkt:indexes', _MKT_LIVE_TTL,
+                              _market_indexes_build) or []
+
+
+def _market_mover_universe():
+    """Symbols of every actively-traded US common stock at/above the cap floor,
+    ETFs and funds excluded — the junk-free universe the movers tabs rank. One
+    /company-screener call, cached to end of the Eastern day (membership drifts
+    slowly). None on failure so it isn't cached. Source has no per-day change,
+    which is why _market_movers_build quotes the universe for the actual move."""
+    def build():
+        rows = _fmp_get('/company-screener',
+                        marketCapMoreThan=_MKT_MOVER_UNIVERSE_MIN_CAP,
+                        exchange='NASDAQ,NYSE,AMEX',
+                        isEtf='false', isFund='false',
+                        isActivelyTrading='true', limit=10000, _timeout=20)
+        if rows is None:
+            return None
+        syms = sorted({r['symbol'] for r in rows
+                       if isinstance(r, dict) and r.get('symbol')})
+        return syms or None
+    return cache.get_or_fetch('mkt:mover-universe',
+                              cache.seconds_until_eod_eastern(), build)
+
+
+def _market_movers_build():
+    """Top gainers / losers / most-active, ranked from our own junk-free
+    universe (see _market_mover_universe) rather than FMP's penny-dominated
+    raw lists. The universe is quoted in parallel chunks for today's change %
+    and volume, then:
+      • gainers / losers — ranked by change %, restricted to names trading at
+        least _MKT_MOVER_MIN_DOLLAR_VOL in dollars today (so a thin micro-mover
+        can't top the list).
+      • most-active — ranked by day dollar-volume (price × volume).
+    Returns all three lists, or None on failure (so nothing is cached and the
+    next load retries) — never a partial bundle that would pin an empty tab."""
+    universe = _market_mover_universe()
+    if not universe:
+        return None
+
+    chunks = [universe[i:i + _MKT_MOVER_BATCH]
+              for i in range(0, len(universe), _MKT_MOVER_BATCH)]
+    quotes = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(chunks))) as ex:
+        for batch in ex.map(lambda c: _fmp_get('/batch-quote',
+                                               symbols=','.join(c), _timeout=20),
+                            chunks):
+            for b in (batch or []):
+                if isinstance(b, dict) and b.get('symbol') and b.get('price') is not None:
+                    quotes[b['symbol']] = b
+    if not quotes:
+        return None
+
+    rows = list(quotes.values())
+
+    def shape(b):
+        return {'symbol':    b['symbol'],
+                'name':      b.get('name') or '',
+                'price':     b.get('price'),
+                'changePct': b.get('changePercentage')}
+
+    def dvol(b):
+        return (b.get('price') or 0) * (b.get('volume') or 0)
+
+    movers = [b for b in rows if b.get('changePercentage') is not None]
+    liquid = [b for b in movers if dvol(b) >= _MKT_MOVER_MIN_DOLLAR_VOL]
+    gainers = sorted(liquid, key=lambda b: b['changePercentage'], reverse=True)
+    losers  = sorted(liquid, key=lambda b: b['changePercentage'])
+    actives = sorted(rows, key=dvol, reverse=True)
+    return {
+        'gainers': [shape(b) for b in gainers[:_MKT_MOVER_LIMIT]],
+        'losers':  [shape(b) for b in losers[:_MKT_MOVER_LIMIT]],
+        'actives': [shape(b) for b in actives[:_MKT_MOVER_LIMIT]],
+    }
+
+
+# Process-local memo over the Redis entry (same two-tier pattern as the calendar
+# bundle): the build now quotes the whole universe (~11 FMP calls), so without
+# Redis a no-memo path would re-run it on every home-page load.
+_MKT_MOVERS_MEMO     = {'ts': 0.0, 'data': None}
+_MKT_MOVERS_MEMO_TTL = _MKT_LIVE_TTL
+
+
+def market_movers():
+    now  = time.monotonic()
+    memo = _MKT_MOVERS_MEMO
+    if memo['data'] is not None and now - memo['ts'] < _MKT_MOVERS_MEMO_TTL:
+        return memo['data']
+    data = cache.get_or_fetch('mkt:movers', _MKT_LIVE_TTL, _market_movers_build)
+    if data:
+        memo['data'], memo['ts'] = data, now
+    return data or {'gainers': [], 'losers': [], 'actives': []}
+
+
+def _market_sectors_build():
+    """Sector performance for the most recent trading day. The snapshot
+    endpoint needs an explicit date and answers [] for weekends/holidays, so
+    walk back from today until a session answers. Rows arrive one per sector
+    PER EXCHANGE; average them into a single per-sector figure."""
+    rows, used = None, ''
+    for back in range(6):
+        d = (datetime.utcnow() - timedelta(days=back)).strftime('%Y-%m-%d')
+        rows = _fmp_get('/sector-performance-snapshot', date=d)
+        if rows:
+            used = d
+            break
+    if not rows:
+        return None
+    agg = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        sec, ch = r.get('sector'), r.get('averageChange')
+        if not sec or ch is None:
+            continue
+        agg.setdefault(sec, []).append(float(ch))
+    if not agg:
+        return None
+    sectors = [{'sector': s, 'changePct': sum(v) / len(v)}
+               for s, v in agg.items()]
+    sectors.sort(key=lambda s: s['changePct'], reverse=True)
+    return {'date': used, 'sectors': sectors}
+
+
+def market_sectors():
+    return cache.get_or_fetch('mkt:sectors', _MKT_LIVE_TTL,
+                              _market_sectors_build) or {}
+
+
+def _market_news_build():
+    """Latest general market headlines, deduped by title (the wire feed often
+    carries the same story from two syndicators), shaped for the frontend's
+    existing news-card renderer."""
+    raw = _fmp_get('/news/general-latest', limit=40)
+    if raw is None:
+        return None
+    seen, out = set(), []
+    for a in _fmp_to_news(raw):
+        t = (a.get('headline') or '').strip().lower()
+        if not t or t in seen:
+            continue
+        seen.add(t)
+        out.append(a)
+        if len(out) >= 20:
+            break
+    return out
+
+
+def market_news():
+    return cache.get_or_fetch('mkt:news', _MKT_NEWS_TTL, _market_news_build) or []
+
+
+def _market_overview_fmp():
+    """GET /api/market/overview — the home-page bundle. The four cached pieces
+    are fetched in parallel (each is its own cache key, so a cold piece doesn't
+    serialise behind the others)."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        f_idx = ex.submit(market_indexes)
+        f_sec = ex.submit(market_sectors)
+        f_mov = ex.submit(market_movers)
+        f_nws = ex.submit(market_news)
+    def safe(fut, fallback):
+        try:
+            return fut.result()
+        except Exception as e:
+            print(f'  [market] overview piece failed: {e}')
+            return fallback
+    return json_ok({
+        'indexes': safe(f_idx, []),
+        'sectors': safe(f_sec, {}),
+        'movers':  safe(f_mov, {'gainers': [], 'losers': [], 'actives': []}),
+        'news':    safe(f_nws, []),
+    })
+
+
+# US-listed ticker shape (letters + optional class suffix, e.g. BRK-B). The
+# raw earnings calendar is global — this keeps '1383.T' / 'SAP.DE' style
+# foreign listings out before the market-cap ranking pass.
+_MKT_US_SYMBOL_RE = re.compile(r'^[A-Z]{1,5}(?:-[A-Z])?$')
+
+# Process-local daily memo over the Redis entry, same two-tier pattern as
+# _etf_symbol_set: the calendar build costs ~7 FMP calls + an 800-row sift,
+# and without Redis it would otherwise re-run on every visit to the home page.
+_MKT_CAL_MEMO     = {'ts': 0.0, 'data': None}
+_MKT_CAL_MEMO_TTL = 6 * 3600
+
+
+def _market_calendar_build():
+    """The week ahead: notable US earnings + high-impact US economic events,
+    today through +6 days. Earnings notability = market cap, resolved via
+    chunked /batch-quote calls over the US-listed candidates (the calendar
+    itself carries no cap or name)."""
+    frm = datetime.utcnow().strftime('%Y-%m-%d')
+    to  = (datetime.utcnow() + timedelta(days=6)).strftime('%Y-%m-%d')
+    earn = _fmp_get('/earnings-calendar', **{'from': frm, 'to': to}, _timeout=20)
+    econ = _fmp_get('/economic-calendar', **{'from': frm, 'to': to}, _timeout=20)
+    if earn is None and econ is None:
+        return None
+
+    candidates, seen = [], set()
+    for e in earn or []:
+        if not isinstance(e, dict):
+            continue
+        sym = (e.get('symbol') or '').strip().upper()
+        d   = (e.get('date') or '')[:10]
+        if not d or sym in seen or not _MKT_US_SYMBOL_RE.match(sym):
+            continue
+        seen.add(sym)
+        candidates.append({'symbol': sym, 'date': d,
+                           'epsEstimated': e.get('epsEstimated'),
+                           'time': e.get('time') or ''})
+    caps = {}
+    syms = [c['symbol'] for c in candidates][:600]
+    for i in range(0, len(syms), 150):
+        batch = _fmp_get('/batch-quote', symbols=','.join(syms[i:i + 150])) or []
+        for b in batch:
+            if isinstance(b, dict) and b.get('symbol'):
+                caps[b['symbol']] = (b.get('marketCap') or 0,
+                                     b.get('name') or '',
+                                     (b.get('exchange') or '').upper())
+    for c in candidates:
+        cap, name, exch = caps.get(c['symbol'], (0, '', ''))
+        c['marketCap'], c['name'], c['exchange'] = cap, name, exch
+    # Major exchanges only — the symbol-shape filter above still lets OTC ADRs
+    # through (HCMLY-style 5-letter pink-sheet listings), and those aren't the
+    # "notable earnings" a US dashboard should surface.
+    ranked = sorted((c for c in candidates if c['marketCap'] > 0
+                     and c['exchange'] in ('NASDAQ', 'NYSE', 'AMEX')),
+                    key=lambda c: -c['marketCap'])[:_MKT_EARNINGS_LIMIT]
+    earnings = sorted(ranked, key=lambda c: (c['date'], -c['marketCap']))
+
+    # US events only. High impact is the cut; pad with Medium when the week is
+    # sparse (recess weeks) so the card never renders nearly empty.
+    events = [r for r in econ or []
+              if isinstance(r, dict) and r.get('country') == 'US' and r.get('event')]
+    high = [r for r in events if r.get('impact') == 'High']
+    keep = high if len(high) >= 5 else \
+        [r for r in events if r.get('impact') in ('High', 'Medium')]
+    keep.sort(key=lambda r: r.get('date') or '')
+    # The feed double-lists some events under a generic alias at the same
+    # timestamp ("Press Conference" next to "Fed Press Conference") — drop a
+    # row when a same-timestamp neighbour's name contains it.
+    keep = [r for r in keep
+            if not any(o is not r and o.get('date') == r.get('date')
+                       and r['event'].lower() in o['event'].lower()
+                       and len(o['event']) > len(r['event'])
+                       for o in keep)]
+    economic = [{'date':     r.get('date') or '',
+                 'event':    r.get('event') or '',
+                 'impact':   r.get('impact') or '',
+                 'previous': r.get('previous'),
+                 'estimate': r.get('estimate'),
+                 'unit':     r.get('unit') or ''}
+                for r in keep[:18]]
+
+    return {'from': frm, 'to': to, 'earnings': earnings, 'economic': economic}
+
+
+def market_calendar():
+    """Cached calendar bundle: Redis to end of the Eastern day + the process-
+    local memo above for no-Redis dev boxes."""
+    now  = time.monotonic()
+    memo = _MKT_CAL_MEMO
+    if memo['data'] is not None and now - memo['ts'] < _MKT_CAL_MEMO_TTL:
+        return memo['data']
+    data = cache.get_or_fetch('mkt:calendar', cache.seconds_until_eod_eastern(),
+                              _market_calendar_build)
+    if data:
+        memo['data'], memo['ts'] = data, now
+    return data
+
+
+def _market_calendar_fmp():
+    """GET /api/market/calendar."""
+    return json_ok(market_calendar() or {'earnings': [], 'economic': []})
+
+
+# ── Startup warm-up ───────────────────────────────────────────
+# A few caches are expensive to build cold and would make the FIRST request
+# that needs them block:
+#   • the search bar's two classification indexes — _institution_index() fetches
+#     20 sequential 13F pages (~20s), and a /api/search request blocks on it.
+#     Left cold, the first search after a worker starts takes ~20s — long enough
+#     that the user types, sees no dropdown, and gives up.
+#   • the home-page mover universe — the /company-screener call returning ~2,600
+#     names is ~10s. It's cached to end of the Eastern day, so only the FIRST
+#     dashboard load each day would otherwise eat it.
+# Pre-build all of them in a daemon thread at startup so they're warm before any
+# user hits them. Cheap when warm (Redis hit / process memo); skipped without an
+# FMP key. Never lets a failure crash the worker.
+
+def _warm_startup_caches():
+    for label, fn in (('search etf index',     _etf_symbol_set),
+                      ('search inst index',    _institution_index),
+                      ('home mover universe',  _market_mover_universe)):
+        try:
+            fn()
+        except Exception as e:
+            print(f'  [warmup] {label} failed: {e}')
 
 
 if FMP_KEY:
-    threading.Thread(target=_warm_search_indexes, name='search-warmup',
+    threading.Thread(target=_warm_startup_caches, name='cache-warmup',
                      daemon=True).start()

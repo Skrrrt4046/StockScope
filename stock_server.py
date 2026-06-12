@@ -26,5 +26,7 @@ if __name__ == '__main__':
     # cookie would never be sent — so login would silently fail. Disable Secure
     # for the dev runner only; production (gunicorn behind HTTPS) keeps it on.
     app.config['SESSION_COOKIE_SECURE'] = False
-    print(f'\n  StockScope  →  http://localhost:{PORT}\n')
+    # ASCII arrow on purpose: Windows consoles default to cp1252, where a
+    # Unicode arrow makes this very print crash the server at startup.
+    print(f'\n  StockScope  ->  http://localhost:{PORT}\n')
     app.run(host='0.0.0.0', port=PORT, debug=False)
