@@ -186,14 +186,16 @@ add_table(
          'NOT FMP’s raw biggest-gainers lists (those are full-market and dominated by penny stocks / leveraged ETFs). Instead a junk-free universe — every actively-traded US common stock >= $1B market cap, ETFs and funds excluded, via /company-screener (mkt:mover-universe, ~2,600 names, cached to end of the Eastern day) — is quoted in parallel and ranked by today’s move: gainers/losers by change % (with a $10M day dollar-volume floor), most-active by dollar volume. 8 rows per tab (mkt:movers, 2 min).'],
         ['Top Movers universe (the ranking pool)', 'End of Eastern day', 'No',
          'One /company-screener call defining the universe above. Cached daily since membership drifts slowly, and warmed in a startup thread so the first dashboard load of the day doesn’t pay the ~10s screener cost (mkt:mover-universe).'],
-        ['Market Headlines', '10 minutes', 'No',
+        ['Market Headlines', '2 minutes', 'No',
          'Latest general market news, deduplicated by title (mkt:news).'],
         ['Earnings This Week', 'End of Eastern day', 'No',
          'The global earnings calendar (today through +6 days) filtered to US major-exchange listings, ranked by market cap via chunked batch-quote calls; the top 30 are shown grouped by day. Part of the mkt:calendar bundle, which also keeps a process-local daily memo so a no-Redis dev box doesn’t rebuild it per visit.'],
         ['Economic Calendar', 'End of Eastern day', 'No',
          'US economic events for the same window, high-impact only (padded with medium-impact when the week is sparse), same-timestamp duplicate names collapsed. Shares the mkt:calendar bundle.'],
-        ['AI Market Brief (Claude bullets)', '30 minutes', 'No',
-         'Claude summarizes the cached overview pieces (indexes, sectors, movers, headlines, calendar) into 4-6 sentiment-tagged bullets (mkt:ai-summary). Single-flight, so the whole user base costs at most ~2 Claude calls per hour; the card hides itself when Claude is unavailable.'],
+        ['Earnings This Week — ticker lookup box', 'End of Eastern day', 'No',
+         'A search box on the Earnings card: type any ticker to see its NEXT scheduled earnings date (the soonest report whose actuals aren’t in yet, from /earnings). Cached per ticker (next-earnings:{ticker}); a "nothing scheduled" answer is cached too, a failed fetch is not. Independent of the weekly calendar above — it works for any ticker, not just this week’s reporters.'],
+        ['AI Market Brief (Claude bullets)', '2 minutes', 'No',
+         'Claude summarizes the cached overview pieces (indexes, sectors, movers, headlines, calendar) into 4-6 sentiment-tagged bullets (mkt:ai-summary). Single-flight, so the whole user base costs at most ~30 Claude calls per hour; the card hides itself when Claude is unavailable.'],
     ],
     [1.9, 0.95, 0.7, 2.95])
 
@@ -307,7 +309,7 @@ add_table(
     [
         ['Upcoming Events (catalysts in the next 90 days)', 'End of Eastern day', 'No',
          'Paid Claude call cached per ticker; reset daily, since events genuinely change day to day.'],
-        ['AI Market Brief (home page)', '30 minutes', 'No',
+        ['AI Market Brief (home page)', '2 minutes', 'No',
          'See the Home Page section — listed here for completeness as the fourth Claude-backed cache (mkt:ai-summary).'],
         ['News Summary (“Analyze Period” on the chart)', 'Not cached', '—',
          'The summary depends on the user-selected date range, so it is not identical across users and is intentionally left live.'],
@@ -315,14 +317,14 @@ add_table(
     [2.2, 1.2, 0.8, 2.3])
 
 # ============================================================ SEARCH + FUND/INSTITUTION PAGES
-doc.add_heading('10. Universal Search, ETF / Mutual Fund & Institution Pages', level=1)
-body('The search bar matches stocks, ETFs, mutual funds, and 13F institutions, and each of '
-     'the three new asset types has its own research page. Their caching:')
+doc.add_heading('10. Universal Search, ETF / Mutual Fund, Institution & Sector Pages', level=1)
+body('The search bar matches stocks, ETFs, mutual funds, 13F institutions, and the 11 GICS '
+     'sectors, and each of the non-stock asset types has its own research page. Their caching:')
 add_table(
     ['Feature', 'Cached for', 'Probe', 'How it updates'],
     [
         ['Search results (per keystroke)', 'Not cached', '—',
-         'Each query hits FMP symbol + name search live (deduplicated within 5 seconds by the burst cache), then one batch-quote call drops suggestions with no usable price so every clicked result loads. Only the two classification indexes below are cached.'],
+         'Each query hits FMP symbol + name search live (deduplicated within 5 seconds by the burst cache), then one batch-quote call drops suggestions with no usable price so every clicked result loads. Sectors are matched in-process against the fixed GICS list + aliases (no FMP call). Only the two classification indexes below are cached.'],
         ['ETF symbol list (classifies search results as “ETF”)', '3 days', 'No',
          'One ~14k-row /etf-list fetch shared by every search. Also memoized in-process for a day so a no-Redis setup doesn’t refetch it per keystroke. Source: _etf_symbol_set.'],
         ['Institution name index (the search bar’s “Institutions” group)', '3 days', 'No',
@@ -333,6 +335,10 @@ add_table(
          'One bundle per symbol (fundinfo:{symbol}) from /etf/info + /etf/holdings + country weightings; funds without /etf coverage fall back to their latest N-PORT disclosure. Holdings/AUM update daily at most. Quote, chart, and news on these pages stay live.'],
         ['Institution page (portfolio, performance, industry breakdown, AUM history)', '12 hours', 'Yes — filing-dates probe',
          'Cached per (CIK, latest 13F quarter) under instpage:{cik}:{quarter}. A tiny /dates probe resolves the newest quarter, so a new quarterly filing rolls the key immediately; the 12-hour timer catches amendments within the quarter. The build diffs the latest portfolio against the prior quarter for per-position share changes.'],
+        ['Sector page (today’s performance + rank, P/E + rank, ~5-year trend, largest companies, best/worst movers, industry breakdown)', '10 minutes', 'No',
+         'One bundle per sector (sector:{name}) composed from four feeds: the all-sector performance snapshot (shared with the home page’s mkt:sectors) for today’s move + rank; the sector’s SPDR ETF price (XLK, XLF, …) over ~5 years for the cap-weighted cumulative-return trend — the frontend slices this one series into 1M / 3M / 6M / 1Y / 5Y views (rebasing each to 0% at its start), so range toggles need no refetch (the equal-weighted /historical-sector-performance feed badly understates the index over multi-year spans, so the ETF price is used instead); and one /company-screener call (US listings ≥ $2B cap) whose 60 largest names are quoted in a single batch-quote for today’s move → largest companies, top gainers/losers, and the industry breakdown. Market-wide, so identical for every user; a flat 10-minute timer (no probe).'],
+        ['Sector P/E snapshot (the valuation tile + rank on the sector page)', '2 minutes', 'No',
+         'Per-sector trailing P/E for the most recent trading day, averaged across exchanges (mkt:sector-pe). Same date-walk + shape as the home page’s sector-performance snapshot; shared by every sector page.'],
     ],
     [1.9, 0.95, 1.05, 2.6])
 
@@ -365,11 +371,12 @@ add_table(
     ['Constant', 'Value', 'Used by'],
     [
         ['seconds_until_eod_eastern()', 'Until next midnight US/Eastern',
-         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History, ETF/Mutual-Fund page overview, home-page earnings + economic calendar bundle, home-page mover universe'],
+         'Insider activity, Key Executives, Splits, Dividends, Company Description, Upcoming Events, Earnings History, next-earnings lookup, ETF/Mutual-Fund page overview, home-page earnings + economic calendar bundle, home-page mover universe'],
         ['_MKT_LIVE_TTL', '2 minutes',
-         'Home-page index strip, sector performance, and top movers (the mover universe they rank is cached separately, end of Eastern day)'],
-        ['_MKT_NEWS_TTL', '10 minutes', 'Home-page market headlines'],
-        ['_MARKET_SUMMARY_TTL', '30 minutes', 'Home-page AI market brief'],
+         'Home-page index strip, sector performance, and top movers (the mover universe they rank is cached separately, end of Eastern day); the sector page’s P/E snapshot (mkt:sector-pe)'],
+        ['_SECTOR_TTL', '10 minutes', 'Sector page bundle (sector:{name})'],
+        ['_MKT_NEWS_TTL', '2 minutes', 'Home-page market headlines'],
+        ['_MARKET_SUMMARY_TTL', '2 minutes', 'Home-page AI market brief'],
         ['_INST_RECENT_TTL', '12 hours',
          'Main-page Institutional Activity; View Activity newest-quarter holder fallback and newest-quarter Put/Call summary; Institution page bundle'],
         ['_ETF_SET_TTL / _INST_INDEX_TTL', '3 days',

@@ -43,17 +43,22 @@ HTML          = os.path.join(os.path.dirname(__file__), 'stock_research.html')
 #                   PRODUCTION MUST SET THIS to a Postgres URL — gunicorn's
 #                   multiple workers would hit SQLite "database is locked"
 #                   errors. On Railway: add a Postgres service and reference it.
-#   OPEN_SIGNUP   — "1" lets anyone self-register; "0" (default) is invite-only
-#                   (a valid unused invite code is required to register). Flip
-#                   to "1" later to open public sign-up — no code change needed.
-#   ADMIN_EMAIL /
-#   ADMIN_PASSWORD — bootstrap admin seeded at startup if no such user exists.
-#                   The admin can mint invite codes (POST /api/admin/invite).
+#   OPEN_SIGNUP   — "1" lets anyone self-register; "0" (default) requires the
+#                   shared SIGNUP_CODE below. Flip to "1" to open public sign-up
+#                   — no code change needed.
+#   SIGNUP_CODE   — shared registration code (see below).
 SQLITE_DEFAULT = 'sqlite:///' + os.path.join(os.path.dirname(__file__), 'stockscope.db')
 DATABASE_URL   = os.environ.get('DATABASE_URL', '') or SQLITE_DEFAULT
 OPEN_SIGNUP    = os.environ.get('OPEN_SIGNUP', '0').strip().lower() in ('1', 'true', 'yes', 'on')
-ADMIN_EMAIL    = os.environ.get('ADMIN_EMAIL', '').strip().lower()
-ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
+# A single SHARED registration code — the gate for new accounts. When set (and
+# OPEN_SIGNUP is off), the register form requires this exact code: a simple
+# "not just anyone" gate that everyone you share the code with can use. With
+# neither OPEN_SIGNUP nor SIGNUP_CODE set, registration is CLOSED.
+SIGNUP_CODE    = os.environ.get('SIGNUP_CODE', '').strip()
+# Comma-separated emails that are auto-promoted to the 'pro' plan on login (the
+# stopgap until Stripe drives plan changes). Lets you flip your own account to
+# full access without touching the DB. Everyone else defaults to 'free'.
+PRO_EMAILS     = {e.strip().lower() for e in os.environ.get('PRO_EMAILS', '').split(',') if e.strip()}
 
 # Session cookie hardening (applied to the Flask app in routes.py). Secure
 # cookies are ON by default (production is HTTPS); the local dev runner in
@@ -111,6 +116,47 @@ if REDIS_URL:
         print(f'  [config] Redis unavailable ({e}) — running without shared cache')
         REDIS = None
 
+# ── Transactional email (mailer.py) ───────────────────────────
+# Account mail (welcome now; password reset next) is sent through Amazon SES
+# via boto3. Like the AI features, it degrades gracefully: when these vars are
+# unset (or boto3 is missing) mailer.py builds no client and send_email()
+# no-ops, so a mail outage can never block account creation.
+#   AWS_REGION            — the region the verified SES identity lives in.
+#   AWS_ACCESS_KEY_ID /
+#   AWS_SECRET_ACCESS_KEY — the IAM sending user's programmatic credentials.
+#   MAIL_FROM             — the From header; MUST be an address at the verified
+#                           domain, e.g. "StockScope <noreply@stock--scope.com>".
+#   APP_BASE_URL          — public base URL, used to build links inside emails
+#                           (e.g. the password-reset link). No trailing slash.
+AWS_REGION            = os.environ.get('AWS_REGION', '').strip()
+AWS_ACCESS_KEY_ID     = os.environ.get('AWS_ACCESS_KEY_ID', '').strip()
+AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '').strip()
+MAIL_FROM             = os.environ.get('MAIL_FROM', '').strip()
+APP_BASE_URL          = os.environ.get('APP_BASE_URL', '').strip().rstrip('/')
+
+# ── Google sign-in (routes.py OAuth) ──────────────────────────
+# "Sign in with Google" via OIDC (Authlib). Credentials come from a Google
+# Cloud OAuth 2.0 Web client whose authorized redirect URI is
+# {APP_BASE_URL}/auth/google/callback. Same degrade-to-off pattern as Redis and
+# SES: when either var is unset the button is hidden and the /auth/google
+# routes bounce back to /login.
+GOOGLE_CLIENT_ID     = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()
+
+# ── Stripe billing (billing.py) ───────────────────────────────
+# Pro subscription ($9.99 CAD/mo) via Stripe Checkout + Customer Portal + a
+# webhook that flips users.plan. Same degrade-to-off pattern as Redis/SES: when
+# these are unset, billing.py is disabled and the checkout/portal routes return
+# an error (the freemium gates still work, there's just no way to buy — fine for
+# a dev box without Stripe).
+#   STRIPE_SECRET_KEY     — server-side API key (sk_test_… / sk_live_…).
+#   STRIPE_WEBHOOK_SECRET — signing secret for the /api/stripe/webhook endpoint.
+#   STRIPE_PRICE_ID       — the recurring $9.99 CAD price (price_…).
+STRIPE_SECRET_KEY     = os.environ.get('STRIPE_SECRET_KEY', '').strip()
+STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '').strip()
+STRIPE_PRICE_ID       = os.environ.get('STRIPE_PRICE_ID', '').strip()
+
+
 # ── Shared HTTP session ───────────────────────────────────────
 # One session shared across every outbound call (FMP, Claude, SPY benchmark)
 # so connection-pool reuse is automatic and the UA headers are set once.
@@ -148,7 +194,7 @@ FMP_SECTORS = [
 #   {title}   — browser tab + heading subtitle
 #   {error}   — empty string or a red notice line
 #   {fields}  — the form's <input>s (login = email+password; register adds
-#               an invite-code field when sign-up is invite-only)
+#               an invite-code field when a shared SIGNUP_CODE gates signup)
 #   {action}  — form POST target (/login or /register)
 #   {button}  — submit button label
 #   {footer}  — the cross-link ("Need an account? Register" / "Have one? Sign in")
@@ -185,6 +231,16 @@ _AUTH_PAGE = """\
     }}
     button:hover {{ background: #2ea043; }}
     .error {{ color: #f85149; font-size: 13px; text-align: center; margin-bottom: 14px; }}
+    .notice {{ color: #3fb950; font-size: 13px; text-align: center; margin-bottom: 14px; }}
+    .divider {{ display: flex; align-items: center; gap: 10px; color: #8b949e; font-size: 12px; margin: 18px 0 14px; }}
+    .divider::before, .divider::after {{ content: ''; flex: 1; height: 1px; background: #30363d; }}
+    .gbtn {{
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px; border: 1px solid #30363d; border-radius: 6px;
+      color: #e6edf3; font-size: 14px; font-weight: 600; text-decoration: none;
+      transition: background .15s;
+    }}
+    .gbtn:hover {{ background: #21262d; }}
     .footer {{ font-size: 13px; color: #8b949e; text-align: center; margin-top: 18px; }}
     .footer a {{ color: #58a6ff; text-decoration: none; }}
     .footer a:hover {{ text-decoration: underline; }}
@@ -199,6 +255,7 @@ _AUTH_PAGE = """\
       {fields}
       <button type="submit">{button}</button>
     </form>
+    {oauth}
     <div class="footer">{footer}</div>
   </div>
 </body>
@@ -215,8 +272,30 @@ REGISTER_FIELDS_BASE = (
     '<input type="password" name="password" placeholder="Password (min 8 characters)" '
     'autocomplete="new-password" minlength="8" required>'
 )
-# Shown only when sign-up is invite-only (OPEN_SIGNUP is false).
+# Shown only when a shared SIGNUP_CODE gates registration (see routes.register).
 INVITE_FIELD = '<input type="text" name="invite" placeholder="Invite code" required>'
+# Password-reset flow (/forgot-password asks for the email; /reset-password
+# takes the new password — the route appends a hidden token <input>).
+FORGOT_FIELDS = (
+    '<input type="email" name="email" placeholder="Email" autocomplete="email" autofocus required>'
+)
+RESET_FIELDS_BASE = (
+    '<input type="password" name="password" placeholder="New password (min 8 characters)" '
+    'autocomplete="new-password" minlength="8" autofocus required>'
+)
+# "Continue with Google" block, filled into _AUTH_PAGE's {oauth} slot on the
+# login/register pages when the GOOGLE_CLIENT_* vars are configured (routes
+# pass '' otherwise, and on the password-reset pages where it doesn't belong).
+GOOGLE_BUTTON = (
+    '<div class="divider">or</div>'
+    '<a class="gbtn" href="/auth/google">'
+    '<svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">'
+    '<path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>'
+    '<path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/>'
+    '<path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/>'
+    '<path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"/>'
+    '</svg>Continue with Google</a>'
+)
 
 
 # ── Threading primitives ──────────────────────────────────────

@@ -17,31 +17,36 @@ metrics, …) share auth + FMP_KEY gating + ticker normalisation. The dict
 lets each handler be a one-arg(ticker) callable and keeps the route body
 to ~6 lines. Adding a new endpoint is a one-liner in _API_ROUTES.
 """
-import json, re, datetime, concurrent.futures
-from flask import Flask, request, redirect, Response, send_file, session, stream_with_context
+import json, re, hmac, datetime, concurrent.futures
+from flask import Flask, request, redirect, Response, send_file, session, stream_with_context, url_for
 from functools import wraps
 
 from config import (
-    ANTHROPIC_KEY, FMP_KEY, SECRET_KEY, HTML, OPEN_SIGNUP, COOKIE_SECURE,
+    ANTHROPIC_KEY, FMP_KEY, SECRET_KEY, HTML, OPEN_SIGNUP, SIGNUP_CODE, COOKIE_SECURE,
+    APP_BASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PRO_EMAILS,
     _AUTH_PAGE, LOGIN_FIELDS, REGISTER_FIELDS_BASE, INVITE_FIELD,
+    FORGOT_FIELDS, RESET_FIELDS_BASE, GOOGLE_BUTTON,
     json_ok, json_error,
 )
 from fmp import (
     _fmp_get, _fmp_get_quote, _fmp_get_profile, _first, _to_ms_per_share,
     _fmp_to_quote, _fmp_to_profile, _fmp_to_metrics,
     _fmp_to_news,
-    _candles_fmp, _earnings_history, _targets_fmp, _recommendations_fmp, _institutional_fmp,
+    _candles_fmp, _earnings_history, _next_earnings_fmp, _targets_fmp, _recommendations_fmp, _institutional_fmp,
     _institutional_activity_fmp, _institutional_activity_stream,
     _fundamentals_fmp, _analyst_activity_fmp, _insider_activity_fmp,
     _earnings_transcript_fmp, _earnings_transcript_data,
     _search_fmp, _fund_overview_fmp, _fund_history_fmp, _institution_fmp,
     _market_overview_fmp, _market_calendar_fmp,
+    _sector_overview_fmp, canonical_sector,
 )
 import ai
 import analyze
 import strategy
 import db
 import cache
+import mailer
+import billing
 
 
 # ── Flask app ─────────────────────────────────────────────────
@@ -49,6 +54,14 @@ app = Flask(__name__)
 app.secret_key = SECRET_KEY
 # If SECRET_KEY is not fixed in .env, sessions expire on server restart.
 # Add SECRET_KEY=<random hex> to .env for sessions that survive restarts.
+
+# Trust ONE proxy hop (Railway's edge) for X-Forwarded-For/-Proto, so
+# request.remote_addr is the real client IP rather than the proxy's. The
+# IP-keyed rate limits + the login/forgot throttles depend on this; x_for=1
+# takes only the entry the immediate upstream appended, so a client can't spoof
+# its IP via a forged header. Harmless locally (no XFF header → unchanged).
+from werkzeug.middleware.proxy_fix import ProxyFix
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
 # Session-cookie hardening. HttpOnly keeps JS from reading the cookie; SameSite
 # blocks it on cross-site requests (mitigates CSRF); Secure restricts it to
@@ -59,10 +72,59 @@ app.config.update(
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=COOKIE_SECURE,
     PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=30),
+    # Hard cap on request bodies — Flask rejects anything larger with a 413
+    # before the handler runs. Largest legitimate payload is /api/analyze with
+    # a big closed-trades list (a few hundred KB); 2 MB leaves ample headroom.
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
+
+
+# ── Google OAuth (optional) ───────────────────────────────────
+# "Sign in with Google" via OIDC (Authlib). Same degrade-to-off pattern as
+# Redis and SES: without both GOOGLE_CLIENT_* vars, `oauth` stays None, the
+# button is hidden (_google_btn), and the /auth/google routes bounce to /login.
+oauth = None
+if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
+    from authlib.integrations.flask_client import OAuth
+    oauth = OAuth(app)
+    oauth.register(
+        name='google',
+        client_id=GOOGLE_CLIENT_ID,
+        client_secret=GOOGLE_CLIENT_SECRET,
+        # Google's OIDC discovery doc supplies the endpoints + JWKS, and
+        # Authlib then validates the id_token (signature, state, nonce) itself.
+        server_metadata_url='https://accounts.google.com/.well-known/openid-configuration',
+        client_kwargs={'scope': 'openid email'},
+    )
+
+
+def _google_btn():
+    """The {oauth} slot content for the login/register pages."""
+    return GOOGLE_BUTTON if oauth is not None else ''
+
+
+@app.errorhandler(413)
+def _too_large(_e):
+    return json_error(413, 'Request body too large (limit 2 MB).')
+
+
+@app.after_request
+def _security_headers(resp):
+    # Belt-and-braces response headers. nosniff stops MIME-type confusion on
+    # API responses; DENY blocks framing (clickjacking); the referrer policy
+    # keeps app URLs out of third-party request logs.
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('X-Frame-Options', 'DENY')
+    resp.headers.setdefault('Referrer-Policy', 'same-origin')
+    return resp
+
 
 _EMAIL_RE  = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _KV_KEY_RE = re.compile(r'^[A-Za-z0-9_.\-]{1,128}$')   # Store keys: known + ss_*_<id>
+_SYMBOL_RE = re.compile(r'^[A-Za-z0-9^.\-]{1,20}$')    # tickers, fund symbols, CIKs
+_MAX_EMAIL_LEN    = 254              # RFC 5321 ceiling
+_MAX_PASSWORD_LEN = 256              # cap BEFORE scrypt — hashing cost scales with input
+_MAX_KV_VALUE_LEN = 1024 * 1024      # 1 MB serialized per Store key
 
 
 # ── Auth ──────────────────────────────────────────────────────
@@ -86,112 +148,451 @@ def requires_auth(f):
     return decorated
 
 
-def requires_admin(f):
+def rate_limited(limit, window):
+    """Per-user rate limit for JSON API routes: 429 once the signed-in user
+    exceeds `limit` requests per `window` seconds. Place it BELOW @requires_auth
+    so auth is checked first and current_user_id() is set. No-ops without Redis
+    (cache.rate_limit_ok fails open). For per-IP limits on the pre-login HTML
+    routes, the handlers call cache.rate_limit_ok inline (they render a page,
+    not JSON)."""
+    def deco(f):
+        # Window is part of the key so two stacked limits on the same handler
+        # (e.g. /api/analyze's 5/min + 25/hour) get independent buckets.
+        name = f'{f.__name__}:{window}s'
+        @wraps(f)
+        def inner(*args, **kwargs):
+            if not cache.rate_limit_ok(name, current_user_id(), limit, window):
+                return json_error(429, 'Too many requests — please slow down and try again.')
+            return f(*args, **kwargs)
+        return inner
+    return deco
+
+
+# 402 Payment Required is the freemium signal: the SPA's fetch wrapper treats it
+# as "show the Upgrade-to-Pro nudge" rather than an error.
+def _pro_required(msg='This is a Pro feature. Upgrade to Pro for access.'):
+    return json_error(402, msg)
+
+
+def requires_pro(f):
+    """Gate an API route to 'pro' accounts; free users get a 402. Place BELOW
+    @requires_auth (needs the signed-in session)."""
     @wraps(f)
     def decorated(*args, **kwargs):
-        if not current_user_id():
-            return json_error(401, 'Authentication required.')
-        if not session.get('is_admin'):
-            return json_error(403, 'Admin only.')
+        if not _is_pro():
+            return _pro_required()
         return f(*args, **kwargs)
     return decorated
 
 
+def free_quota(feature, limit):
+    """Meter a feature for FREE accounts: 402 once `feature` has been used
+    `limit` times (lifetime), otherwise run it and count a use on success
+    (a 2xx response). Pro accounts are never counted or capped. Place innermost
+    (below @requires_auth and any @rate_limited) so a use is only counted when
+    the handler actually runs."""
+    def deco(f):
+        @wraps(f)
+        def inner(*args, **kwargs):
+            uid = current_user_id()
+            free = not _is_pro()
+            if free and db.get_feature_usage(uid, feature) >= limit:
+                return _pro_required(
+                    f"You've used all {limit} free uses of this feature. "
+                    "Upgrade to Pro for unlimited access.")
+            resp = f(*args, **kwargs)
+            # Count only successful runs (2xx); failures/cancels don't burn a use.
+            if free and 200 <= getattr(resp, 'status_code', 500) < 300:
+                db.incr_feature_usage(uid, feature)
+            return resp
+        return inner
+    return deco
+
+
+# Lifetime free-plan caps for the metered AI features (see freemium gates).
+_FREE_AI_LIMITS = {'analyze': 2, 'strategy_describe': 2, 'find_setups': 2,
+                   'news_chart': 2}
+
+
 def _login_user(user):
-    """Establish the signed-in session for a user dict."""
-    session.permanent  = True
-    session['user_id']  = user['id']
-    session['email']    = user['email']
-    session['is_admin'] = user['is_admin']
+    """Establish the signed-in session for a user dict. Promotes accounts in
+    PRO_EMAILS to 'pro' here so it applies on every sign-in path."""
+    if user.get('email') in PRO_EMAILS and user.get('plan') != 'pro':
+        db.set_user_plan(user['id'], 'pro')
+        user['plan'] = 'pro'
+    session.permanent = True
+    session['user_id'] = user['id']
+    session['email']   = user['email']
+    session['plan']    = user.get('plan', 'free')
 
 
-def _render_auth(*, title, error, fields, action, button, footer):
+def _current_plan():
+    """The signed-in user's plan, resolving + caching it in the session. Heals
+    sessions that predate the plan column (look up once, promote if needed)."""
+    plan = session.get('plan')
+    if plan is None:
+        uid = current_user_id()
+        u   = db.get_user_by_id(uid) if uid else None
+        plan = (u or {}).get('plan', 'free')
+        if u and u.get('email') in PRO_EMAILS and plan != 'pro':
+            db.set_user_plan(uid, 'pro')
+            plan = 'pro'
+        session['plan'] = plan
+    return plan
+
+
+def _is_pro():
+    return _current_plan() == 'pro'
+
+
+def _send_verification(user_id, email):
+    """Mint a verification token and email the confirmation link. Best-effort
+    (the send no-ops without SES); the account stays unverified until clicked."""
+    token = db.create_email_verification(user_id)
+    base  = APP_BASE_URL or request.host_url.rstrip('/')
+    mailer.send_verification(email, f'{base}/verify-email?token={token}')
+
+
+def _check_email_page():
+    """Shown after registration (or a resend): tells the user to confirm via
+    the emailed link, with a resend form. We don't echo the address back (it'd
+    be reflected unescaped), so the copy stays generic."""
+    return _render_auth(
+        title='Confirm your email', action='/resend-verification',
+        fields=FORGOT_FIELDS, button='Resend confirmation email',
+        footer='<a href="/login">Back to sign in</a>', error='',
+        notice='Almost done — we emailed you a confirmation link. Click it to '
+               'activate your account. Didn\'t get it? Enter your email to resend.')
+
+
+def _render_auth(*, title, error, fields, action, button, footer, notice='',
+                 oauth_html=''):
     err_html = f'<p class="error">{error}</p>' if error else ''
+    if notice:
+        err_html += f'<p class="notice">{notice}</p>'
     html = _AUTH_PAGE.format(title=title, error=err_html, fields=fields,
-                             action=action, button=button, footer=footer)
+                             action=action, button=button, footer=footer,
+                             oauth=oauth_html)
     return Response(html, content_type='text/html; charset=utf-8')
 
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    footer = '<a href="/register">Need an account? Register</a>'
+    footer = ('<a href="/register">Need an account? Register</a><br>'
+              '<a href="/forgot-password">Forgot your password?</a>')
+
+    def page(error='', notice=''):
+        return _render_auth(title='Sign in', action='/login', fields=LOGIN_FIELDS,
+                            button='Sign in', footer=footer, error=error,
+                            notice=notice, oauth_html=_google_btn())
+
     if request.method == 'POST':
+        # Hard per-IP cap on ALL attempts. The fail counter below keys on
+        # email|IP, which credential-stuffing dodges by rotating the email; this
+        # caps raw attempt volume from one IP regardless.
+        if not cache.rate_limit_ok('login-ip', request.remote_addr, 20, 60):
+            return page(error='Too many attempts — please wait a few minutes and try again.')
         email    = (request.form.get('email') or '').strip().lower()
         password = request.form.get('password') or ''
+        # Oversized credentials can't belong to a real account (register caps
+        # them) — reject before the scrypt comparison, whose cost scales with
+        # input length.
+        if len(email) > _MAX_EMAIL_LEN or len(password) > _MAX_PASSWORD_LEN:
+            return page(error='Incorrect email or password.')
         # Throttle brute force per email+IP (no-op without Redis).
         throttle_id = f'{email}|{request.remote_addr}'
         if not cache.login_attempt_ok(throttle_id):
-            return _render_auth(
-                title='Sign in', action='/login', fields=LOGIN_FIELDS,
-                button='Sign in', footer=footer,
-                error='Too many attempts — please wait a few minutes and try again.')
+            return page(error='Too many attempts — please wait a few minutes and try again.')
         user = db.verify_user(email, password)
         if user:
             cache.clear_login_failures(throttle_id)
+            if not user['email_verified']:
+                # Correct password, but the email was never confirmed — don't
+                # sign in. Offer a resend (link rendered raw inside the notice).
+                return page(error='Please confirm your email before signing in — '
+                            'check your inbox, or '
+                            '<a href="/resend-verification">resend the link</a>.')
             _login_user(user)
             return redirect('/')
         cache.record_login_failure(throttle_id)
-        return _render_auth(
-            title='Sign in', action='/login', fields=LOGIN_FIELDS,
-            button='Sign in', footer=footer,
-            error='Incorrect email or password.')
-    return _render_auth(title='Sign in', action='/login', fields=LOGIN_FIELDS,
-                        button='Sign in', footer=footer, error='')
+        return page(error='Incorrect email or password.')
+    # /reset-password redirects here with ?reset=done after a successful reset;
+    # the Google callback with ?gerr=… when it can't complete a sign-in.
+    notice = ('Password updated — sign in with your new password.'
+              if request.args.get('reset') == 'done' else '')
+    error = {
+        'auth':   'Google sign-in failed — please try again.',
+        'invite': 'No StockScope account uses that Google email. Sign-ups are '
+                  'invite-only — register with an invite code first.',
+        'rate':   'Too many attempts — please wait a few minutes and try again.',
+    }.get(request.args.get('gerr') or '', '')
+    return page(error=error, notice=notice)
 
 
 @app.route('/register', methods=['GET', 'POST'])
 def register():
-    # Invite field shown only when sign-up is invite-only.
-    fields = REGISTER_FIELDS_BASE + ('' if OPEN_SIGNUP else INVITE_FIELD)
+    # Invite field shown only when a shared SIGNUP_CODE actually gates signup.
+    fields = REGISTER_FIELDS_BASE + (INVITE_FIELD if (not OPEN_SIGNUP and SIGNUP_CODE) else '')
     footer = '<a href="/login">Already have an account? Sign in</a>'
 
     def page(error=''):
         return _render_auth(title='Create account', action='/register',
                             fields=fields, button='Create account',
-                            footer=footer, error=error)
+                            footer=footer, error=error,
+                            oauth_html=_google_btn())
 
     if request.method != 'POST':
         return page()
+
+    # Per-IP cap on account creation. SIGNUP_CODE already gates signup; this
+    # also throttles brute-forcing that code (5 tries/hour from one IP).
+    if not cache.rate_limit_ok('register-ip', request.remote_addr, 5, 3600):
+        return page('Too many sign-up attempts — please try again later.')
 
     email    = (request.form.get('email') or '').strip().lower()
     password = request.form.get('password') or ''
     invite   = (request.form.get('invite') or '').strip()
 
-    if not _EMAIL_RE.match(email):
+    if not _EMAIL_RE.match(email) or len(email) > _MAX_EMAIL_LEN:
         return page('Enter a valid email address.')
     if len(password) < 8:
         return page('Password must be at least 8 characters.')
-    if not OPEN_SIGNUP and not db.invite_is_open(invite):
-        return page('A valid, unused invite code is required.')
+    if len(password) > _MAX_PASSWORD_LEN:
+        return page(f'Password must be at most {_MAX_PASSWORD_LEN} characters.')
+    if len(invite) > 128:
+        return page('Enter a valid invite code.')
+    # Signup gate: OPEN_SIGNUP → anyone; else the shared SIGNUP_CODE must match
+    # (constant-time compare so a wrong code leaks no timing signal); with
+    # neither configured, registration is closed.
+    if not OPEN_SIGNUP:
+        if not SIGNUP_CODE:
+            return page('Registration is currently closed.')
+        if not hmac.compare_digest(invite.encode(), SIGNUP_CODE.encode()):
+            return page('Enter a valid invite code.')
 
     try:
         user = db.create_user(email, password)
     except ValueError:
+        # Email taken. If that account never confirmed its email, treat this as
+        # a resend (the person likely lost the first link) instead of a dead end.
+        existing = db.get_user_by_email(email)
+        if existing and not existing['email_verified']:
+            _send_verification(existing['id'], email)
+            return _check_email_page()
         return page('An account with that email already exists.')
 
-    # Atomically claim the invite now; if we lost a race for it, undo the user.
-    if not OPEN_SIGNUP and not db.consume_invite(invite, user['id']):
-        db.delete_user(user['id'])
-        return page('That invite code was just used. Ask for a new one.')
+    # New account starts UNVERIFIED: email the confirmation link and tell them
+    # to check their inbox. We do NOT sign them in — login is gated on
+    # email_verified, and the welcome email is sent once they confirm.
+    _send_verification(user['id'], email)
+    return _check_email_page()
 
+
+# ── Email verification ────────────────────────────────────────
+@app.route('/verify-email', methods=['GET', 'POST'])
+def verify_email():
+    footer = '<a href="/login">Back to sign in</a>'
+    token  = (request.values.get('token') or '').strip()
+
+    def invalid_page():
+        # Dead link → offer the resend form right there.
+        return _render_auth(
+            title='Confirm your email', action='/resend-verification',
+            fields=FORGOT_FIELDS, button='Resend confirmation email', footer=footer,
+            error='That confirmation link is invalid or has expired — request a new one below.')
+
+    if not _RESET_TOKEN_RE.match(token):     # same token shape as reset
+        return invalid_page()
+
+    # GET shows a confirm button; the POST does the mutation. This keeps an
+    # email client that pre-fetches the link from silently burning the
+    # single-use token before the user actually clicks.
+    if request.method != 'POST':
+        if not db.get_verification_user_id(token):
+            return invalid_page()
+        fields = f'<input type="hidden" name="token" value="{token}">'
+        return _render_auth(title='Confirm your email', action='/verify-email',
+                            fields=fields, button='Confirm my email', footer=footer,
+                            error='', notice='Click below to activate your account.')
+
+    user = db.consume_email_verification(token)
+    if user is None:
+        return invalid_page()
+    # Confirmed → welcome them (best-effort) and sign them in.
+    mailer.send_welcome(user['email'])
     _login_user(user)
     return redirect('/')
 
 
-@app.route('/logout')
+@app.route('/resend-verification', methods=['GET', 'POST'])
+def resend_verification():
+    footer = '<a href="/login">Back to sign in</a>'
+
+    def page(error='', notice=''):
+        return _render_auth(title='Confirm your email', action='/resend-verification',
+                            fields=FORGOT_FIELDS, button='Resend confirmation email',
+                            footer=footer, error=error, notice=notice)
+
+    if request.method != 'POST':
+        return page()
+
+    email = (request.form.get('email') or '').strip().lower()
+    if not _EMAIL_RE.match(email) or len(email) > _MAX_EMAIL_LEN:
+        return page(error='Enter a valid email address.')
+    # IP-throttled like /forgot-password (no-op without Redis).
+    if not cache.rate_limit_ok('resend-verify-ip', request.remote_addr, 10, 900):
+        return page(error='Too many attempts — please wait a few minutes and try again.')
+
+    user = db.get_user_by_email(email)
+    if user and not user['email_verified']:
+        _send_verification(user['id'], email)
+    # Neutral response — don't reveal whether the email exists or is already verified.
+    return page(notice='If that email needs confirming, a new link is on its way.')
+
+
+# ── Google sign-in ────────────────────────────────────────────
+@app.route('/auth/google')
+def google_login():
+    if oauth is None:
+        return redirect('/login')
+    if not cache.rate_limit_ok('google-start-ip', request.remote_addr, 20, 3600):
+        return redirect('/login?gerr=rate')
+    # The redirect URI must byte-match one registered on the Google OAuth
+    # client. APP_BASE_URL wins when set — behind a proxy (Railway), url_for's
+    # scheme/host reconstruction can disagree with the public URL.
+    redirect_uri = (APP_BASE_URL + '/auth/google/callback') if APP_BASE_URL \
+                   else url_for('google_callback', _external=True)
+    return oauth.google.authorize_redirect(redirect_uri)
+
+
+@app.route('/auth/google/callback')
+def google_callback():
+    if oauth is None:
+        return redirect('/login')
+    try:
+        # Exchanges the code and validates the id_token (signature against
+        # Google's JWKS, plus the state + nonce Authlib stored in the session).
+        token = oauth.google.authorize_access_token()
+        info  = token.get('userinfo') or {}
+    except Exception as e:
+        print(f'  [auth] Google callback failed: {e}')
+        return redirect('/login?gerr=auth')
+    sub   = (info.get('sub') or '').strip()
+    email = (info.get('email') or '').strip().lower()
+    # Only a Google-VERIFIED email may resolve to (or link with) an account —
+    # an unverified address could be someone else's, and matching on it would
+    # hand over that user's account.
+    if not sub or not email or not info.get('email_verified'):
+        return redirect('/login?gerr=auth')
+    user = db.find_or_link_google_user(sub, email)
+    if user is None:
+        # No account for this Google identity. Google sign-in can't carry an
+        # invite code, so under invite-only it signs in existing accounts ONLY
+        # (anything else would bypass the invite gate).
+        if not OPEN_SIGNUP:
+            return redirect('/login?gerr=invite')
+        user = db.create_google_user(email, sub)
+        mailer.send_welcome(email)
+    _login_user(user)
+    return redirect('/')
+
+
+# ── Password reset ────────────────────────────────────────────
+# Two-step flow: /forgot-password emails a single-use 1-hour token link
+# (db.create_password_reset + mailer.send_password_reset); /reset-password
+# redeems it. Tokens are stored hashed — see db.PASSWORD_RESETS.
+
+# token_urlsafe(32) is 43 url-safe base64 chars. Validating the shape before
+# the token is echoed into the form's hidden <input> keeps arbitrary text out
+# of the HTML (and short-circuits junk before a DB lookup).
+_RESET_TOKEN_RE = re.compile(r'^[A-Za-z0-9_\-]{20,128}$')
+
+
+@app.route('/forgot-password', methods=['GET', 'POST'])
+def forgot_password():
+    footer = '<a href="/login">Back to sign in</a>'
+
+    def page(error='', notice=''):
+        return _render_auth(title='Reset your password', action='/forgot-password',
+                            fields=FORGOT_FIELDS, button='Email me a reset link',
+                            footer=footer, error=error, notice=notice)
+
+    if request.method != 'POST':
+        return page()
+
+    email = (request.form.get('email') or '').strip().lower()
+    if not _EMAIL_RE.match(email) or len(email) > _MAX_EMAIL_LEN:
+        return page(error='Enter a valid email address.')
+
+    # Throttle per IP (reuses the shared failed-login counters; no-op without
+    # Redis) so this form can't flood inboxes or probe for accounts in bulk.
+    # Every request counts against the budget — there's no "success" to clear.
+    throttle_id = f'reset|{request.remote_addr}'
+    if not cache.login_attempt_ok(throttle_id):
+        return page(error='Too many attempts — please wait a few minutes and try again.')
+    cache.record_login_failure(throttle_id)
+
+    user = db.get_user_by_email(email)
+    if user:
+        token = db.create_password_reset(user['id'])
+        base  = APP_BASE_URL or request.host_url.rstrip('/')
+        mailer.send_password_reset(email, f'{base}/reset-password?token={token}')
+    # Identical response whether or not the account exists, so this form
+    # can't be used to discover which emails are registered.
+    return page(notice='If an account exists for that email, a reset link is on its way.')
+
+
+@app.route('/reset-password', methods=['GET', 'POST'])
+def reset_password():
+    footer = '<a href="/login">Back to sign in</a>'
+    token  = (request.values.get('token') or '').strip()
+
+    def invalid_page():
+        # Dead link → offer the request-a-new-one form right there.
+        return _render_auth(
+            title='Reset your password', action='/forgot-password',
+            fields=FORGOT_FIELDS, button='Email me a reset link', footer=footer,
+            error='That reset link is invalid or has expired — request a new one.')
+
+    if not _RESET_TOKEN_RE.match(token):
+        return invalid_page()
+
+    def page(error=''):
+        fields = (RESET_FIELDS_BASE +
+                  f'<input type="hidden" name="token" value="{token}">')
+        return _render_auth(title='Choose a new password', action='/reset-password',
+                            fields=fields, button='Set new password',
+                            footer=footer, error=error)
+
+    if request.method != 'POST':
+        return page() if db.get_reset_user_id(token) else invalid_page()
+
+    # Per-IP cap on reset submissions (the token itself is unguessable; this
+    # just bounds submission volume).
+    if not cache.rate_limit_ok('reset-ip', request.remote_addr, 10, 900):
+        return page('Too many attempts — please wait a few minutes and try again.')
+
+    password = request.form.get('password') or ''
+    if len(password) < 8:
+        return page('Password must be at least 8 characters.')
+    if len(password) > _MAX_PASSWORD_LEN:
+        return page(f'Password must be at most {_MAX_PASSWORD_LEN} characters.')
+
+    # Atomic claim: marks the token used + sets the new hash in one
+    # transaction, so a double-submit can't redeem the link twice.
+    if db.consume_password_reset(token, password) is None:
+        return invalid_page()
+    return redirect('/login?reset=done')
+
+
+@app.route('/logout', methods=['POST'])
 def logout():
+    # POST-only: a GET logout can be triggered by a cross-site top-level
+    # navigation (SameSite=Lax sends the session cookie on those), which is a
+    # logout-CSRF nuisance. A POST is not sent cross-site under Lax, so this
+    # closes that vector. The frontend "Sign out" control submits a form POST.
     session.clear()
     return redirect('/login')
-
-
-# ── Admin ─────────────────────────────────────────────────────
-@app.route('/api/admin/invite', methods=['POST'])
-@requires_admin
-def api_admin_invite():
-    """Mint a single-use invite code (admin only). Bootstrap admin is seeded
-    from ADMIN_EMAIL/ADMIN_PASSWORD at startup (see db.init_db)."""
-    code = db.create_invite(current_user_id())
-    return json_ok({'invite': code})
 
 
 # ── Main page ─────────────────────────────────────────────────
@@ -204,6 +605,7 @@ def index():
 # ── /api/<endpoint>/<ticker> dispatcher ───────────────────────
 @app.route('/api/<endpoint>/<ticker>')
 @requires_auth
+@rate_limited(120, 60)        # blanket data-API cap: ~10 page-loads/min (each fires ~12 fetches)
 def api(endpoint, ticker):
     """Single-ticker dispatcher. Each endpoint is a one-arg(ticker) callable
     registered in _API_ROUTES (defined at module-end so the lookup table can
@@ -211,9 +613,19 @@ def api(endpoint, ticker):
     handler = _API_ROUTES.get(endpoint)
     if handler is None:
         return Response('Not found', status=404)
+    # Sanity-gate the path segment before it reaches the data layer: covers
+    # tickers (AAPL, BRK.B, BF-B), fund symbols, and 13F CIKs (digits). Junk
+    # or oversized segments are rejected here instead of burning an FMP call.
+    if not _SYMBOL_RE.match(ticker):
+        return json_error(400, 'Invalid symbol.')
     if endpoint in _API_FMP_REQUIRED and not FMP_KEY:
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    # Free plan: the per-ticker Claude features are Pro-only (AI news summary +
+    # upcoming events). company-description / earnings-transcript aren't here —
+    # they degrade to their non-AI data inside their adapters instead.
+    if endpoint in _AI_PRO_ONLY and not _is_pro():
+        return _pro_required()
     return handler(ticker.upper())
 
 
@@ -223,11 +635,29 @@ def api(endpoint, ticker):
 # segment. Delegates straight to the data layer like every other adapter.
 @app.route('/api/search')
 @requires_auth
+@rate_limited(30, 60)         # typeahead (250ms-debounced) → ~1 call/word
 def api_search():
     if not FMP_KEY:
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
     return _search_fmp(request.args.get('q') or '')
+
+
+# Sector page. Off the dispatcher because a sector name has spaces ("Real
+# Estate") and would fail the path-segment _SYMBOL_RE gate — so it travels as
+# ?name= like search does. Market-wide data, so no Pro gate (mirrors the free
+# home-page sector strip); shared-cached per sector in fmp._sector_overview_fmp.
+@app.route('/api/sector')
+@requires_auth
+@rate_limited(30, 60)
+def api_sector():
+    if not FMP_KEY:
+        return json_error(503,
+            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    sector = canonical_sector(request.args.get('name') or '')
+    if not sector:
+        return json_error(404, 'Unknown sector.')
+    return _sector_overview_fmp(sector)
 
 
 # ── Market dashboard (home page) ──────────────────────────────
@@ -255,6 +685,8 @@ def api_market_calendar():
 
 @app.route('/api/market/summary')
 @requires_auth
+@rate_limited(10, 60)         # Claude brief; already globally cached 2min + single-flight
+@requires_pro                 # free plan: home AI brief is Pro-only
 def api_market_summary():
     return ai.market_summary()
 
@@ -285,9 +717,12 @@ def api_institutional_activity_stream(ticker):
     if not FMP_KEY:
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+    if not _SYMBOL_RE.match(ticker):
+        return json_error(400, 'Invalid symbol.')
 
+    n = 40 if _is_pro() else _FREE_INST_QUARTERS
     def gen():
-        for msg in _institutional_activity_stream(ticker.upper()):
+        for msg in _institutional_activity_stream(ticker.upper(), n):
             yield _SSE_PAD + 'data: ' + json.dumps(msg) + '\n\n'
 
     return Response(stream_with_context(gen()),
@@ -299,20 +734,30 @@ def api_institutional_activity_stream(ticker):
 # ── Analysis endpoints ────────────────────────────────────────
 @app.route('/api/analyze', methods=['POST'])
 @requires_auth
+@rate_limited(5, 60)          # Monte-Carlo run — heavy CPU, fresh every call
+@rate_limited(25, 3600)       # + hourly ceiling
+@free_quota('analyze', 2)     # free plan: 2 lifetime uses
 def api_analyze():
     """Run the full statistical evaluator on a strategy folder's closed trades.
     Heavy lifting lives in analyze.compute_metrics(); the Claude prose summary
     is added separately via ai.analysis_summary() (it's optional)."""
     body = request.get_json(silent=True) or {}
-    raw_trades = body.get('trades') or []
-    folder_name = (body.get('folderName') or 'All Trades').strip()
-    benchmark_ticker = (body.get('benchmark') or 'SPY').strip().upper()
-    num_trials = max(1, int(body.get('numTrials') or 1))
-    request_id = (body.get('requestId') or '').strip() or None
+    raw_trades = body.get('trades')
+    if not isinstance(raw_trades, list):
+        raw_trades = []
+    folder_name = str(body.get('folderName') or 'All Trades').strip()
+    benchmark_ticker = str(body.get('benchmark') or 'SPY').strip().upper()
+    if not _SYMBOL_RE.match(benchmark_ticker):
+        benchmark_ticker = 'SPY'
+    try:
+        num_trials = max(1, min(int(body.get('numTrials') or 1), 100_000))
+    except (TypeError, ValueError):
+        num_trials = 1
+    request_id = str(body.get('requestId') or '').strip() or None
 
     # Keep only fully-closed trades with the fields needed for account-level math.
-    closed = [t for t in raw_trades
-              if t.get('closedAt') and t.get('closedPrice') is not None
+    closed = [t for t in raw_trades if isinstance(t, dict)
+              and t.get('closedAt') and t.get('closedPrice') is not None
               and t.get('entry') is not None and t.get('portfolioPct') is not None]
     if len(closed) < 3:
         return json_error(400,
@@ -393,6 +838,88 @@ def api_analyze_history_delete():
 
 
 # ── Per-user Store (backs the frontend localStorage replacement) ──
+@app.route('/api/me', methods=['GET'])
+@requires_auth
+def api_me():
+    """The signed-in user's plan + AI-feature usage, fetched once at boot so the
+    SPA can apply the freemium gates (hide/disable Pro features, show remaining
+    uses). Pro accounts report no caps."""
+    plan = _current_plan()
+    pro  = plan == 'pro'
+    user = db.get_user_by_id(current_user_id()) or {}
+    return json_ok({
+        'email': session.get('email'),
+        'plan':  plan,
+        'usage':  {} if pro else db.get_all_feature_usage(current_user_id()),
+        'limits': {} if pro else dict(_FREE_AI_LIMITS),
+        'billing_enabled':    billing.enabled(),
+        # Only subscribers (have a Stripe customer) can open the manage/cancel portal.
+        'can_manage_billing': billing.enabled() and bool(user.get('stripe_customer_id')),
+    })
+
+
+# ── Billing (Stripe) ──────────────────────────────────────────
+def _base_url():
+    return APP_BASE_URL or request.host_url.rstrip('/')
+
+
+@app.route('/api/billing/checkout', methods=['POST'])
+@requires_auth
+@rate_limited(10, 60)
+def api_billing_checkout():
+    """Start a Pro subscription checkout; returns the hosted Stripe URL to
+    redirect to. Already-pro accounts are sent to the portal instead."""
+    if not billing.enabled():
+        return json_error(503, 'Billing is not configured.')
+    user = db.get_user_by_id(current_user_id())
+    if not user:
+        return json_error(401, 'Authentication required.')
+    if _current_plan() == 'pro':
+        # Already subscribed — offer management rather than a second sub.
+        url = billing.create_portal_session(user, _base_url())
+        return json_ok({'url': url, 'already_pro': True}) if url else json_ok({'already_pro': True})
+    url = billing.create_checkout_session(user, _base_url())
+    if not url:
+        return json_error(502, 'Could not start checkout. Please try again.')
+    return json_ok({'url': url})
+
+
+@app.route('/api/billing/portal', methods=['POST'])
+@requires_auth
+@rate_limited(10, 60)
+def api_billing_portal():
+    """Open the Stripe Customer Portal (manage card / cancel) for a subscriber."""
+    if not billing.enabled():
+        return json_error(503, 'Billing is not configured.')
+    user = db.get_user_by_id(current_user_id())
+    url  = billing.create_portal_session(user or {}, _base_url())
+    if not url:
+        return json_error(400, 'No subscription to manage.')
+    return json_ok({'url': url})
+
+
+@app.route('/api/billing/sync', methods=['POST'])
+@requires_auth
+def api_billing_sync():
+    """Re-read the user's plan from the DB into the session (bypassing the
+    cached session value). Called by the SPA after returning from checkout so
+    the new Pro status takes effect without a re-login — the webhook updates the
+    DB, this pulls it into the session."""
+    user = db.get_user_by_id(current_user_id()) or {}
+    plan = user.get('plan', 'free')
+    session['plan'] = plan
+    return json_ok({'plan': plan})
+
+
+@app.route('/api/stripe/webhook', methods=['POST'])
+def api_stripe_webhook():
+    """Stripe → us. NO auth (Stripe calls it) and NOT rate-limited; security is
+    the signature check inside billing.handle_webhook, the only thing that can
+    grant/revoke Pro. Reads the RAW body (signature is over the raw bytes)."""
+    status, msg = billing.handle_webhook(request.get_data(), request.headers.get('Stripe-Signature', ''))
+    return Response(msg, status=status)
+
+
 @app.route('/api/store', methods=['GET'])
 @requires_auth
 def api_store_get():
@@ -413,6 +940,8 @@ def api_store_put(key):
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or 'value' not in body:
         return json_error(400, 'Body must be {"value": ...}.')
+    if len(json.dumps(body['value'])) > _MAX_KV_VALUE_LEN:
+        return json_error(413, 'Store value too large (limit 1 MB per key).')
     try:
         db.set_kv(current_user_id(), key, body['value'])
         return json_ok({'ok': True})
@@ -439,6 +968,8 @@ _TICKER_RE = re.compile(r'^[A-Z][A-Z0-9.\-]{0,9}$')
 
 @app.route('/api/strategy/describe', methods=['POST'])
 @requires_auth
+@rate_limited(6, 60)          # Claude-backed
+@free_quota('strategy_describe', 2)   # free plan: 2 lifetime uses
 def api_strategy_describe():
     """Tier 1 — Claude reads CLOSED + ACTIVE trades + notes and writes the strategy.
     Active trades are included as evidence of the trader's current thinking,
@@ -491,6 +1022,8 @@ def api_strategy_describe():
 
 @app.route('/api/strategy/find', methods=['POST'])
 @requires_auth
+@rate_limited(6, 60)          # Claude-backed
+@free_quota('find_setups', 2)         # free plan: 2 lifetime uses (Analyze List)
 def api_strategy_find():
     """Tier 2 — User supplies a watchlist; Claude triages each ticker into
     BUY_NOW / SETTING_UP / NOT_WORTH against the strategy description."""
@@ -538,6 +1071,8 @@ def api_strategy_find():
 
 @app.route('/api/strategy/find-auto', methods=['POST'])
 @requires_auth
+@rate_limited(6, 60)          # Claude-backed
+@requires_pro                 # free plan: Auto-Scan Market is Pro-only
 def api_strategy_find_auto():
     """Auto-Scan Market — pipeline:
 
@@ -711,18 +1246,56 @@ def _ep_news(ticker):
     return json_ok(_fmp_to_news(raw))
 
 def _ep_summarize(ticker):
-    return ai.summarize_news(ticker,
+    # News on Chart's "Analyze Period" IS the metered premium feature: free users
+    # get _FREE_AI_LIMITS['news_chart'] AI analyses. A run that finds nothing in
+    # the window (no news AND no earnings → the response's `noContent` flag) is
+    # NOT counted, so analysing a quiet period doesn't burn a use. Pro = unlimited.
+    uid   = current_user_id()
+    free  = not _is_pro()
+    limit = _FREE_AI_LIMITS['news_chart']
+    if free and db.get_feature_usage(uid, 'news_chart') >= limit:
+        return _pro_required(
+            f"You've used all {limit} free News-on-Chart analyses. "
+            "Upgrade to Pro for unlimited access.")
+    resp = ai.summarize_news(ticker,
                              request.args.get('from', ''),
                              request.args.get('to',   ''))
+    if free and 200 <= getattr(resp, 'status_code', 500) < 300:
+        if not (resp.get_json() or {}).get('noContent'):
+            db.incr_feature_usage(uid, 'news_chart')
+    return resp
 
 def _ep_candles(ticker):
     return _candles_fmp(ticker, request.args.get('range', '1mo'))
+
+# Free plan: statements limited to 3 years / 6 quarters (server-enforced).
+_FREE_STATEMENT_YEARS    = 3
+_FREE_STATEMENT_QUARTERS = 6
+# Free plan: institutional-activity history limited to 8 quarters.
+_FREE_INST_QUARTERS      = 8
+
+def _ep_fundamentals(ticker):
+    if _is_pro():
+        return _fundamentals_fmp(ticker)
+    return _fundamentals_fmp(ticker, max_annual=_FREE_STATEMENT_YEARS,
+                             max_quarter=_FREE_STATEMENT_QUARTERS)
+
+def _ep_institutional_activity(ticker):
+    n = 40 if _is_pro() else _FREE_INST_QUARTERS
+    return _institutional_activity_fmp(ticker, num_quarters=n)
+
+def _ep_fund_overview(ticker):
+    return _fund_overview_fmp(ticker, include_all_holdings=True)
 
 def _ep_company_description(ticker):
     """Claude-reformatted version of the company's profile.description.
     Loaded separately from /fundamentals so the page renders fast and the
     formatted prose swaps in a few seconds later. Falls back to the raw
     FMP description if Claude is unavailable or returns empty."""
+    # Free plan: the AI company summary is Pro-only. We do NOT fall back to the
+    # raw FMP description — the frontend shows a "blocked, upgrade" nudge.
+    if not _is_pro():
+        return json_ok({'description': '', 'source': 'pro', 'pro_required': True})
     profile = _first(_fmp_get_profile(ticker)) or {}
     raw = (profile.get('description') or '').strip()
     if not raw:
@@ -743,6 +1316,10 @@ def _ep_earnings_transcript(ticker):
     t = _earnings_transcript_data(ticker)
     if not t:
         return json_ok({'transcript': None})
+    # Free plan: return the transcript text but skip the Claude bullet summary.
+    if not _is_pro():
+        t['summary_points'] = None
+        return json_ok({'transcript': t})
     summary_points = ai.summarize_earnings_transcript(
         ticker, t.get('date', ''), t['content']
     )
@@ -761,16 +1338,17 @@ _API_ROUTES = {
     'targets':          _targets_fmp,
     'analyst-activity': _analyst_activity_fmp,
     'institutional':    _institutional_fmp,
-    'institutional-activity': _institutional_activity_fmp,
+    'institutional-activity': _ep_institutional_activity,
     'insider-activity':       _insider_activity_fmp,
     'candles':          _ep_candles,
     'earnings-history': _earnings_history,
-    'fundamentals':     _fundamentals_fmp,
+    'next-earnings':    _next_earnings_fmp,
+    'fundamentals':     _ep_fundamentals,
     'earnings-transcript': _ep_earnings_transcript,
     # ETF / mutual fund / institution pages. 'fund-overview' serves both fund
     # types (FMP's /etf/* endpoints answer for mutual funds too); 'institution'
     # takes a CIK in the <ticker> slot (digits — upper-casing is a no-op).
-    'fund-overview':    _fund_overview_fmp,
+    'fund-overview':    _ep_fund_overview,
     'fund-history':     _fund_history_fmp,
     'institution':      _institution_fmp,
     # Claude-backed.
@@ -784,7 +1362,15 @@ _API_ROUTES = {
 _API_FMP_REQUIRED = {
     'quote', 'profile', 'metrics', 'news', 'recommendations',
     'targets', 'analyst-activity', 'institutional', 'institutional-activity',
-    'candles', 'earnings-history', 'fundamentals', 'insider-activity',
+    'candles', 'earnings-history', 'next-earnings', 'fundamentals', 'insider-activity',
     'earnings-transcript', 'events', 'company-description',
     'fund-overview', 'fund-history', 'institution',
 }
+
+# Per-ticker Claude endpoints that are Pro-only on the free plan (free → 402).
+# company-description + earnings-transcript are deliberately excluded — they
+# degrade to their non-AI data for free instead (see their adapters). `summarize`
+# (the News-on-Chart "Analyze Period" summary) is NOT here either: it's the
+# metered News-on-Chart feature (2 free analyses), gated inside `_ep_summarize`
+# — which counts a use only when the run actually finds news/earnings.
+_AI_PRO_ONLY = {'events'}

@@ -22,7 +22,7 @@ import threading, time
 from datetime import datetime, timedelta
 
 import cache
-from config import FMP, FMP_KEY, HTTP, json_ok, json_error
+from config import FMP, FMP_KEY, HTTP, json_ok, json_error, FMP_SECTORS
 
 
 # ── TTL cache ─────────────────────────────────────────────────
@@ -499,6 +499,35 @@ def _earnings_history_data(ticker):
 def _earnings_history(ticker):
     """Flask route adapter — wraps `_earnings_history_data` in a JSON response."""
     return json_ok(_earnings_history_data(ticker))
+
+
+def _next_earnings_fmp(ticker):
+    """Next scheduled earnings date for ONE ticker — powers the home page's
+    'Earnings This Week' ticker-lookup box. The soonest report whose actuals
+    aren't in yet (epsActual null), from /earnings — which, unlike
+    /earnings-calendar, honours the symbol param (the calendar endpoint ignores
+    it and returns a global feed). Cached per ticker, reset at end of each
+    US/Eastern day (the schedule changes at most daily, like earnings history).
+    Returns {symbol, date, epsEstimated, revenueEstimated}, or date=None when
+    nothing upcoming is scheduled."""
+    def build():
+        rows = _fmp_get('/earnings', symbol=ticker, limit=24)
+        if not isinstance(rows, list):
+            return None                       # failed fetch — don't cache, retry
+        today = datetime.utcnow().strftime('%Y-%m-%d')
+        upcoming = sorted(
+            (r for r in rows if isinstance(r, dict) and r.get('date')
+             and r['date'] >= today and r.get('epsActual') is None),
+            key=lambda r: r['date'])
+        if not upcoming:
+            return {'symbol': ticker, 'date': None}
+        n = upcoming[0]
+        return {'symbol': ticker, 'date': n['date'],
+                'epsEstimated': n.get('epsEstimated'),
+                'revenueEstimated': n.get('revenueEstimated')}
+    data = cache.get_or_fetch(f'next-earnings:{ticker}',
+                              cache.seconds_until_eod_eastern(), build)
+    return json_ok(data or {'symbol': ticker, 'date': None})
 
 
 def _recommendations_fmp(ticker):
@@ -1127,12 +1156,16 @@ def _institutional_activity_fmp(ticker, num_quarters=40):
 _FUNDAMENTALS_TTL = 180 * 24 * 3600
 
 
-def _fundamentals_fmp(ticker):
+def _fundamentals_fmp(ticker, max_annual=None, max_quarter=None):
     """Comprehensive fundamentals for the View Fundamentals page. Pulls
     every relevant FMP endpoint in parallel and returns the raw shapes so
     the frontend can pick which fields to surface. Endpoints that 404 on
     the user's tier fall back to None — the frontend handles missing
     sections cleanly.
+
+    `max_annual` / `max_quarter`, when set, truncate the statement lists to
+    that many most-recent periods (FMP returns newest-first). Plan-agnostic
+    here — the routes adapter passes the free-plan limits; pro passes neither.
 
     Each parallel call still goes through `_fmp_get`, so the TTL cache
     de-duplicates anything (profile, ratios-ttm, key-metrics-ttm) that the
@@ -1209,6 +1242,18 @@ def _fundamentals_fmp(ticker):
             except Exception as e:
                 print(f'  [fundamentals/{ticker}] {key} failed: {e}')
                 out[key] = None
+
+    # Full data is fetched + cached above; the truncation is a per-request view
+    # (so free and pro share one cache). Lists are newest-first, so [:n] keeps
+    # the most recent n periods.
+    if max_annual is not None:
+        for k in ('income_annual', 'balance_annual', 'cashflow_annual', 'financial_growth'):
+            if isinstance(out.get(k), list):
+                out[k] = out[k][:max_annual]
+    if max_quarter is not None:
+        for k in ('income_quarter', 'balance_quarter', 'cashflow_quarter'):
+            if isinstance(out.get(k), list):
+                out[k] = out[k][:max_quarter]
 
     return json_ok(out)
 
@@ -1455,16 +1500,74 @@ def _search_institutions(query, limit=8):
     return [r for r, k in zip(candidates, keep) if k][:limit]
 
 
+# ── Sector name matching (universal search + /api/sector validation) ──
+# The 11 GICS sectors (config.FMP_SECTORS) are searchable like any other asset.
+# Common shorthands map to the canonical FMP name so "tech" / "financials" /
+# "biotech" still resolve. Keys are lowercase; values must be in FMP_SECTORS.
+_SECTOR_ALIASES = {
+    'tech': 'Technology', 'it': 'Technology', 'information technology': 'Technology',
+    'health': 'Healthcare', 'health care': 'Healthcare', 'biotech': 'Healthcare',
+    'pharma': 'Healthcare', 'medical': 'Healthcare',
+    'financial': 'Financial Services', 'financials': 'Financial Services',
+    'finance': 'Financial Services', 'banks': 'Financial Services',
+    'consumer discretionary': 'Consumer Cyclical', 'discretionary': 'Consumer Cyclical',
+    'consumer staples': 'Consumer Defensive', 'staples': 'Consumer Defensive',
+    'industrial': 'Industrials', 'oil': 'Energy', 'gas': 'Energy',
+    'utility': 'Utilities', 'realestate': 'Real Estate', 'reit': 'Real Estate',
+    'reits': 'Real Estate', 'communications': 'Communication Services',
+    'communication': 'Communication Services', 'telecom': 'Communication Services',
+    'media': 'Communication Services', 'materials': 'Basic Materials',
+    'mining': 'Basic Materials', 'commodities': 'Basic Materials',
+}
+
+
+def canonical_sector(name):
+    """Resolve free text to one of the 11 canonical FMP sectors, or None.
+    Matches the exact sector name, a known alias, or a unique prefix
+    (case-insensitive). Used by /api/sector to validate the ?name= param and by
+    the search bar to classify a typed query."""
+    s = (name or '').strip().lower()
+    if not s:
+        return None
+    for sec in FMP_SECTORS:
+        if sec.lower() == s:
+            return sec
+    if s in _SECTOR_ALIASES:
+        return _SECTOR_ALIASES[s]
+    prefixed = [sec for sec in FMP_SECTORS if sec.lower().startswith(s)]
+    return prefixed[0] if len(prefixed) == 1 else None
+
+
+def _search_sectors(query):
+    """Sectors whose name (any word) or a known alias starts with the query —
+    shaped for the search dropdown's 'Sectors' group. Word-PREFIX, not substring-
+    anywhere, so "te" surfaces Technology, not Real Estate / Basic Materials."""
+    s = (query or '').strip().lower()
+    if len(s) < 2:
+        return []
+    hits = []
+    for sec in FMP_SECTORS:
+        if any(w.startswith(s) for w in sec.lower().split()):
+            hits.append(sec)
+    # Pull in alias matches (e.g. "tech", "financials", "biotech") not caught
+    # by the sector name itself.
+    for alias, sec in _SECTOR_ALIASES.items():
+        if alias.startswith(s) and sec not in hits:
+            hits.append(sec)
+    return [{'name': sec, 'type': 'sector'} for sec in hits[:4]]
+
+
 def _search_fmp(query):
     """GET /api/search?q= — unified search bar backend. Returns
       • securities   — stocks / ETFs / mutual funds from FMP symbol+name search,
                        deduped and tagged with `type` ('stock' | 'etf' | 'fund')
       • institutions — 13F managers from the name index, tagged 'institution'
+      • sectors      — matching GICS sectors, tagged 'sector'
     The `type` tag drives the dropdown grouping only; the page loader re-checks
     profile.isEtf / profile.isFund on selection, so a mistag self-corrects."""
     q = (query or '').strip()
     if not q:
-        return json_ok({'securities': [], 'institutions': []})
+        return json_ok({'securities': [], 'institutions': [], 'sectors': []})
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         f_sym  = ex.submit(_fmp_get, '/search-symbol', query=q, limit=10)
@@ -1531,7 +1634,8 @@ def _search_fmp(query):
             securities = [s for s in securities if s['symbol'] in quotable]
 
     return json_ok({'securities': securities,
-                    'institutions': [dict(r, type='institution') for r in institutions]})
+                    'institutions': [dict(r, type='institution') for r in institutions],
+                    'sectors': _search_sectors(q)})
 
 
 # ── ETF / mutual fund overview ────────────────────────────────
@@ -1585,10 +1689,11 @@ def _fund_overview_data(symbol):
             'info': {'symbol': symbol, 'holdingsCount': len(nport or []) or None},
             'sectors': [], 'countries': [],
             'topHoldings': (nport or [])[:25],
+            'allHoldings': (nport or []),     # full list for the View-All page
         }
 
-    top = sorted((h for h in holdings if isinstance(h, dict)),
-                 key=lambda h: h.get('weightPercentage') or 0, reverse=True)[:25]
+    holdings_sorted = sorted((h for h in holdings if isinstance(h, dict)),
+                             key=lambda h: h.get('weightPercentage') or 0, reverse=True)
 
     def _pct(v):
         """Country weights arrive as '97.76%' strings; sectors as floats."""
@@ -1598,6 +1703,14 @@ def _fund_overview_data(symbol):
             return float(str(v).rstrip('%'))
         except Exception:
             return None
+
+    _shaped = [{
+        'symbol':      (h.get('asset') or '').strip(),
+        'name':        h.get('name') or '',
+        'weight':      h.get('weightPercentage'),
+        'shares':      h.get('sharesNumber'),
+        'marketValue': h.get('marketValue'),
+    } for h in holdings_sorted]
 
     return {
         'info': {
@@ -1615,29 +1728,35 @@ def _fund_overview_data(symbol):
             'domicile':      info.get('domicile') or '',
             'website':       info.get('website') or '',
             'isin':          info.get('isin') or '',
-            'holdingsCount': info.get('holdingsCount') or (len(holdings) or None),
+            # FMP's /etf/info holdingsCount is unreliable (e.g. VFV.TO reports 7
+            # for a 505-holding fund, XEQT.TO reports 5 for 8,514), so trust the
+            # actual holdings list and only fall back to FMP's field when it's
+            # LARGER (a sign /etf/holdings was truncated upstream).
+            'holdingsCount': max(len(holdings), info.get('holdingsCount') or 0) or None,
         },
         'sectors': [{'sector': s.get('industry') or '', 'weight': _pct(s.get('exposure'))}
                     for s in (info.get('sectorsList') or []) if isinstance(s, dict)],
         'countries': [{'country': c.get('country') or '', 'weight': _pct(c.get('weightPercentage'))}
                       for c in countries if isinstance(c, dict)],
-        'topHoldings': [{
-            'symbol':      (h.get('asset') or '').strip(),
-            'name':        h.get('name') or '',
-            'weight':      h.get('weightPercentage'),
-            'shares':      h.get('sharesNumber'),
-            'marketValue': h.get('marketValue'),
-        } for h in top],
+        'topHoldings': _shaped[:25],
+        'allHoldings': _shaped,               # full list for the View-All page
     }
 
 
-def _fund_overview_fmp(symbol):
+def _fund_overview_fmp(symbol, include_all_holdings=True):
     """ETF / mutual fund overview for the dedicated fund page. Cached per symbol,
-    reset at the end of each US/Eastern day (holdings/AUM update daily at most)."""
+    reset at the end of each US/Eastern day (holdings/AUM update daily at most).
+
+    `include_all_holdings=False` strips the full `allHoldings` list (the View-All
+    page is Pro-only) — set by the routes adapter for free accounts, both to
+    enforce the gate server-side and to save bandwidth."""
     data = cache.get_or_fetch(f'fundinfo:{symbol}',
                               cache.seconds_until_eod_eastern(),
-                              lambda: _fund_overview_data(symbol))
-    return json_ok(data or {})
+                              lambda: _fund_overview_data(symbol)) or {}
+    if not include_all_holdings and isinstance(data, dict) and 'allHoldings' in data:
+        data = {**data}              # shallow copy so we don't mutate the cached object
+        data.pop('allHoldings', None)
+    return json_ok(data)
 
 
 def _fund_history_monthly(symbol):
@@ -1867,7 +1986,7 @@ _MKT_INDEXES = [
     ('^TNX',  '10-Yr Yield'),
 ]
 _MKT_LIVE_TTL        = 120     # indexes / movers / sectors — quote-grade data
-_MKT_NEWS_TTL        = 600     # general market headlines
+_MKT_NEWS_TTL        = 120     # general market headlines
 _MKT_MOVER_LIMIT     = 8       # rows per movers tab
 _MKT_EARNINGS_LIMIT  = 30      # most-valuable US reporters kept for the week
 # Movers universe. FMP's raw /biggest-gainers lists are the absolute top-50 by
@@ -2085,6 +2204,199 @@ def _market_overview_fmp():
         'movers':  safe(f_mov, {'gainers': [], 'losers': [], 'actives': []}),
         'news':    safe(f_nws, []),
     })
+
+
+# ── Sector overview page ──────────────────────────────────────
+# The /api/sector page bundle: today's performance + rank, valuation (PE) +
+# rank, a ~30-session performance trend, the sector's biggest companies, its
+# best/worst movers today, and an industry breakdown. All market-wide (identical
+# across users), so the whole bundle is shared-cached per sector.
+_SECTOR_TTL          = 600              # 10 min — quote-grade, shared across users
+_SECTOR_CAP_FLOOR    = 2_000_000_000    # constituents: >= $2B (drop micro-caps)
+_SECTOR_QUOTE_TOP    = 60               # how many of the largest names to quote
+
+
+def _sector_pe_build():
+    """Per-sector trailing P/E for the most recent trading day, averaged across
+    exchanges (same shape/date-walk as _market_sectors_build). None on failure."""
+    rows, used = None, ''
+    for back in range(6):
+        d = (datetime.utcnow() - timedelta(days=back)).strftime('%Y-%m-%d')
+        rows = _fmp_get('/sector-pe-snapshot', date=d)
+        if rows:
+            used = d
+            break
+    if not rows:
+        return None
+    agg = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        sec, pe = r.get('sector'), r.get('pe')
+        if not sec or pe is None or float(pe) <= 0:
+            continue
+        agg.setdefault(sec, []).append(float(pe))
+    if not agg:
+        return None
+    sectors = [{'sector': s, 'pe': sum(v) / len(v)} for s, v in agg.items()]
+    return {'date': used, 'sectors': sectors}
+
+
+def _sector_pe_snapshot():
+    return cache.get_or_fetch('mkt:sector-pe', _MKT_LIVE_TTL, _sector_pe_build) or {}
+
+
+# The SPDR sector ETF for each GICS sector — the cap-weighted index every user
+# pictures as "the sector". Used for the multi-year performance trend.
+_SECTOR_ETF = {
+    'Technology': 'XLK', 'Healthcare': 'XLV', 'Financial Services': 'XLF',
+    'Consumer Cyclical': 'XLY', 'Consumer Defensive': 'XLP', 'Industrials': 'XLI',
+    'Energy': 'XLE', 'Utilities': 'XLU', 'Real Estate': 'XLRE',
+    'Communication Services': 'XLC', 'Basic Materials': 'XLB',
+}
+
+
+def _sector_history(sector):
+    """Daily price series for the sector's SPDR ETF (XLK for Technology, …) over
+    the trailing 5 years, oldest → newest, as `{date, price}`. The frontend
+    rebases this to a cumulative-return line and slices it into 1M/3M/6M/1Y/5Y
+    views, so one fetch serves every range.
+
+    Deliberately the ETF price, NOT the /historical-sector-performance feed:
+    that's an EQUAL-weighted average of every member's daily move, so over multi-
+    year spans it's dominated by the long tail of small-cap losers and badly
+    understates the cap-weighted index (e.g. it shows Technology DOWN ~50% over
+    5y while XLK is up ~160%). The ETF price is the index users actually mean.
+    [] on no data or for a sector with no mapped ETF."""
+    etf = _SECTOR_ETF.get(sector)
+    if not etf:
+        return []
+    frm = (datetime.utcnow() - timedelta(days=5 * 365)).strftime('%Y-%m-%d')
+    to  = datetime.utcnow().strftime('%Y-%m-%d')
+    rows = _fmp_get('/historical-price-eod/light', symbol=etf,
+                    **{'from': frm, 'to': to}, _timeout=20)
+    if not rows:
+        return []
+    pts = [r for r in rows if isinstance(r, dict) and r.get('price') and r.get('date')]
+    pts.sort(key=lambda r: r['date'])
+    if len(pts) < 2:
+        return []
+    return [{'date': r['date'][:10], 'price': r['price']} for r in pts]
+
+
+def _sector_constituents(sector):
+    """The sector's listed companies (≥ $2B cap), with today's quote merged onto
+    the largest names. Returns (largest, gainers, losers, industries, count)."""
+    rows = _fmp_get('/company-screener', sector=sector,
+                    marketCapMoreThan=_SECTOR_CAP_FLOOR,
+                    exchange='NASDAQ,NYSE,AMEX', isEtf='false', isFund='false',
+                    isActivelyTrading='true', limit=1000, _timeout=20)
+    if not rows:
+        return [], [], [], [], 0
+    rows = [r for r in rows if isinstance(r, dict) and r.get('symbol')]
+    rows.sort(key=lambda r: r.get('marketCap') or 0, reverse=True)
+
+    # Industry breakdown over the WHOLE sector, not just the quoted slice.
+    ind_agg = {}
+    for r in rows:
+        ind = (r.get('industry') or '').strip()
+        if ind:
+            ind_agg[ind] = ind_agg.get(ind, 0) + 1
+    industries = sorted(({'industry': k, 'count': v} for k, v in ind_agg.items()),
+                        key=lambda x: x['count'], reverse=True)
+
+    # Quote the largest names in one batch call → merge price + today's move.
+    top = rows[:_SECTOR_QUOTE_TOP]
+    quotes = {}
+    q = _fmp_get('/batch-quote', symbols=','.join(r['symbol'] for r in top), _timeout=20)
+    for b in (q or []):
+        if isinstance(b, dict) and b.get('symbol'):
+            quotes[b['symbol']] = b
+
+    def shape(r):
+        b = quotes.get(r['symbol'], {})
+        return {
+            'symbol':    r['symbol'],
+            'name':      r.get('companyName') or b.get('name') or '',
+            'marketCap': r.get('marketCap'),
+            'industry':  r.get('industry') or '',
+            'price':     b.get('price'),
+            'changePct': b.get('changePercentage'),
+        }
+
+    shaped  = [shape(r) for r in top]
+    largest = shaped[:15]
+    movable = [c for c in shaped if c['changePct'] is not None]
+    gainers = sorted(movable, key=lambda c: c['changePct'], reverse=True)[:8]
+    losers  = sorted(movable, key=lambda c: c['changePct'])[:8]
+    return largest, gainers, losers, industries[:12], len(rows)
+
+
+def _sector_overview_data(sector):
+    """Uncached producer for the sector page. None only when EVERYTHING fails
+    (so the failure isn't cached); a partial bundle (e.g. history missing) still
+    returns so the page renders what it has."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        f_perf = ex.submit(market_sectors)        # all-sector perf snapshot (shared cache)
+        f_pe   = ex.submit(_sector_pe_snapshot)   # all-sector PE snapshot (shared cache)
+        f_hist = ex.submit(_sector_history, sector)
+        f_cons = ex.submit(_sector_constituents, sector)
+
+    def safe(fut, fallback):
+        try:
+            return fut.result()
+        except Exception as e:
+            print(f'  [sector] {sector} piece failed: {e}')
+            return fallback
+
+    perf = safe(f_perf, {})
+    pe   = safe(f_pe, {})
+    hist = safe(f_hist, [])
+    largest, gainers, losers, industries, count = safe(f_cons, ([], [], [], [], 0))
+
+    # Rank this sector among all sectors (1 = best performer / most expensive).
+    def rank(snapshot, key):
+        secs = (snapshot or {}).get('sectors') or []
+        ordered = sorted(secs, key=lambda x: x.get(key) or 0, reverse=True)
+        mine = next((x for x in ordered if x.get('sector') == sector), None)
+        if not mine:
+            return None, None, None
+        idx = next(i for i, x in enumerate(ordered) if x.get('sector') == sector)
+        return mine.get(key), idx + 1, len(ordered)
+
+    change_pct, perf_rank, perf_total = rank(perf, 'changePct')
+    pe_val,     pe_rank,   pe_total   = rank(pe, 'pe')
+
+    if (change_pct is None and pe_val is None and not hist
+            and not largest and count == 0):
+        return None
+
+    return {
+        'sector':     sector,
+        'asOf':       (perf or {}).get('date') or (pe or {}).get('date') or '',
+        'changePct':  change_pct,
+        'perfRank':   perf_rank,
+        'perfTotal':  perf_total,
+        'pe':         pe_val,
+        'peRank':     pe_rank,
+        'peTotal':    pe_total,
+        'allSectors': (perf or {}).get('sectors') or [],
+        'history':    hist,
+        'constituents': {
+            'count':   count,
+            'largest': largest,
+            'gainers': gainers,
+            'losers':  losers,
+        },
+        'industries': industries,
+    }
+
+
+def _sector_overview_fmp(sector):
+    """GET /api/sector?name= — cached per sector (10 min). Returns {} on failure
+    so the route answers 200 with an empty body the frontend can flag."""
+    return cache.get_or_fetch(f'sector:{sector}', _SECTOR_TTL,
+                              lambda: _sector_overview_data(sector)) or {}
 
 
 # US-listed ticker shape (letters + optional class suffix, e.g. BRK-B). The

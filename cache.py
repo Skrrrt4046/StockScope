@@ -167,6 +167,27 @@ def fmp_call_allowed():
         return True                      # fail open — never block on a limiter error
 
 
+# ── Generic per-caller rate limiter ───────────────────────────
+# Fixed-window counter for the public endpoints, keyed by whatever the caller
+# passes (user_id for authenticated routes, client IP for pre-login ones). Same
+# shape and same fail-OPEN guarantee as fmp_call_allowed: defense only, never
+# load-bearing, no-ops without Redis, never raises.
+def rate_limit_ok(name, identifier, limit, window):
+    """True if action `name` for `identifier` is still under `limit` within the
+    current `window`-second bucket. Increments on every call (including over-
+    limit ones — standard fixed-window). Fails OPEN on error / no Redis."""
+    if REDIS is None:
+        return True
+    try:
+        bucket = f'rl:{name}:{identifier}:{int(time.time() // window)}'
+        n = REDIS.incr(bucket)
+        if n == 1:
+            REDIS.expire(bucket, window + 30)   # outlive the window so it self-cleans
+        return n <= limit
+    except Exception:
+        return True                              # fail open — never block on a limiter error
+
+
 # ── Login brute-force throttle ────────────────────────────────
 # Counts FAILED login attempts per identifier (email|IP) in a rolling window.
 # Defense-in-depth for the auth gate; like fmp_call_allowed it's shared across

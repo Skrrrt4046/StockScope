@@ -167,6 +167,9 @@
         /* Sector performance (diverging bars around a center axis) */
         .sec-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 12.5px; }
         .sec-row:last-child { margin-bottom: 0; }
+        .sec-row.clickable { cursor: pointer; padding: 3px 6px; margin-left: -6px; margin-right: -6px; border-radius: 6px; }
+        .sec-row.clickable:hover { background: var(--surface2); }
+        .sec-row.clickable:hover .sec-label { color: var(--blue); }
         .sec-label { width: 172px; min-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .sec-bar-wrap { flex: 1; height: 14px; position: relative; background: var(--surface2); border-radius: 4px; }
         .sec-bar-wrap::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--border); }
@@ -197,6 +200,23 @@
             letter-spacing: 0.07em; color: var(--muted); margin: 12px 0 7px;
         }
         .cal-day:first-child { margin-top: 0; }
+        .earn-search { display: flex; gap: 6px; margin-bottom: 10px; }
+        .earn-search input {
+            flex: 1; min-width: 0; background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 6px; color: var(--text); font-size: 12.5px; padding: 6px 10px;
+        }
+        .earn-search input:focus { outline: none; border-color: var(--blue); }
+        .earn-search button { font-size: 12.5px; padding: 6px 12px; white-space: nowrap; }
+        .earn-result {
+            background: var(--surface2); border: 1px solid var(--border); border-radius: 6px;
+            padding: 8px 11px; margin-bottom: 10px; font-size: 12.5px; line-height: 1.5;
+        }
+        .earn-result.clickable { cursor: pointer; }
+        .earn-result.clickable:hover { border-color: var(--blue); }
+        .earn-result b { color: var(--blue); font-weight: 700; }
+        .earn-result .earn-result-date { font-weight: 700; color: var(--text); }
+        .earn-result .earn-result-when { color: var(--muted); }
+        .earn-result.none { color: var(--muted); }
         .earn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
         .earn-chip {
             display: inline-flex; align-items: baseline; gap: 6px;
@@ -206,6 +226,11 @@
         .earn-chip:hover { border-color: var(--blue); }
         .earn-chip b { font-weight: 700; color: var(--blue); }
         .earn-chip span { color: var(--muted); font-size: 10.5px; }
+        .earn-chip.held { background: rgba(212,175,55,0.14); border-color: var(--gold); }
+        .earn-chip.held b { color: var(--gold); }
+        .earn-chip.held::after {
+            content: '●'; color: var(--gold); font-size: 8px; align-self: center;
+        }
         .econ-row { display: flex; gap: 9px; align-items: baseline; padding: 4px 0; font-size: 12.5px; }
         .econ-time { color: var(--muted); font-size: 11px; min-width: 56px; font-variant-numeric: tabular-nums; }
         .econ-event { flex: 1; }
@@ -2183,6 +2208,41 @@
             color: #0d1117;
         }
 
+        /* ── Company Profile sub-page tabs (Profile / Financials / Insider) ── */
+        .fp-tabs {
+            display: flex; gap: 8px;
+            margin-bottom: 22px; padding-bottom: 16px;
+            border-bottom: 1px solid var(--border);
+        }
+        .fp-tab {
+            background: var(--panel); border: 1px solid var(--border);
+            color: var(--muted); border-radius: 8px;
+            padding: 8px 20px; font-size: 13px; font-weight: 700;
+            cursor: pointer; transition: all .12s;
+            letter-spacing: 0.01em;
+        }
+        .fp-tab:hover { color: var(--text); border-color: var(--blue); }
+        .fp-tab.active {
+            background: var(--blue); color: #0d1117; border-color: var(--blue);
+        }
+
+        /* ── Pro upsell banner (Financials tab, free plan) ── */
+        .fp-pro-upsell {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            margin-bottom: 22px; padding: 12px 16px;
+            background: rgba(212,153,34,0.08);
+            border: 1px solid #d29922; border-radius: 10px;
+            font-size: 13px; color: var(--text);
+        }
+        .fp-pro-upsell-badge {
+            font-weight: 700; font-size: 10px; letter-spacing: .5px; color: #d29922;
+            border: 1px solid #d29922; border-radius: 4px; padding: 2px 7px; flex: none;
+        }
+        .fp-pro-upsell-text { color: var(--muted); line-height: 1.5; }
+        .fp-pro-upsell-text strong { color: #d29922; }
+        .fp-pro-upsell-text a { color: var(--blue); text-decoration: none; font-weight: 600; }
+        .fp-pro-upsell-text a:hover { text-decoration: underline; }
+
         /* ── Split layout ── */
         .tt-split {
             display: flex;
@@ -2594,7 +2654,10 @@
         <div class="search-dd" id="searchDDtop"></div>
     </div>
     <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
-    <a class="btn" href="/logout" style="border: 1px solid transparent; text-decoration: none; margin-left: auto;" title="Sign out">Sign out</a>
+    <span id="billingNav" style="margin-left:auto;display:flex;align-items:center;gap:10px"></span>
+    <form method="POST" action="/logout">
+        <button type="submit" class="btn" style="border: 1px solid transparent;" title="Sign out">Sign out</button>
+    </form>
 </div>
 
 <!-- Full-screen Visualize Trade page (independent from the News chart page) -->
@@ -3222,6 +3285,144 @@ const Store = (() => {
 })();
 
 
+// ── Plan (freemium gates) ────────────────────────────────────
+// Hydrated once from /api/me at boot. Free accounts get the limits below; pro
+// accounts report no caps. Every feature gate in the SPA reads through here.
+const Plan = (() => {
+    let _plan = 'free', _usage = {}, _limits = {}, _billing = false, _canManage = false;
+    async function hydrate() {
+        try {
+            const r = await fetch('/api/me');
+            if (r.ok) { const d = await r.json();
+                _plan = d.plan || 'free'; _usage = d.usage || {}; _limits = d.limits || {};
+                _billing = !!d.billing_enabled; _canManage = !!d.can_manage_billing; }
+        } catch {}
+    }
+    return {
+        _hydrate: hydrate,
+        isPro()             { return _plan === 'pro'; },
+        plan()              { return _plan; },
+        used(f)             { return _usage[f] || 0; },
+        limit(f)            { return _limits[f] != null ? _limits[f] : Infinity; },
+        remaining(f)        { return Math.max(0, this.limit(f) - this.used(f)); },
+        noteUse(f)          { _usage[f] = this.used(f) + 1; },   // optimistic local bump after a use
+        billingEnabled()    { return _billing; },
+        canManageBilling()  { return _canManage; },
+        // Caps used by the front-end-enforced limits (#8).
+        MAX_STRATEGIES: 1, MAX_TRADES: 10, MAX_WATCHLIST: 25,
+    };
+})();
+
+// "Upgrade to Pro" nudges. proLock(msg) → an inline placeholder shown in place
+// of a gated feature; showUpgrade(msg) → a modal on a blocked action.
+function proLock(msg) {
+    return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;
+        background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
+        font-size:13px;color:var(--text-dim,#8b949e)">
+        <span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:#d29922;
+            border:1px solid #d29922;border-radius:4px;padding:1px 6px">PRO</span>
+        <span>${msg}</span>
+        <a href="#" onclick="showUpgrade();return false" style="color:var(--blue,#58a6ff);text-decoration:none">Upgrade</a>
+    </div>`;
+}
+function proBadge() {
+    return `<span style="font-weight:700;font-size:10px;letter-spacing:.5px;color:#d29922;
+        border:1px solid #d29922;border-radius:4px;padding:1px 5px;margin-left:6px">PRO</span>`;
+}
+function showUpgrade(msg) {
+    const text = msg || 'This is part of StockScope Pro. Upgrade for unlimited access to AI features, full history, and more.';
+    let el = document.getElementById('upgradeModal');
+    if (!el) { el = document.createElement('div'); el.id = 'upgradeModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
+        + 'justify-content:center;background:rgba(0,0,0,.6)';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
+        border-radius:12px;padding:28px;max-width:380px;width:90%;text-align:center">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">Upgrade to StockScope Pro</div>
+        <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">${text}</p>
+        <p style="font-size:12px;color:var(--text-dim,#8b949e);margin:0 0 16px">StockScope Pro — $9.99 CAD / month. Cancel anytime.</p>
+        <div style="display:flex;gap:10px;justify-content:center">
+            <button onclick="closeUpgrade()" style="padding:9px 16px;background:transparent;border:1px solid var(--border,#30363d);
+                border-radius:6px;color:var(--text,#e6edf3);cursor:pointer">Maybe later</button>
+            <button onclick="startCheckout()" style="padding:9px 16px;background:#238636;border:none;
+                border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Upgrade — $9.99/mo</button>
+        </div>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) closeUpgrade(); };
+}
+function closeUpgrade() { const el = document.getElementById('upgradeModal'); if (el) el.remove(); }
+
+// Start a Stripe Checkout session and redirect to the hosted payment page.
+function startCheckout() {
+    closeUpgrade();
+    fetch('/api/billing/checkout', { method: 'POST' })
+        .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
+        .then(d => {
+            if (d.url) { window.location.href = d.url; }
+            else if (d.already_pro) { Plan._hydrate().then(() => location.reload()); }
+        })
+        .catch(e => alert((e && e.error) || 'Could not start checkout. Please try again.'));
+}
+
+// Topbar billing affordance, set after Plan hydrates: subscribers get a
+// "Manage subscription" link, PRO_EMAILS pros get a badge, free users an Upgrade.
+function _renderBillingNav() {
+    const el = document.getElementById('billingNav');
+    if (!el) return;
+    if (Plan.canManageBilling()) {
+        el.innerHTML = `<button class="btn" style="border:1px solid transparent" onclick="openBillingPortal()">Manage subscription</button>`;
+    } else if (Plan.isPro()) {
+        el.innerHTML = proBadge();
+    } else if (Plan.billingEnabled()) {
+        el.innerHTML = `<button class="btn" style="border:1px solid transparent;color:#d29922" onclick="showUpgrade()">Upgrade to Pro</button>`;
+    } else {
+        el.innerHTML = '';
+    }
+}
+
+// Open the Stripe Customer Portal (manage card / cancel) for a subscriber.
+function openBillingPortal() {
+    fetch('/api/billing/portal', { method: 'POST' })
+        .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
+        .then(d => { if (d.url) window.location.href = d.url; })
+        .catch(e => alert((e && e.error) || 'Could not open the billing portal.'));
+}
+
+// Small confirmation after a successful upgrade.
+function showProWelcome() {
+    let el = document.getElementById('proWelcomeModal');
+    if (!el) { el = document.createElement('div'); el.id = 'proWelcomeModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);border-radius:12px;padding:28px;max-width:360px;width:90%;text-align:center">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">You're on StockScope Pro</div>
+        <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">All Pro features are unlocked — thanks for subscribing!</p>
+        <button onclick="document.getElementById('proWelcomeModal').remove()" style="padding:9px 16px;background:#238636;border:none;border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Let's go</button>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) el.remove(); };
+}
+
+// After returning from Stripe Checkout (?billing=success), the webhook that
+// flips the plan may lag a beat — poll the sync endpoint until Pro shows, then
+// refresh the gates. ?billing=cancel just cleans the URL.
+function _handleBillingReturn() {
+    const b = new URLSearchParams(location.search).get('billing');
+    if (!b) return;
+    history.replaceState({}, '', location.pathname);
+    if (b !== 'success') return;
+    let tries = 0;
+    const poll = () => {
+        fetch('/api/billing/sync', { method: 'POST' })
+            .then(r => r.json())
+            .then(d => {
+                if (d.plan === 'pro') { Plan._hydrate().then(() => { _renderBillingNav(); renderWelcome(); showProWelcome(); }); }
+                else if (++tries < 8) { setTimeout(poll, 1500); }
+                else { Plan._hydrate().then(renderWelcome); }   // webhook will catch up shortly
+            })
+            .catch(() => {});
+    };
+    poll();
+}
+
+
 // ── Universal search dropdown ────────────────────────────────
 // The search bar matches more than stock tickers: the backend /api/search
 // returns stocks, ETFs, mutual funds (FMP symbol+name search) and 13F
@@ -3255,6 +3456,9 @@ function attachSearchDropdown(inputId, ddId, onSubmit) {
         if (item.type === 'institution') {
             input.value = '';
             showInstitutionPage(item.cik, item.name);
+        } else if (item.type === 'sector') {
+            input.value = '';
+            showSectorPage(item.name);
         } else {
             input.value = item.symbol;
             quickSearch(item.symbol);
@@ -3272,6 +3476,7 @@ function attachSearchDropdown(inputId, ddId, onSubmit) {
     const render = (res) => {
         const securities = res.securities || [];
         const groups = [
+            ['Sectors',      res.sectors || []],
             ['Stocks',       securities.filter(s => s.type === 'stock')],
             ['ETFs',         securities.filter(s => s.type === 'etf')],
             ['Mutual Funds', securities.filter(s => s.type === 'fund')],
@@ -3285,16 +3490,23 @@ function attachSearchDropdown(inputId, ddId, onSubmit) {
             for (const item of list.slice(0, 6)) {
                 const idx = st.items.length;
                 st.items.push(item);
-                html += item.type === 'institution'
-                    ? `<div class="search-dd-item" data-idx="${idx}">
+                if (item.type === 'institution') {
+                    html += `<div class="search-dd-item" data-idx="${idx}">
                            <span class="search-dd-name" style="color:var(--text);font-weight:600">${escHtml(item.name)}</span>
                            <span class="search-dd-badge">13F</span>
-                       </div>`
-                    : `<div class="search-dd-item" data-idx="${idx}">
+                       </div>`;
+                } else if (item.type === 'sector') {
+                    html += `<div class="search-dd-item" data-idx="${idx}">
+                           <span class="search-dd-name" style="color:var(--text);font-weight:600">${escHtml(item.name)}</span>
+                           <span class="search-dd-badge">Sector</span>
+                       </div>`;
+                } else {
+                    html += `<div class="search-dd-item" data-idx="${idx}">
                            <span class="search-dd-sym">${escHtml(item.symbol)}</span>
                            <span class="search-dd-name">${escHtml(item.name)}</span>
                            ${item.exchange ? `<span class="search-dd-badge">${escHtml(item.exchange)}</span>` : ''}
                        </div>`;
+                }
             }
         }
         if (!st.items.length) { close(); return; }
@@ -3320,7 +3532,7 @@ function attachSearchDropdown(inputId, ddId, onSubmit) {
                 if (input.value.trim() !== q) return;            // stale response
                 render(res || {});
             } catch (e) { /* aborted or transient search failure — stay quiet */ }
-        }, 140);
+        }, 250);
     });
 
     input.addEventListener('keydown', (e) => {
@@ -3355,6 +3567,34 @@ function saveRecentTicker(ticker) {
     const list = [ticker, ...getRecentTickers().filter(t => t !== ticker)].slice(0, 8);
     Store.saveRecentTickers(list);
 }
+// Institutions are keyed by CIK (not a ticker), so they ride in the same
+// recent list as objects: {type:'inst', cik, name}. Plain-string entries are
+// tickers; object entries are institutions. Dedup institutions by CIK.
+function saveRecentInstitution(cik, name) {
+    if (cik == null) return;
+    const entry = { type: 'inst', cik: String(cik), name: name || `CIK ${cik}` };
+    const list = [entry, ...getRecentTickers().filter(
+        t => !(t && typeof t === 'object' && t.type === 'inst' && String(t.cik) === entry.cik)
+    )].slice(0, 8);
+    Store.saveRecentTickers(list);
+}
+// Open an institution from a Recently Searched tag (looks the name back up by
+// CIK, so the tag's onclick only has to carry the safe numeric CIK).
+function quickInstitution(cik) {
+    const entry = getRecentTickers().find(
+        t => t && typeof t === 'object' && t.type === 'inst' && String(t.cik) === String(cik));
+    showInstitutionPage(String(cik), entry ? entry.name : '');
+}
+// Sectors ride in the same recent list as {type:'sector', name} objects, deduped
+// by the canonical sector name.
+function saveRecentSector(name) {
+    if (!name) return;
+    const entry = { type: 'sector', name: String(name) };
+    const list = [entry, ...getRecentTickers().filter(
+        t => !(t && typeof t === 'object' && t.type === 'sector' && t.name === entry.name)
+    )].slice(0, 8);
+    Store.saveRecentTickers(list);
+}
 
 function renderWelcome() {
     const recent = getRecentTickers();
@@ -3376,7 +3616,13 @@ function renderWelcome() {
             ${recent.length ? `
                 <div class="recent-label">Recently Searched</div>
                 <div class="hint-row" style="margin-top:0;margin-bottom:8px">
-                    ${recent.map(t => `<div class="hint-tag" onclick="quickSearch('${t}')">${t}</div>`).join('')}
+                    ${recent.map(t => {
+                        if (t && typeof t === 'object' && t.type === 'inst')
+                            return `<div class="hint-tag" onclick="quickInstitution('${t.cik}')" title="${escHtml(t.name)}">${escHtml(t.name)}</div>`;
+                        if (t && typeof t === 'object' && t.type === 'sector')
+                            return `<div class="hint-tag" onclick="showSectorPage('${t.name}')" title="${escHtml(t.name)} sector">${escHtml(t.name)}</div>`;
+                        return `<div class="hint-tag" onclick="quickSearch('${t}')">${t}</div>`;
+                    }).join('')}
                 </div>` : ''}
         </div>
         <div class="dash-idx-strip" id="dashIdx">${skelTiles(6)}</div>
@@ -3439,9 +3685,13 @@ function loadDashboard() {
     fi('/api/market/calendar')
         .then(d => { _dash.calendar = d; renderDashCalendar(d); })
         .catch(() => renderDashCalendar(null));
-    fi('/api/market/summary')
-        .then(d => { _dash.summary = d; renderDashSummary(d); })
-        .catch(() => renderDashSummary(null));
+    if (Plan.isPro()) {
+        fi('/api/market/summary')
+            .then(d => { _dash.summary = d; renderDashSummary(d); })
+            .catch(() => renderDashSummary(null));
+    } else {
+        renderDashSummary(null);   // free: renderDashSummary shows the Pro nudge
+    }
 }
 
 // All renderers no-op when their container is gone (the user searched away
@@ -3497,7 +3747,8 @@ function renderDashOverview(d) {
                     const wid  = Math.abs(pct) / maxAbs * 50;
                     const side = pct >= 0 ? `left:50%;width:${wid}%` : `right:50%;width:${wid}%`;
                     const col  = pct >= 0 ? 'var(--green)' : 'var(--red)';
-                    return `<div class="sec-row">
+                    return `<div class="sec-row clickable" role="button" tabindex="0"
+                         onclick="showSectorPage('${s.sector}')" title="View ${escHtml(s.sector)} sector">
                         <div class="sec-label">${escHtml(s.sector)}</div>
                         <div class="sec-bar-wrap"><div class="sec-bar" style="${side};background:${col}"></div></div>
                         <div class="sec-val ${_dashChgCls(pct)}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</div>
@@ -3549,6 +3800,13 @@ function switchMoverTab(tab) {
 function renderDashSummary(d) {
     const card = _dashEl('dashSummary');
     if (!card) return;
+    if (!Plan.isPro()) {
+        // Free plan: the AI brief is Pro-only — show an upgrade nudge in place.
+        card.style.display = '';
+        card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${proBadge()}</div>`
+            + proLock('The daily AI market brief is a Pro feature.');
+        return;
+    }
     if (!d || !d.summary) {
         // No ANTHROPIC_KEY (503) or a transient Claude failure — the dashboard
         // reads fine without the brief, so drop the card instead of erroring.
@@ -3620,19 +3878,33 @@ function renderDashCalendar(d) {
 
     // Earnings — grouped by day, most-valuable reporters as clickable chips.
     if (earnCard) {
+        // Symbols held as an active trade in ANY folder — these chips get
+        // emphasized so the user spots an upcoming report on a position.
+        const held = new Set(Store.getActiveTrades().map(t => (t.ticker || '').toUpperCase()));
         const byDay = {};
         for (const e of (d || {}).earnings || []) {
             (byDay[e.date] = byDay[e.date] || []).push(e);
         }
         const days = Object.keys(byDay).sort();
-        earnCard.innerHTML = `<div class="card-title">Earnings This Week</div>`
+        earnCard.innerHTML = `<div class="card-title">Earnings This Week</div>
+            <div class="earn-search">
+                <input id="earnSearchInput" type="text" placeholder="Check any ticker's next earnings…" maxlength="12"
+                    autocomplete="off" spellcheck="false"
+                    oninput="this.value=this.value.toUpperCase()"
+                    onkeydown="if(event.key==='Enter')searchEarningsDate()">
+                <button class="btn" onclick="searchEarningsDate()">Check</button>
+            </div>
+            <div id="earnSearchResult"></div>`
             + (days.length ? days.map(day => `
                 <div class="cal-day">${_dashDayLabel(day)}</div>
-                <div class="earn-chips">${byDay[day].map(e => `
-                    <div class="earn-chip" onclick="quickSearch('${escHtml(e.symbol)}')"
-                         title="${escHtml(e.name)}${e.epsEstimated != null ? ` — est. EPS $${Number(e.epsEstimated).toFixed(2)}` : ''}">
+                <div class="earn-chips">${byDay[day].map(e => {
+                    const isHeld = held.has((e.symbol || '').toUpperCase());
+                    return `
+                    <div class="earn-chip${isHeld ? ' held' : ''}" onclick="quickSearch('${escHtml(e.symbol)}')"
+                         title="${escHtml(e.name)}${isHeld ? ' — you have an active trade' : ''}${e.epsEstimated != null ? ` — est. EPS $${Number(e.epsEstimated).toFixed(2)}` : ''}">
                         <b>${escHtml(e.symbol)}</b><span>${fmtUsdRaw(e.marketCap)}</span>
-                    </div>`).join('')}</div>`).join('')
+                    </div>`;
+                }).join('')}</div>`).join('')
             : `<div class="dash-note">${d ? 'No notable earnings scheduled this week.' : 'Unavailable.'}</div>`);
     }
 
@@ -3668,6 +3940,37 @@ function renderDashCalendar(d) {
     }
 }
 
+// "Earnings This Week" ticker lookup: fetch ONE stock's next scheduled earnings
+// date and show it in a small box. Independent of the weekly calendar above —
+// it works for any ticker, not just this week's reporters.
+async function searchEarningsDate() {
+    const input = document.getElementById('earnSearchInput');
+    const box   = document.getElementById('earnSearchResult');
+    if (!input || !box) return;
+    const t = input.value.trim().toUpperCase();
+    if (!t) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="earn-result">Checking <b>${escHtml(t)}</b>…</div>`;
+    try {
+        const r = await fi(`/api/next-earnings/${encodeURIComponent(t)}`);
+        if (input.value.trim().toUpperCase() !== t) return;   // user typed on; ignore stale
+        if (!r || !r.date) {
+            box.innerHTML = `<div class="earn-result none">No upcoming earnings date found for <b>${escHtml(t)}</b>.</div>`;
+            return;
+        }
+        const dt    = new Date(r.date + 'T00:00:00');
+        const label = dt.toLocaleDateString('en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+        const today = new Date(new Date().toLocaleDateString('en-CA') + 'T00:00:00');
+        const days  = Math.round((dt - today) / 86400000);
+        const when  = days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `in ${days} days`;
+        const eps   = r.epsEstimated != null ? ` · est. EPS $${Number(r.epsEstimated).toFixed(2)}` : '';
+        box.innerHTML = `<div class="earn-result clickable" onclick="quickSearch('${escHtml(t)}')" title="Open ${escHtml(t)}">
+            <b>${escHtml(t)}</b> next reports <span class="earn-result-date">${label}</span>
+            <span class="earn-result-when">— ${when}${eps}</span></div>`;
+    } catch (e) {
+        box.innerHTML = `<div class="earn-result none">Couldn't fetch earnings for <b>${escHtml(t)}</b>. Try again.</div>`;
+    }
+}
+
 function welcomeSearch() {
     const val = document.getElementById('welcomeInput')?.value.trim().toUpperCase();
     if (!val) return;
@@ -3691,7 +3994,7 @@ if (window.location.protocol === 'file:') {
     // during hydrate is caught by the fetch guard above and redirects to login.
     document.getElementById('main').innerHTML =
         '<div class="welcome"><p style="margin-top:40px;color:var(--text-dim)">Loading your workspace…</p></div>';
-    Store._hydrate().then(renderWelcome);
+    Promise.all([Store._hydrate(), Plan._hydrate()]).then(() => { _renderBillingNav(); renderWelcome(); _handleBillingReturn(); });
 }
 
 attachSearchDropdown('tickerInput', 'searchDDtop', searchStock);
@@ -3704,6 +4007,23 @@ function quickSearch(t) {
 function goHome() {
     document.getElementById('tickerInput').value = '';
     renderWelcome();
+}
+
+// ── Scroll-position memory ───────────────────────────────────
+// Lets "back" navigation land the user exactly where they were instead of
+// snapping to the top. Save the scroll offset under a key before opening a
+// sub-page (a "View All" list, a holder detail, …); restore it when returning.
+// `el` is the scroll container — pass an overlay's inner scroller (e.g.
+// #iaScrollOuter); omit it for the main research / fund / institution pages,
+// which scroll on the window itself.
+const _scrollMem = {};
+function rememberScroll(key, el) {
+    _scrollMem[key] = el ? el.scrollTop : (window.scrollY || window.pageYOffset || 0);
+}
+function restoreScroll(key, el) {
+    const y = _scrollMem[key] || 0;
+    if (el) el.scrollTop = y;
+    else window.scrollTo(0, y);
 }
 
 // ── Track Trades ─────────────────────────────────────────────
@@ -3805,6 +4125,23 @@ function _getFolders() {
 
 function _saveFolders(f) { Store.saveFolders(f); }
 
+// Total trades (active + closed) in a strategy folder — used by the free-plan
+// trade cap (#8). Front-end-enforced only (the Store API is a dumb KV).
+function _tradeCountForFolder(folderId) {
+    const fid = folderId || _getCurrentFolderId();
+    const inF = t => (t.folderId || DEFAULT_FOLDER_ID) === fid;
+    return Store.getActiveTrades().filter(inF).length
+         + Store.getClosedTrades().filter(inF).length;
+}
+function _canAddTradeOrNudge(folderId) {
+    if (Plan.isPro()) return true;
+    if (_tradeCountForFolder(folderId) >= Plan.MAX_TRADES) {
+        showUpgrade(`The free plan allows up to ${Plan.MAX_TRADES} trades per strategy. Upgrade to Pro for unlimited trades.`);
+        return false;
+    }
+    return true;
+}
+
 function _getCurrentFolderId() {
     const folders = _getFolders();
     const stored  = Store.getCurrentFolderId();
@@ -3816,6 +4153,10 @@ function _setCurrentFolderId(id) {
 }
 
 function createFolder() {
+    if (!Plan.isPro() && _getFolders().length >= Plan.MAX_STRATEGIES) {
+        showUpgrade('The free plan includes one trading strategy. Upgrade to Pro for unlimited strategies.');
+        return;
+    }
     const name = prompt('Folder name:');
     if (!name || !name.trim()) return;
     const folders = _getFolders();
@@ -3918,6 +4259,11 @@ function confirmFolderPicker(folderId) {
         document.getElementById('folderPickerModal').classList.remove('active');
         return;
     }
+    // Free-plan trade cap (#8).
+    if (!_canAddTradeOrNudge(folderId)) {
+        document.getElementById('folderPickerModal').classList.remove('active');
+        return;
+    }
     _pendingTrade.folderId = folderId;
     const trades = Store.getActiveTrades();
     trades.unshift(_pendingTrade);
@@ -3941,6 +4287,10 @@ function confirmFolderPicker(folderId) {
 }
 
 function createFolderFromPicker() {
+    if (!Plan.isPro() && _getFolders().length >= Plan.MAX_STRATEGIES) {
+        showUpgrade('The free plan includes one trading strategy. Upgrade to Pro for unlimited strategies.');
+        return;
+    }
     const name = prompt('Folder name:');
     if (!name || !name.trim()) return;
     const folders = _getFolders();
@@ -4143,6 +4493,9 @@ function confirmQuickAddTrade() {
         notes,
         folderId,
     };
+
+    // ── Free-plan trade cap (#8) ──────────────────────────────
+    if (!_canAddTradeOrNudge(folderId)) return;
 
     // ── Persist to the right list ─────────────────────────────
     if (isClosed) {
@@ -4532,7 +4885,7 @@ function _renderAISuggestionsHome() {
             <div class="ai-section-title">
                 <span>Find Setups (Tier 2)</span>
                 <div style="display:flex;gap:8px">
-                    <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="autoScanMarket()" title="Find majority patterns in your watchlist, then screen the US market for similar setups and triage matches">Auto-Scan Market</button>
+                    <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="autoScanMarket()" title="Find majority patterns in your watchlist, then screen the US market for similar setups and triage matches">Auto-Scan Market${Plan.isPro() ? '' : proBadge()}</button>
                     <button class="btn-ghost" ${saved ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'} onclick="findSetupsForCurrentStrategy()" title="Triage your manually-entered watchlist">Analyze List</button>
                 </div>
             </div>
@@ -4634,6 +4987,10 @@ function addTickerFromInput() {
         input.value = '';
         return;
     }
+    if (!Plan.isPro() && _aiWatchlist.length >= Plan.MAX_WATCHLIST) {
+        showUpgrade(`The free plan allows up to ${Plan.MAX_WATCHLIST} watchlist tickers. Upgrade to Pro for more.`);
+        return;
+    }
     if (_aiWatchlist.length >= 80) {
         _showTickerError('Watchlist limit reached (80 tickers).');
         return;
@@ -4686,9 +5043,15 @@ async function generateStrategyDescription() {
         });
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            if (resp.status === 402) {
+                showUpgrade(err.error);
+                body.innerHTML = `<div class="ai-status">${proLock(err.error)}</div>`;
+                return;
+            }
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const data = await resp.json();
+        Plan.noteUse('strategy_describe');
         Store.saveStrategy(_aiCurrentFolderId, data.description);
         _renderAISuggestionsHome();
     } catch (e) {
@@ -4716,6 +5079,7 @@ function saveStrategyDescriptionFromEditor() {
 //
 // The watchlist is now REQUIRED. Empty watchlist → inline error, no request.
 async function autoScanMarket() {
+    if (!Plan.isPro()) { showUpgrade('Auto-Scan Market is a Pro feature.'); return; }
     const description = Store.getStrategy(_aiCurrentFolderId);
     if (!description) return;
 
@@ -4783,9 +5147,15 @@ async function findSetupsForCurrentStrategy() {
         });
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            if (resp.status === 402) {
+                showUpgrade(err.error);
+                container.innerHTML = proLock(err.error);
+                return;
+            }
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const data = await resp.json();
+        Plan.noteUse('find_setups');
         // Persist for the rest of the day so closing/reopening AI Suggestions
         // doesn't wipe the results. A fresh scan or a new calendar day clears them.
         _saveSetups(_aiCurrentFolderId, data);
@@ -5098,10 +5468,16 @@ async function analyzeCurrentFolder(folderId) {
         });
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            if (resp.status === 402) {
+                showUpgrade(err.error);
+                document.getElementById('anBody').innerHTML = `<div class="an-status">${proLock(err.error)}</div>`;
+                return;
+            }
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const metrics = await resp.json();
         if (controller.signal.aborted) return;   // user navigated away mid-flight
+        Plan.noteUse('analyze');
         renderAnalysis(metrics);
     } catch (e) {
         if (e.name === 'AbortError') return;     // user cancelled — silent
@@ -6999,12 +7375,44 @@ function skeletonBody() {
         ${skelCard(2)}`;
 }
 
+// The 11 canonical GICS sectors + common shorthands, mirroring fmp.py's
+// FMP_SECTORS / _SECTOR_ALIASES so a sector name TYPED into the search bar
+// (rather than picked from the dropdown) still routes to the sector page.
+const _SECTORS = ['Technology', 'Healthcare', 'Financial Services', 'Consumer Cyclical',
+    'Consumer Defensive', 'Industrials', 'Energy', 'Utilities', 'Real Estate',
+    'Communication Services', 'Basic Materials'];
+const _SECTOR_ALIASES = {
+    'tech': 'Technology', 'health': 'Healthcare', 'healthcare': 'Healthcare',
+    'biotech': 'Healthcare', 'pharma': 'Healthcare', 'financial': 'Financial Services',
+    'financials': 'Financial Services', 'finance': 'Financial Services',
+    'banks': 'Financial Services', 'discretionary': 'Consumer Cyclical',
+    'staples': 'Consumer Defensive', 'industrial': 'Industrials', 'oil': 'Energy',
+    'energy': 'Energy', 'utility': 'Utilities', 'reit': 'Real Estate',
+    'reits': 'Real Estate', 'telecom': 'Communication Services',
+    'media': 'Communication Services', 'materials': 'Basic Materials',
+};
+// Only an EXACT sector name or a known alias triggers the typed-Enter jump to
+// the sector page — deliberately NOT a prefix match, so short tickers that
+// happen to prefix a sector (TE, RE, EN, IN…) still resolve to the stock. The
+// dropdown's "Sectors" group (backend substring match) covers partial typing.
+function _canonicalSector(text) {
+    const s = (text || '').trim().toLowerCase();
+    if (s.length < 2) return null;
+    const exact = _SECTORS.find(sec => sec.toLowerCase() === s);
+    if (exact) return exact;
+    return _SECTOR_ALIASES[s] || null;
+}
+
 async function searchStock() {
     const input = document.getElementById('tickerInput');
     const ticker = input.value.trim().toUpperCase();
     if (!ticker) return;
     input.value = ticker;
     hideSearchDropdowns();
+
+    // Sector name typed directly (e.g. "Energy", "tech") → sector page.
+    const sectorMatch = _canonicalSector(ticker);
+    if (sectorMatch) { showSectorPage(sectorMatch); return; }
 
     if (_searchController) _searchController.abort();
     _searchController = new AbortController();
@@ -7223,16 +7631,30 @@ async function loadFundPage(ticker, kind, profile, signal) {
 }
 
 function renderFundPage(ticker, kind, quote, profile, overview, candles, newsItems, fundHistory) {
+    // Keep the full payload so the holdings sub-page's ← Back can re-render this
+    // page synchronously (no refetch) and restore the user's scroll position.
+    _fundPageSnapshot = { ticker, kind, quote, profile, overview, candles, newsItems, fundHistory };
     const info      = overview.info || {};
     const sectors   = overview.sectors || [];
     const countries = (overview.countries || []).filter(c => c.weight != null);
     const holdings  = overview.topHoldings || [];
+    const allHoldings = overview.allHoldings || [];
+    // Show "View All" whenever there are genuinely more holdings than the top
+    // slice — based on the actual list, not FMP's unreliable holdingsCount field.
+    const moreHoldings = allHoldings.length > holdings.length;
+    // Never trust FMP's count below what we actually hold (and survive a stale
+    // pre-fix cache entry where holdingsCount is still the bogus small number).
+    const totalHoldings = Math.max(info.holdingsCount || 0, allHoldings.length);
 
     const isPos = (quote.d ?? 0) >= 0;
     const cc    = isPos ? 'pos' : 'neg';
     const sign  = isPos ? '+' : '';
     const kindLabel = kind === 'etf' ? 'ETF' : 'Mutual Fund';
     const name  = info.name || profile.name || ticker;
+    // Preserve the full holdings list (pro only — free payloads omit it) for the
+    // View-All sub-page (#10), mirroring the institution holdings page.
+    _fundHoldingsData = { ticker, name, kindLabel,
+        holdings: overview.allHoldings || [], holdingsCount: totalHoldings };
 
     const symCell = s => s.symbol
         ? `<a href="javascript:void(0)" onclick="quickSearch('${escHtml(s.symbol)}')"
@@ -7243,7 +7665,7 @@ function renderFundPage(ticker, kind, quote, profile, overview, candles, newsIte
         <!-- Header -->
         <div class="stock-header">
             <div class="company-left">
-                ${profile.logo ? `<img class="company-logo" src="${escHtml(profile.logo)}" alt="" onerror="this.style.display='none'" />` : ''}
+                ${profile.logo ? `<img class="company-logo" src="${safeUrl(profile.logo)}" alt="" onerror="this.style.display='none'" />` : ''}
                 <div>
                     <div class="company-name">${escHtml(name)}</div>
                     <div class="ticker-row">
@@ -7252,7 +7674,7 @@ function renderFundPage(ticker, kind, quote, profile, overview, candles, newsIte
                         ${info.assetClass ? `<span class="badge">${escHtml(info.assetClass)}</span>` : ''}
                         ${info.company ? `<span class="badge">${escHtml(info.company)}</span>` : ''}
                         ${profile.exchange ? `<span class="badge">${escHtml(profile.exchange)}</span>` : ''}
-                        ${info.website ? `<a class="key-link" href="${escHtml(info.website)}" target="_blank" rel="noopener">${escHtml(info.website.replace(/^https?:\/\//, '').replace(/\/.*$/, ''))}</a>` : ''}
+                        ${info.website ? `<a class="key-link" href="${safeUrl(info.website)}" target="_blank" rel="noopener">${escHtml(info.website.replace(/^https?:\/\//, '').replace(/\/.*$/, ''))}</a>` : ''}
                     </div>
                 </div>
             </div>
@@ -7273,7 +7695,7 @@ function renderFundPage(ticker, kind, quote, profile, overview, candles, newsIte
                 ${met('Expense Ratio', info.expenseRatio != null ? fmtN(info.expenseRatio) + '%' : '—')}
                 ${met('AUM', fmtUsdRaw(info.aum))}
                 ${met('NAV', info.nav != null ? fmtP(info.nav) : '—', info.navCurrency && info.navCurrency !== 'USD' ? escHtml(info.navCurrency) : '')}
-                ${met('Holdings', info.holdingsCount ?? '—')}
+                ${met('Holdings', totalHoldings || '—')}
                 ${met('Avg Volume', info.avgVolume ? fmtCount(info.avgVolume) : '—')}
                 ${met('Inception', info.inceptionDate ? escHtml(info.inceptionDate) : '—')}
                 ${met('Market Cap', fmtCap(profile.marketCapitalization))}
@@ -7294,7 +7716,12 @@ function renderFundPage(ticker, kind, quote, profile, overview, candles, newsIte
 
         ${holdings.length ? `
         <div class="card">
-            <div class="card-title">Top Holdings</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Top Holdings</div>
+                ${moreHoldings
+                    ? `<button class="insider-view-all-btn" onclick="showFundHoldingsPage()">View All ${totalHoldings} Holdings →</button>`
+                    : ''}
+            </div>
             <table class="ap-table">
                 <thead><tr>
                     <th>#</th><th>Symbol</th><th>Name</th>
@@ -7311,8 +7738,8 @@ function renderFundPage(ticker, kind, quote, profile, overview, candles, newsIte
                     </tr>`).join('')}
                 </tbody>
             </table>
-            ${info.holdingsCount > holdings.length
-                ? `<div style="margin-top:10px;font-size:12px;color:var(--muted)">Top ${holdings.length} of ${info.holdingsCount} holdings</div>` : ''}
+            ${moreHoldings
+                ? `<div style="margin-top:10px;font-size:12px;color:var(--muted)">Top ${holdings.length} of ${totalHoldings} holdings</div>` : ''}
         </div>` : ''}
 
         ${countries.length > 1 ? `
@@ -7375,6 +7802,7 @@ async function showInstitutionPage(cik, name) {
         const data = await fi(`/api/institution/${cik}`, signal);
         if (signal.aborted) return;
         if (!data || !data.cik) throw new Error('No 13F filings found for this institution.');
+        saveRecentInstitution(data.cik, data.name || name);
         renderInstitutionPage(data, name);
     } catch (err) {
         if (err.name === 'AbortError') return;
@@ -7471,7 +7899,7 @@ function renderInstitutionPage(d, fallbackName) {
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
                 <div class="card-title" style="margin-bottom:0">Holdings</div>
                 <a href="javascript:void(0)" onclick="showInstitutionHoldingsPage()"
-                   style="color:var(--blue);text-decoration:none;font-size:13px;font-weight:600">View All →</a>
+                         style="color:var(--blue);text-decoration:none;font-size:13px;font-weight:600">View All →</a>
             </div>
             <table class="ap-table">
                 <thead><tr>
@@ -7497,6 +7925,325 @@ function renderInstitutionPage(d, fallbackName) {
             <div class="card-title">Holdings</div>
             <p style="color:var(--muted);font-size:13px">No portfolio holdings available for the latest quarter.</p>
         </div>`}
+    `;
+
+    _chartTicker = null;   // stock-only sub-pages must not act on a stale ticker
+}
+
+// ── Sector page ──────────────────────────────────────────────
+// Reached from the universal search bar's "Sectors" group (or by typing a
+// sector name + Enter). Market-wide data, keyed by the canonical GICS sector
+// name (not a ticker). Like the fund/institution pages it sets _chartTicker
+// = null so the stock-only sub-pages can't act on a stale ticker.
+async function showSectorPage(name) {
+    hideSearchDropdowns();
+    if (_searchController) _searchController.abort();
+    _searchController = new AbortController();
+    const { signal } = _searchController;
+
+    const tickerInput = document.getElementById('tickerInput');
+    if (tickerInput) tickerInput.value = '';
+    document.getElementById('main').innerHTML = skeletonPage();
+    try {
+        const data = await fi(`/api/sector?name=${encodeURIComponent(name)}`, signal);
+        if (signal.aborted) return;
+        if (!data || !data.sector) throw new Error('No data available for this sector right now.');
+        saveRecentSector(data.sector);
+        renderSectorPage(data);
+    } catch (err) {
+        if (err.name === 'AbortError') return;
+        console.error(err);
+        document.getElementById('main').innerHTML = `
+            <div class="error-box">
+                <strong>Could not load the ${escHtml(name)} sector</strong>
+                <span>${escHtml(err.message)}</span>
+            </div>`;
+    }
+}
+
+// Signed horizontal bars comparing every sector's move today; the current
+// sector is highlighted, the others are clickable to jump across sectors.
+function _sectorPerfBars(sectors, current) {
+    const valid = (sectors || []).filter(s => s.changePct != null);
+    if (!valid.length) return '';
+    const maxAbs = Math.max(...valid.map(s => Math.abs(s.changePct)), 0.0001);
+    return [...valid].sort((a, b) => b.changePct - a.changePct).map(s => {
+        const w = Math.min(50, Math.abs(s.changePct) / maxAbs * 50);
+        const pos = s.changePct >= 0;
+        const col = pos ? 'var(--green)' : 'var(--red)';
+        const cur = s.sector === current;
+        const bg = cur ? 'var(--surface2)' : 'transparent';
+        return `<div onclick="showSectorPage('${s.sector}')"
+             style="display:flex;align-items:center;gap:10px;padding:5px 8px;border-radius:6px;cursor:pointer;background:${bg}"
+             onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background='${bg}'">
+            <div style="width:150px;min-width:150px;font-size:12px;font-weight:${cur ? '700' : '500'};color:${cur ? 'var(--text)' : 'var(--text-dim)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(s.sector)}</div>
+            <div style="flex:1;position:relative;height:16px">
+                <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--border)"></div>
+                <div style="position:absolute;top:3px;height:10px;border-radius:2px;background:${col};${pos ? `left:50%;width:${w}%` : `right:50%;width:${w}%`}"></div>
+            </div>
+            <div style="width:62px;min-width:62px;text-align:right;font-size:12px;font-weight:600;color:${col}">${(pos ? '+' : '') + fmtN(s.changePct)}%</div>
+        </div>`;
+    }).join('');
+}
+
+// The full 5-year sector ETF price series (set by renderSectorPage) + the
+// currently-selected range. The series is fetched once and sliced client-side
+// so range toggles are instant (no refetch). _secRange persists across sectors.
+let _sectorHist = [];
+let _secRange = '1Y';
+const _SECTOR_RANGE_DAYS = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, '5Y': null };
+
+// Slice the stored price series to `range` and rebase it to a cumulative %
+// return from the first point IN THAT RANGE (so a 1M view reads 0% → today's
+// 1-month move, not the move since 5 years ago). Returns [{date, val}].
+function _sectorSliceRebased(range) {
+    const all = (_sectorHist || []).filter(p => p && p.price != null && p.date);
+    if (all.length < 2) return [];
+    const days = _SECTOR_RANGE_DAYS[range];
+    let slice = all;
+    if (days) {
+        const cutoff = new Date(all[all.length - 1].date);
+        cutoff.setDate(cutoff.getDate() - days);
+        slice = all.filter(p => new Date(p.date) >= cutoff);
+        if (slice.length < 2) slice = all.slice(-2);
+    }
+    const base = slice[0].price;
+    return slice.map(p => ({ date: p.date, val: (p.price / base - 1) * 100, price: p.price }));
+}
+
+// Render the trend chart for the given range into HTML (slice + rebase + draw).
+function _sectorTrendHTML(range) {
+    const pts = _sectorSliceRebased(range);
+    if (pts.length < 2)
+        return '<div style="color:var(--muted);font-size:13px;padding:12px 0">Not enough data for this range.</div>';
+    return _sectorHistChart(pts);
+}
+
+// Swap the chart to a new range (button click) without refetching.
+function setSectorRange(range) {
+    _secRange = range;
+    const c = document.getElementById('secTrendChart');
+    if (c) c.innerHTML = _sectorTrendHTML(range);
+    document.querySelectorAll('#secRangeBtns .dash-tab').forEach(b =>
+        b.classList.toggle('active', b.dataset.range === range));
+}
+
+// Cumulative-return line for an already-rebased point list ([{date, val}], val
+// = % return from the range start), colored by the net sign. Y-axis labels are
+// HTML overlays.
+function _sectorHistChart(pts) {
+    if (!pts || pts.length < 2) return '';
+    const W = 600, H = 150;
+    const vals = pts.map(p => p.val);
+    const mn = Math.min(0, ...vals), mx = Math.max(0, ...vals);
+    const range = (mx - mn) || 1;
+    const cx = i => (i / (pts.length - 1)) * W;
+    const cy = v => H - ((v - mn) / range) * (H - 16) - 8;
+    const coords = pts.map((p, i) => `${cx(i).toFixed(1)},${cy(p.val).toFixed(1)}`).join(' ');
+    const zeroY = cy(0).toFixed(1);
+    const last = pts[pts.length - 1].val;
+    const col = last >= 0 ? 'var(--green)' : 'var(--red)';
+    const tickVals = [mx, mn].concat(mx > 0 && mn < 0 ? [0] : []);
+    const yLabels = tickVals.map(v => `<span style="position:absolute;right:8px;top:${cy(v).toFixed(0)}px;transform:translateY(-50%);font-size:10px;color:var(--muted);white-space:nowrap;line-height:1">${(v >= 0 ? '+' : '') + fmtN(v)}%</span>`).join('');
+    // Compact per-point data for hover: [date, return%, viewBoxX, viewBoxY, price]
+    const hoverData = JSON.stringify(pts.map((p, i) => [p.date, +p.val.toFixed(2), +cx(i).toFixed(2), +cy(p.val).toFixed(2), p.price]));
+    return `
+        <div style="display:flex;align-items:stretch">
+            <div style="width:58px;min-width:58px;position:relative;height:${H}px;flex-shrink:0;overflow:visible">
+                ${yLabels}
+                <div style="position:absolute;right:0;top:0;height:${H}px;width:1px;background:var(--border)"></div>
+            </div>
+            <div style="flex:1;position:relative">
+                <svg id="sec-svg" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+                     style="display:block;cursor:crosshair" data-pts='${hoverData}'
+                     onmousemove="_secHover(this,event)" onmouseleave="_secLeave()">
+                    <defs><linearGradient id="secg" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="${col}" stop-opacity="0.24"/>
+                        <stop offset="100%" stop-color="${col}" stop-opacity="0"/>
+                    </linearGradient></defs>
+                    <line x1="0" y1="${zeroY}" x2="${W}" y2="${zeroY}" stroke="var(--border)" stroke-width="1" stroke-dasharray="3,4" vector-effect="non-scaling-stroke"/>
+                    <polygon points="0,${zeroY} ${coords} ${W},${zeroY}" fill="url(#secg)"/>
+                    <polyline points="${coords}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                    <line id="sec-cursor" x1="0" y1="0" x2="0" y2="${H}" stroke="var(--muted)" stroke-width="1"
+                          stroke-dasharray="3,3" vector-effect="non-scaling-stroke" style="display:none"/>
+                    <circle id="sec-dot" cx="0" cy="0" r="4" fill="${col}" stroke="var(--bg)" stroke-width="2"
+                            vector-effect="non-scaling-stroke" style="display:none"/>
+                </svg>
+                <div id="sec-tip" style="position:absolute;top:0;left:0;pointer-events:none;display:none;
+                     background:var(--surface);border:1px solid var(--border);border-radius:6px;
+                     padding:5px 10px;font-size:12px;white-space:nowrap;
+                     box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:10"></div>
+            </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--muted);padding-left:60px">
+            <span>${escHtml(pts[0].date || '')}</span>
+            <span>Cumulative move over ${pts.length} sessions: <span style="color:${col};font-weight:600">${(last >= 0 ? '+' : '') + fmtN(last)}%</span></span>
+            <span>${escHtml(pts[pts.length - 1].date || '')}</span>
+        </div>`;
+}
+
+// Hover crosshair + tooltip for the sector trend chart (mirrors _aumHover). The
+// tooltip shows the date, the ETF price, and the cumulative % return at the
+// nearest data point. H=150 here (the sector chart is one row taller than AUM).
+function _secHover(svg, e) {
+    let pts;
+    try { pts = JSON.parse(svg.dataset.pts || '[]'); } catch { return; }
+    if (!pts.length) return;
+    const W = 600, H = 150;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const vbX = (e.clientX - rect.left) * (W / rect.width);
+
+    let closest = 0, minDist = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(p[2] - vbX); if (d < minDist) { minDist = d; closest = i; } });
+    const [date, ret, pX, pY, price] = pts[closest];
+
+    const cursor = document.getElementById('sec-cursor');
+    if (cursor) { cursor.setAttribute('x1', pX); cursor.setAttribute('x2', pX); cursor.style.display = ''; }
+    const dot = document.getElementById('sec-dot');
+    if (dot) { dot.setAttribute('cx', pX); dot.setAttribute('cy', pY); dot.style.display = ''; }
+
+    const tip = document.getElementById('sec-tip');
+    if (!tip) return;
+    const retCol = ret >= 0 ? 'var(--green)' : 'var(--red)';
+    tip.innerHTML = `<span style="color:var(--muted);margin-right:8px">${escHtml(date)}</span>`
+        + `<strong style="color:var(--text)">$${fmtN(price)}</strong>`
+        + `<span style="color:${retCol};margin-left:8px;font-weight:600">${(ret >= 0 ? '+' : '') + fmtN(ret)}%</span>`;
+    tip.style.display = 'block';
+    const tipW = tip.offsetWidth || 150;
+    const dotPxX = pX / W * rect.width;
+    let left = dotPxX + 14;
+    if (left + tipW > rect.width - 4) left = dotPxX - tipW - 14;
+    tip.style.left = Math.max(0, left).toFixed(0) + 'px';
+    tip.style.top = Math.max(4, pY - 32).toFixed(0) + 'px';
+}
+
+function _secLeave() {
+    ['sec-cursor', 'sec-dot', 'sec-tip'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+}
+
+// Company-count bars per industry, scaled to the largest industry.
+function _sectorIndustryBars(rows) {
+    const valid = (rows || []).filter(r => r.industry && r.count);
+    if (!valid.length) return '';
+    const max = Math.max(...valid.map(r => r.count), 1);
+    return valid.map(r => `
+        <div style="display:flex;align-items:center;gap:10px;padding:3px 0">
+            <div style="width:210px;min-width:210px;font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escHtml(r.industry)}">${escHtml(r.industry)}</div>
+            <div style="flex:1;height:14px;background:var(--surface2);border-radius:3px;overflow:hidden"><div style="height:100%;width:${(r.count / max * 100).toFixed(1)}%;background:var(--blue);border-radius:3px"></div></div>
+            <div style="width:36px;text-align:right;font-size:12px;color:var(--muted)">${r.count}</div>
+        </div>`).join('');
+}
+
+function renderSectorPage(d) {
+    const c = d.constituents || {};
+    _sectorHist = d.history || [];   // full 5Y price series; the chart slices it per range
+    const signed = v => v == null ? '—' : (v >= 0 ? '+' : '') + fmtN(v) + '%';
+    const pn = v => (v ?? 0) >= 0 ? 'pos' : 'neg';
+    const rankTxt = (r, t) => (r && t) ? `#${r} of ${t} sectors` : '';
+
+    const moverRow = m => `<div onclick="quickSearch('${escHtml(m.symbol)}')"
+         style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer"
+         onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background='transparent'">
+        <div style="overflow:hidden"><span style="font-weight:700;color:var(--blue)">${escHtml(m.symbol)}</span>
+            <span style="font-size:12px;color:var(--muted)">${escHtml((m.name || '').slice(0, 22))}</span></div>
+        <div class="${pn(m.changePct)}" style="font-weight:600;white-space:nowrap">${signed(m.changePct)}</div>
+    </div>`;
+
+    const largest = c.largest || [];
+    const largestRows = largest.map((h, i) => `<tr>
+        <td style="color:var(--muted)">${i + 1}</td>
+        <td style="white-space:nowrap"><a href="javascript:void(0)" onclick="quickSearch('${escHtml(h.symbol)}')" style="color:var(--blue);text-decoration:none;font-weight:700">${escHtml(h.symbol)}</a></td>
+        <td>${escHtml(h.name || '')}</td>
+        <td style="color:var(--text-dim)">${escHtml(h.industry || '')}</td>
+        <td class="ap-num">${fmtUsdRaw(h.marketCap)}</td>
+        <td class="ap-num">${h.price != null ? '$' + fmtN(h.price) : '—'}</td>
+        <td class="ap-num ${pn(h.changePct)}">${signed(h.changePct)}</td>
+    </tr>`).join('');
+
+    document.getElementById('main').innerHTML = `
+        <div class="stock-header">
+            <div class="company-left">
+                <div>
+                    <div class="company-name">${escHtml(d.sector)}</div>
+                    <div class="ticker-row">
+                        <span class="badge" style="color:var(--blue);border-color:var(--blue)">Sector</span>
+                        ${d.asOf ? `<span class="badge">As of ${escHtml(d.asOf)}</span>` : ''}
+                        ${c.count ? `<span class="badge">${c.count} companies</span>` : ''}
+                    </div>
+                </div>
+            </div>
+            <div class="price-right">
+                <div class="price-block">
+                    <div class="current-price ${pn(d.changePct)}">${signed(d.changePct)}</div>
+                    <div class="price-note">Average move today${d.perfRank ? ' · ' + rankTxt(d.perfRank, d.perfTotal) : ''}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Overview</div>
+            <div class="grid">
+                ${met("Today's Move", signed(d.changePct), rankTxt(d.perfRank, d.perfTotal), pn(d.changePct))}
+                ${met('Trailing P/E', d.pe != null ? fmtN(d.pe) : '—', d.peRank ? rankTxt(d.peRank, d.peTotal) + ' (highest = 1)' : '')}
+                ${met('Companies', c.count || '—', '≥ $2B market cap')}
+                ${met('Industries', (d.industries || []).length || '—', 'sub-industries')}
+            </div>
+        </div>
+
+        ${(d.history || []).length > 1 ? `
+        <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+                <div class="card-title" style="margin-bottom:0">Performance Trend</div>
+                <div class="dash-tabs" id="secRangeBtns" style="margin-bottom:0">
+                    ${['1M', '3M', '6M', '1Y', '5Y'].map(r => `<button class="dash-tab${r === _secRange ? ' active' : ''}" data-range="${r}" onclick="setSectorRange('${r}')">${r}</button>`).join('')}
+                </div>
+            </div>
+            <div id="secTrendChart">${_sectorTrendHTML(_secRange)}</div>
+        </div>` : ''}
+
+        ${(d.allSectors || []).length ? `
+        <div class="card">
+            <div class="card-title">Sector vs. Market Today</div>
+            ${_sectorPerfBars(d.allSectors, d.sector)}
+        </div>` : ''}
+
+        ${(c.gainers || []).length || (c.losers || []).length ? `
+        <div class="card">
+            <div class="card-title">Top Movers Today</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+                <div>
+                    <div style="font-size:12px;font-weight:600;color:var(--green);margin-bottom:6px">Gainers</div>
+                    ${(c.gainers || []).map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
+                </div>
+                <div>
+                    <div style="font-size:12px;font-weight:600;color:var(--red);margin-bottom:6px">Losers</div>
+                    ${(c.losers || []).map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
+                </div>
+            </div>
+            <div style="margin-top:10px;font-size:11px;color:var(--muted)">Among the ${largest.length ? Math.min(c.count, 60) : 0} largest companies in the sector.</div>
+        </div>` : ''}
+
+        ${largest.length ? `
+        <div class="card">
+            <div class="card-title">Largest Companies</div>
+            <table class="ap-table">
+                <thead><tr>
+                    <th>#</th><th>Symbol</th><th>Company</th><th>Industry</th>
+                    <th class="ap-num">Market Cap</th><th class="ap-num">Price</th><th class="ap-num">Change</th>
+                </tr></thead>
+                <tbody>${largestRows}</tbody>
+            </table>
+        </div>` : ''}
+
+        ${(d.industries || []).length ? `
+        <div class="card">
+            <div class="card-title">Industry Breakdown</div>
+            ${_sectorIndustryBars(d.industries)}
+        </div>` : ''}
     `;
 
     _chartTicker = null;   // stock-only sub-pages must not act on a stale ticker
@@ -7779,6 +8526,117 @@ function _fundLeave() {
     if (tip) tip.style.display = 'none';
 }
 
+// ── Fund / ETF holdings sub-page (#10) ───────────────────────
+// Full searchable + sortable list of a fund's holdings, mirroring the
+// institution one. Data comes from _fundHoldingsData (set when the fund loaded).
+let _fundHoldingsData = null;
+let _fhSearch = '';
+let _fhSortCol = null;          // 'weight' | 'shares' | 'value' (null = backend order, weight desc)
+let _fhSortDir = 'desc';
+let _fhSortClicks = 0;
+let _fundPageSnapshot = null;   // full renderFundPage args, kept so ← Back re-renders without a refetch
+
+function showFundHoldingsPage() {
+    if (!_fundHoldingsData) return;
+    rememberScroll('fundPage');   // remember the fund page's scroll for ← Back
+    _fhSearch = '';
+    _fhSortCol = null; _fhSortDir = 'desc'; _fhSortClicks = 0;
+    _renderFundHoldingsPage();
+    window.scrollTo(0, 0);   // land at the top of the list, not the fund page's old offset
+}
+
+// ← Back from the holdings sub-page: re-render the fund page from the preserved
+// snapshot (synchronous, no refetch / no skeleton flash) and restore scroll.
+function backToFundPage() {
+    if (!_fundPageSnapshot) return;
+    const s = _fundPageSnapshot;
+    renderFundPage(s.ticker, s.kind, s.quote, s.profile, s.overview, s.candles, s.newsItems, s.fundHistory);
+    restoreScroll('fundPage');
+}
+
+function _fundHoldingsFilter(e) {
+    _fhSearch = (e.target.value || '').trim().toLowerCase();
+    _renderFundHoldingsTable();
+}
+
+// Cycle a column's sort: new column → desc; same column → reverse; third click
+// → back to the original (backend, weight-desc) order. Mirrors _clickIhSort.
+function _clickFhSort(col) {
+    if (_fhSortCol === col) {
+        _fhSortClicks++;
+        if (_fhSortClicks >= 3) { _fhSortCol = null; _fhSortDir = 'desc'; _fhSortClicks = 0; }
+        else { _fhSortDir = _fhSortDir === 'asc' ? 'desc' : 'asc'; }
+    } else {
+        _fhSortCol = col; _fhSortDir = 'desc'; _fhSortClicks = 1;
+    }
+    _renderFundHoldingsTable();
+}
+
+function _fhSortedRows() {
+    const q = _fhSearch;
+    let rows = (_fundHoldingsData.holdings || []).filter(h =>
+        !q || (h.symbol || '').toLowerCase().includes(q) || (h.name || '').toLowerCase().includes(q));
+    if (_fhSortCol) {
+        const key = _fhSortCol === 'value' ? 'marketValue' : _fhSortCol;   // weight | shares | marketValue
+        const dir = _fhSortDir === 'asc' ? 1 : -1;
+        rows = rows.slice().sort((a, b) => dir * ((a[key] || 0) - (b[key] || 0)));
+    }
+    return rows;   // null col → keep the backend order (already weight-desc)
+}
+
+function _renderFundHoldingsPage() {
+    const d = _fundHoldingsData;
+    if (!d) return;
+    _chartTicker = null;   // leaving the stock sub-pages' ticker context
+    document.getElementById('main').innerHTML = `
+        <div style="max-width:1100px;margin:0 auto;padding:0 4px">
+            <button class="insider-filter-btn" onclick="backToFundPage()" style="margin-bottom:14px">← Back to ${escHtml(d.ticker)}</button>
+            <div class="card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+                    <div class="card-title" style="margin-bottom:0">${escHtml(d.name)} — All Holdings
+                        <span class="badge">${(d.holdings || []).length} positions</span></div>
+                    <input id="fhSearch" type="text" placeholder="Filter by symbol or name…" oninput="_fundHoldingsFilter(event)"
+                        style="padding:8px 12px;background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:6px;color:var(--text,#e6edf3);font-size:13px;min-width:220px" />
+                </div>
+                <div id="fhTableWrap"></div>
+            </div>
+        </div>`;
+    _renderFundHoldingsTable();
+}
+
+function _renderFundHoldingsTable() {
+    const wrap = document.getElementById('fhTableWrap');
+    if (!wrap) return;
+    const rows = _fhSortedRows();
+    const symCell = s => s.symbol
+        ? `<a href="javascript:void(0)" onclick="quickSearch('${escHtml(s.symbol)}')" style="color:var(--blue);text-decoration:none;font-weight:700">${escHtml(s.symbol)}</a>`
+        : '<span style="color:var(--muted)">—</span>';
+    // Sortable numeric headers (↓ desc / ↑ asc), reusing the institution page's
+    // .ih-th-sort styling.
+    const arrow = col => _fhSortCol === col ? (_fhSortDir === 'asc' ? ' ↑' : ' ↓') : '';
+    const th = (col, label) =>
+        `<th class="ap-num ih-th-sort${_fhSortCol === col ? ' ih-th-active' : ''}"
+             onclick="_clickFhSort('${col}')" title="Sort by ${label}">${label}${arrow(col)}</th>`;
+    wrap.innerHTML = `<table class="ap-table">
+        <thead><tr>
+            <th>#</th><th>Symbol</th><th>Name</th>
+            ${th('weight', 'Weight')}
+            ${th('shares', 'Shares')}
+            ${th('value',  'Market Value')}
+        </tr></thead>
+        <tbody id="fhRows">${rows.length
+            ? rows.map((h, i) => `<tr>
+                <td style="color:var(--muted)">${i + 1}</td>
+                <td>${symCell(h)}</td>
+                <td>${escHtml(h.name || '')}</td>
+                <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
+                <td class="ap-num">${fmtCount(h.shares)}</td>
+                <td class="ap-num">${fmtUsdRaw(h.marketValue)}</td>
+            </tr>`).join('')
+            : `<tr><td colspan="6" style="color:var(--muted);padding:16px;text-align:center">No matching holdings.</td></tr>`}</tbody>
+    </table>`;
+}
+
 // ── Institution holdings sub-page ────────────────────────────
 // Full filterable / searchable list of all 13F positions for a manager.
 // Data comes from _instHoldingsData (set when the institution page loaded —
@@ -7787,9 +8645,18 @@ function _fundLeave() {
 
 function showInstitutionHoldingsPage() {
     if (!_instHoldingsData) return;
+    rememberScroll('instPage');   // remember the institution page's scroll for ← Back
     _ihFilter = 'all'; _ihChange = 'all'; _ihWeight = 'all';
     _ihSortCol = null; _ihSortDir = 'desc'; _ihSortClicks = 0; _ihSearch = '';
     _renderIhPage();
+    window.scrollTo(0, 0);   // land at the top of the list, not the institution page's old offset
+}
+
+// ← Back from the holdings sub-page: re-render the institution page (synchronous,
+// from the preserved payload — no refetch) and restore where the user was.
+function backToInstitutionPage() {
+    renderInstitutionPage(_instHoldingsData);
+    restoreScroll('instPage');
 }
 
 function _renderIhPage() {
@@ -7798,7 +8665,7 @@ function _renderIhPage() {
     const qTag = d.year && d.quarter ? ` · Q${d.quarter} ${d.year}` : '';
     document.getElementById('main').innerHTML = `
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap">
-            <button class="insider-filter-btn" onclick="renderInstitutionPage(_instHoldingsData)"
+            <button class="insider-filter-btn" onclick="backToInstitutionPage()"
                     style="flex-shrink:0;padding:6px 14px">← Back</button>
             <div>
                 <div class="company-name">${escHtml(name)}</div>
@@ -8132,7 +8999,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
         <!-- Header -->
         <div class="stock-header">
             <div class="company-left">
-                ${profile.logo ? `<img class="company-logo" src="${escHtml(profile.logo)}" alt="" onerror="this.style.display='none'" />` : ''}
+                ${profile.logo ? `<img class="company-logo" src="${safeUrl(profile.logo)}" alt="" onerror="this.style.display='none'" />` : ''}
                 <div>
                     <div class="company-name">${escHtml(profile.name)}</div>
                     <div class="ticker-row">
@@ -8140,7 +9007,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
                         ${profile.exchange ? `<span class="badge">${escHtml(profile.exchange)}</span>` : ''}
                         ${profile.industry ? `<span class="badge">${escHtml(profile.industry)}</span>` : ''}
                         ${profile.country ? `<span class="badge">${escHtml(profile.country)}</span>` : ''}
-                        ${profile.weburl ? `<a class="key-link" href="${escHtml(profile.weburl)}" target="_blank" rel="noopener">${escHtml(profile.weburl.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}
+                        ${profile.weburl ? `<a class="key-link" href="${safeUrl(profile.weburl)}" target="_blank" rel="noopener">${escHtml(profile.weburl.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}
                     </div>
                 </div>
             </div>
@@ -8198,7 +9065,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
         <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
                 <div class="card-title" style="margin-bottom:0">News</div>
-                <button class="btn" onclick="showChart()">News On Chart</button>
+                <button class="btn" onclick="showChart()" title="View price chart with news + earnings markers; Analyze Period runs an AI summary (Pro feature, 2 free)">News On Chart</button>
             </div>
             <div class="news-note">${newsItems.length} article${newsItems.length !== 1 ? 's' : ''} found</div>
             ${newsItems.length === 0
@@ -8544,6 +9411,10 @@ function attachVtDragListeners() {
 async function loadVtEvents(ticker) {
     const container = document.getElementById('vtEventsContainer');
     if (!container) return;
+    if (!Plan.isPro()) {   // free plan: AI-extracted events are Pro-only
+        container.innerHTML = proLock('AI-extracted upcoming events are a Pro feature.');
+        return;
+    }
     container.innerHTML = '<div class="vt-events-loading">' + skelLines(4) + '</div>';
     try {
         const data = await fi(`/api/events/${ticker}`);
@@ -9608,6 +10479,7 @@ let _fundamentalsData = null;          // last loaded payload, kept for period-t
 let _fundamentalsPeriodIncome   = 'annual';  // 'annual' | 'quarter'
 let _fundamentalsPeriodBalance  = 'annual';
 let _fundamentalsPeriodCashflow = 'annual';
+let _fundamentalsTab = 'profile';      // 'profile' | 'financials' | 'insider' — which sub-page is shown
 // Company description state — the formatted version arrives separately from
 // the bulk fundamentals payload (Claude reformat takes a few extra seconds).
 // We render a "Loading description…" placeholder until this resolves, never
@@ -9615,6 +10487,7 @@ let _fundamentalsPeriodCashflow = 'annual';
 // replaced is visually jarring.
 let _fpDescPending = false;            // true while Claude is reformatting
 let _fpDescResult  = null;             // resolved formatted (or raw fallback) text, null if absent
+let _fpDescProBlocked = false;         // free plan: AI company summary is Pro-gated (show a nudge, no text)
 // Latest earnings-call transcript — loaded separately from the bulk payload
 // (it's a two-step FMP fetch and the content can be tens of KB). We render a
 // loading placeholder until the parallel fetch resolves.
@@ -9633,6 +10506,7 @@ async function showFundamentals() {
     // instead of the FMP raw text, so the user never sees the dense paragraph.
     _fpDescPending = true;
     _fpDescResult  = null;
+    _fpDescProBlocked = false;
 
     // Reset transcript state — same loading-placeholder pattern as the
     // description, since the transcript also arrives after the bulk payload.
@@ -9654,6 +10528,7 @@ async function showFundamentals() {
         _fundamentalsPeriodIncome   = 'annual';
         _fundamentalsPeriodBalance  = 'annual';
         _fundamentalsPeriodCashflow = 'annual';
+        _fundamentalsTab = 'profile';   // always open on the Profile sub-page
         renderFundamentals();
         // Only on INITIAL open — period toggles inside renderFundamentals
         // preserve scroll position so the user stays where they're reading.
@@ -9673,6 +10548,7 @@ async function showFundamentals() {
 
     _fpDescPending = false;
     _fpDescResult  = descData?.description || null;
+    _fpDescProBlocked = !!(descData && descData.pro_required);
 
     // Swap the loading placeholder for the resolved description — targeted
     // DOM update so the user doesn't get bounced to the top of the page.
@@ -9680,7 +10556,10 @@ async function showFundamentals() {
     // transcript swap below.
     const block = document.querySelector('#fpBody .fp-desc');
     if (block) {
-        if (_fpDescResult) {
+        if (_fpDescProBlocked) {                 // free plan: AI summary blocked
+            block.classList.remove('fp-desc-loading');
+            block.innerHTML = proLock('The AI company summary is a Pro feature.');
+        } else if (_fpDescResult) {
             block.classList.remove('fp-desc-loading');
             block.innerHTML = _fpRenderDescription(_fpDescResult);
         } else {
@@ -9735,7 +10614,9 @@ function _fpTranscriptInner() {
     const points = Array.isArray(t.summary_points) ? t.summary_points : [];
     const summaryHtml = points.length
         ? `<ul class="fp-transcript-summary-list">${points.map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
-        : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`;
+        : (!Plan.isPro()
+            ? `<div style="margin:0 0 16px">${proLock('AI transcript summaries are a Pro feature — the full transcript is below.')}</div>`
+            : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`);
 
     return `<div class="fp-transcript">
         <div class="fp-transcript-meta">
@@ -9822,7 +10703,11 @@ async function showAnalystActivity() {
 
 function hideAnalystActivity() {
     document.getElementById('analystPage').classList.remove('active');
-    document.body.style.overflow = '';
+    // Launched from within Company Profile. Keep the body scroll LOCKED if that
+    // overlay is still open underneath, or a second document scrollbar appears
+    // next to Company Profile's own (same guard as hideInsiderPage).
+    const stillInOverlay = document.getElementById('fundamentalsPage').classList.contains('active');
+    document.body.style.overflow = stillInOverlay ? 'hidden' : '';
 }
 
 // ── Insider Activity page ─────────────────────────────────────
@@ -9977,18 +10862,58 @@ function _renderInsiderChart() {
     const symlog = d => d <= SYM_C ? d / SYM_C : 1 + Math.log10(d / SYM_C);
     const symInv = y => y <= 1 ? y * SYM_C : SYM_C * Math.pow(10, y - 1);
     const fmt = v => Math.abs(v) < 1e-9 ? '$0' : (v < 0 ? '-' : '') + _iaMoney(symInv(Math.abs(v)));
-    // Purchases — green bars above the zero line.
-    const buySeries = chart.addHistogramSeries({ color: '#3fb950', base: 0, priceFormat: { type: 'custom', formatter: fmt } });
-    buySeries.setData(points.map(p => ({ time: p.time, value: p.buy  > 0 ?  symlog(p.buy)  : 0 })));
+    // lightweight-charts spaces points evenly by INDEX, not by real time — so
+    // without help, transactions years apart would sit bar-to-bar with no gap.
+    // We span the real date range by emitting a slot for EVERY bucket between
+    // the first and last transaction (empty buckets are whitespace points —
+    // { time } with no value — that hold a slot but draw nothing), so the gaps
+    // reflect actual elapsed time. To keep the bars readably WIDE regardless of
+    // how long the date range is, days are grouped into fixed-width buckets
+    // sized so the whole range yields ~one bar per 14px (a bucket may cover
+    // several days — its width no longer maps to exactly one day).
+    const DAY = 86400000;
+    const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+    const toStr  = t => new Date(t).toISOString().slice(0, 10);
+    const startMs = toDate(points[0].time).getTime();
+    const endMs   = toDate(points[points.length - 1].time).getTime();
+    const spanDays = Math.round((endMs - startMs) / DAY);
+    const targetBars = Math.max(20, Math.floor((container.clientWidth || 600) / 7));
+    const daysPerBucket = Math.max(1, Math.ceil((spanDays + 1) / targetBars));
+    const bucketMs = b => startMs + b * daysPerBucket * DAY;       // bucket index → ms
+    const bucketOf = ms => Math.floor(Math.round((ms - startMs) / DAY) / daysPerBucket);
+    // Aggregate the daily points into buckets, keyed by the bucket's start date.
+    const pointByTime = {};
+    for (const p of points) {
+        const key = toStr(bucketMs(bucketOf(toDate(p.time).getTime())));
+        const agg = pointByTime[key] || (pointByTime[key] = { time: key, buy: 0, sell: 0 });
+        agg.buy += p.buy; agg.sell += p.sell;
+    }
+    // Continuous bucket timeline from first to last (empty buckets included).
+    const denseDates = [];
+    for (let b = 0, last = bucketOf(endMs); b <= last; b++) denseDates.push(toStr(bucketMs(b)));
+
+    // Purchases — green bars above the zero line. lastValueVisible/priceLineVisible
+    // off so the "most recent buy" marker line + axis label don't appear.
+    const seriesOpts = { base: 0, priceFormat: { type: 'custom', formatter: fmt },
+                         lastValueVisible: false, priceLineVisible: false };
+    const buySeries = chart.addHistogramSeries({ color: '#3fb950', ...seriesOpts });
+    buySeries.setData(denseDates.map(d => {
+        const p = pointByTime[d];
+        return (p && p.buy > 0) ? { time: d, value: symlog(p.buy) } : { time: d };
+    }));
     // Sales — red bars below the zero line (negated so they hang down).
-    const sellSeries = chart.addHistogramSeries({ color: '#f85149', base: 0, priceFormat: { type: 'custom', formatter: fmt } });
-    sellSeries.setData(points.map(p => ({ time: p.time, value: p.sell > 0 ? -symlog(p.sell) : 0 })));
+    const sellSeries = chart.addHistogramSeries({ color: '#f85149', ...seriesOpts });
+    sellSeries.setData(denseDates.map(d => {
+        const p = pointByTime[d];
+        return (p && p.sell > 0) ? { time: d, value: -symlog(p.sell) } : { time: d };
+    }));
+    // Divider at $0 (symlog(0) === 0) so the buy/sell halves are easy to tell apart.
+    buySeries.createPriceLine({ price: 0, color: '#8b949e', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Solid, axisLabelVisible: false });
 
     chart.timeScale().fitContent();
 
     // Floating tooltip.
-    const pointByTime = {};
-    for (const p of points) pointByTime[p.time] = p;
     const tooltip = document.createElement('div');
     tooltip.style.cssText = [
         'position:absolute', 'z-index:20', 'pointer-events:none',
@@ -10002,8 +10927,12 @@ function _renderInsiderChart() {
     chart.subscribeCrosshairMove(param => {
         const p = param.time && pointByTime[param.time];
         if (!p || !param.point) { tooltip.style.display = 'none'; return; }
+        // A bucket can cover several days — show the span, not a single date.
+        const label = daysPerBucket > 1
+            ? `${_fpFmtDate(p.time)} – ${_fpFmtDate(toStr(toDate(p.time).getTime() + (daysPerBucket - 1) * DAY))}`
+            : _fpFmtDate(p.time);
         tooltip.innerHTML =
-            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(_fpFmtDate(p.time))}</div>` +
+            `<div style="font-weight:700;margin-bottom:4px;color:#79b8ff">${escHtml(label)}</div>` +
             (p.buy  ? `<div><span style="color:#3fb950">▮</span> Buys: <span style="font-weight:600">${money(p.buy)}</span></div>`  : '') +
             (p.sell ? `<div><span style="color:#f85149">▮</span> Sales: <span style="font-weight:600">${money(p.sell)}</span></div>` : '');
         const cw = container.clientWidth, ch = container.clientHeight;
@@ -10066,7 +10995,7 @@ function _renderInsiderTable() {
             <td class="ap-num">${price}</td>
             <td class="ap-num" style="font-weight:600">${value}</td>
             <td style="text-align:center;width:32px">${i.url
-                ? `<a href="${escHtml(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:14px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>`
+                ? `<a href="${safeUrl(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:14px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>`
                 : ''}</td>
         </tr>`;
     }).join('');
@@ -10095,7 +11024,7 @@ let _iaTicker = null;   // ticker the payload belongs to (guards async navigatio
 let _iaChart  = null;   // lightweight-charts instance for the detail-view ownership chart
 let _iaSharesChart  = null;   // lightweight-charts rounded bars: total inst. shares per quarter (main page)
 let _iaPutCallChart = null;   // lightweight-charts rounded bars: puts (green, +) and calls (red, -) per quarter
-let _iaViewingHolder = false;   // true while a single-holder detail is open (drives ← Back)
+let _iaSubView = null;   // open sub-page: 'holder' | 'allHolders' | 'allTx' | null (the list). Drives ← Back.
 
 // Tear down both institutional-activity charts (the main-page quarterly-shares
 // bar chart and the per-holder ownership chart). Called wherever the page DOM is
@@ -10107,11 +11036,12 @@ function _iaDestroyCharts() {
     if (_iaPutCallChart) { _iaPutCallChart.remove(); _iaPutCallChart = null; }
 }
 
-// Top-bar ← Back: from a holder detail, return to the holders list; from the
-// list itself, close the whole Institutional Activity page.
+// Top-bar ← Back: from any sub-page (holder detail, All Holders, Most Recent
+// Quarter Changes), return to the main list; from the list itself, close the
+// whole Institutional Activity page.
 function iaBack() {
-    if (_iaViewingHolder) renderInstitutionalActivityBack();
-    else                  hideInstitutionalActivity();
+    if (_iaSubView) renderInstitutionalActivityBack();
+    else            hideInstitutionalActivity();
 }
 
 // Loading-banner shell shown above the skeleton while institutional history
@@ -10139,7 +11069,7 @@ async function showInstitutionalActivity(autoHolder = null) {
     const ticker = _chartTicker;
     _iaTicker = ticker;
     _iaData   = null;
-    _iaViewingHolder = false;   // fresh load always starts on the list view
+    _iaSubView = null;   // fresh load always starts on the list view
     document.getElementById('iaTitle').textContent = `${ticker} — Institutional Activity`;
     document.getElementById('iaBody').innerHTML =
         `<div id="iaProgress">${_iaProgressShell()}</div>` + skeletonBody();
@@ -10343,6 +11273,19 @@ function renderInstitutionalActivityPage(data) {
     const stat = (label, val) =>
         `<div class="fp-stat"><div class="fp-stat-label">${label}</div><div class="fp-stat-value">${val}</div></div>`;
 
+    // ── Pro upsell ──
+    // Free plans get a truncated 13F history (8 quarters, server-enforced in
+    // routes._ep_institutional_activity + the stream route); make the Pro
+    // upside explicit at the top of the page.
+    if (!Plan.isPro()) {
+        sections.push(`<div class="fp-pro-upsell">
+            <span class="fp-pro-upsell-badge">PRO</span>
+            <span class="fp-pro-upsell-text">You're seeing a limited history (8 quarters).
+                <a href="#" onclick="showUpgrade('Upgrade to Pro for up to 10 years of institutional 13F history — full per-quarter holder changes and ownership trends.');return false">Upgrade to Pro</a>
+                for up to <strong>10 years</strong> of institutional history.</span>
+        </div>`);
+    }
+
     // ── Overview tiles ──
     const totalShares  = data.totalShares  != null ? _iaShares(data.totalShares) : '—';
     const putCallRatio = data.putCallRatio != null ? Number(data.putCallRatio).toFixed(2) : '—';
@@ -10390,14 +11333,20 @@ function renderInstitutionalActivityPage(data) {
     // ── All institutional holders ──
     sections.push(`<div class="fp-section fp-section--balance">
         <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
-        <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span></div>
+        <div style="display:flex;align-items:center;gap:12px">
+            <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span>
+            ${holders.length > 10 ? `<button class="insider-view-all-btn" onclick="showAllHolders()">View All</button>` : ''}
+        </div></div>
         ${_iaSearchInput('ia-holders-search', '_iaFilterHolders', 'Search institutions…', _iaHoldersView.q)}
         <div id="ia-holders-section">${_iaHoldersTableHTML()}</div></div>`);
 
     // ── Recent transactions ──
     sections.push(`<div class="fp-section fp-section--cashflow">
-        <div class="fp-section-title-row"><h3 class="fp-section-title">Recent Transactions</h3>
-        <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''} · click a column to sort</span></div>
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Most Recent Quarter Changes</h3>
+        <div style="display:flex;align-items:center;gap:12px">
+            <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf !== '—' ? ' · ' + asOf : ''} · click a column to sort</span>
+            ${recent.length > 10 ? `<button class="insider-view-all-btn" onclick="showAllTx()">View All</button>` : ''}
+        </div></div>
         ${_iaSearchInput('ia-tx-search', '_iaFilterTx', 'Search institutions…', _iaTxView.q)}
         <div id="ia-tx-section">${_iaTxTableHTML()}</div></div>`);
 
@@ -10464,7 +11413,7 @@ function _iaTxRow(t) {
     </tr>`;
 }
 
-// ── Search + sort state for the All Holders and Recent Transactions tables ──
+// ── Search + sort state for the All Holders and Most Recent Quarter Changes tables ──
 // Reset by resetIaTableViews() each time fresh data loads (see the stream
 // handler). dir: +1 ascending, -1 descending. expanded survives until reload.
 const _IA_HOLDER_COLS = [
@@ -10554,10 +11503,50 @@ function _iaSortTx(key)      { _iaToggleSort(_iaTxView, key);      _iaRenderTx()
 function _iaSortMajor(key)   { _iaToggleSort(_iaMajorView, key);   _iaRenderMajor(); }
 function _iaFilterHolders(q) { _iaHoldersView.q = q || ''; _iaRenderHolders(); }
 function _iaFilterTx(q)      { _iaTxView.q = q || '';      _iaRenderTx(); }
-function _iaExpandHolders()  { _iaHoldersView.expanded = true;  _iaRenderHolders(); }
-function _iaCollapseHolders(){ _iaHoldersView.expanded = false; _iaRenderHolders(); }
-function _iaExpandTx()       { _iaTxView.expanded = true;       _iaRenderTx(); }
-function _iaCollapseTx()     { _iaTxView.expanded = false;      _iaRenderTx(); }
+// "View All" sub-pages (reached from the section title-row buttons, styled like
+// the Recent Insider Activity button). They swap the institutional-activity body
+// for a dedicated full-list page that reuses the same table builder, search box,
+// and #ia-*-section container as the main list — with the view forced expanded so
+// every row shows. ← Back (iaBack → renderInstitutionalActivityBack) returns to
+// the main list and re-collapses the tables.
+function showAllHolders() {
+    if (!_iaData) return;
+    if (!_iaSubView) rememberScroll('iaMain', document.getElementById('iaScrollOuter'));
+    _iaDestroyCharts();
+    _iaSubView = 'allHolders';
+    _iaHoldersView.expanded = true;          // show every holder, no 10-row cap
+    const all = _iaData.holders || [];
+    document.getElementById('iaBody').innerHTML = `
+        <h2 class="ia-detail-name">All Institutional Holders</h2>
+        <div class="ia-detail-sub">${all.length.toLocaleString()} institution${all.length === 1 ? '' : 's'} tracked · click a holder for history</div>
+        <div class="fp-section fp-section--balance">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
+            <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span></div>
+            ${_iaSearchInput('ia-holders-search', '_iaFilterHolders', 'Search institutions…', _iaHoldersView.q)}
+            <div id="ia-holders-section">${_iaHoldersTableHTML()}</div>
+        </div>`;
+    document.getElementById('iaScrollOuter').scrollTop = 0;
+}
+function showAllTx() {
+    if (!_iaData) return;
+    if (!_iaSubView) rememberScroll('iaMain', document.getElementById('iaScrollOuter'));
+    _iaDestroyCharts();
+    _iaSubView = 'allTx';
+    _iaTxView.expanded = true;                // show every change, no 10-row cap
+    const all = _iaData.recentTransactions || [];
+    const quarters = _iaData.quarters || [];
+    const asOf = quarters.length ? quarters[quarters.length - 1].label : '';
+    document.getElementById('iaBody').innerHTML = `
+        <h2 class="ia-detail-name">Most Recent Quarter Changes</h2>
+        <div class="ia-detail-sub">${all.length.toLocaleString()} change${all.length === 1 ? '' : 's'}${asOf ? ' · ' + asOf : ''}</div>
+        <div class="fp-section fp-section--cashflow">
+            <div class="fp-section-title-row"><h3 class="fp-section-title">Most Recent Quarter Changes</h3>
+            <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf ? ' · ' + asOf : ''} · click a column to sort</span></div>
+            ${_iaSearchInput('ia-tx-search', '_iaFilterTx', 'Search institutions…', _iaTxView.q)}
+            <div id="ia-tx-section">${_iaTxTableHTML()}</div>
+        </div>`;
+    document.getElementById('iaScrollOuter').scrollTop = 0;
+}
 
 // Build the Major Holders (>5%) table HTML from current data + view.
 function _iaMajorTableHTML() {
@@ -10578,8 +11567,9 @@ function _iaRenderMajor() {
 }
 
 // Build the All Institutional Holders table HTML from current data + view.
-// Collapses to 10 rows by default; a search query or "Show all" reveals the
-// rest. Sorting respects the collapse (top-N of the sorted order).
+// On the main list it collapses to 10 rows (a search query still reveals matches);
+// the title-row "View All" button opens the dedicated full-list page, which forces
+// view.expanded so every row shows. Sorting respects the collapse (top-N of order).
 function _iaHoldersTableHTML() {
     const all = (_iaData && _iaData.holders) || [];
     const view = _iaHoldersView;
@@ -10595,16 +11585,10 @@ function _iaHoldersTableHTML() {
     const rows  = shown.map(h => _iaHolderRow(h, all)).join('');
     const cg = `<colgroup><col style="width:36%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:15%"><col style="width:3%"></colgroup>`;
     let html = `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
-    if (collapsed) html += `<div style="text-align:center;margin-top:10px">
-        <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandHolders()">
-            Show all ${list.length} holders</button></div>`;
-    else if (!view.q.trim() && view.expanded && list.length > 10) html += `<div style="text-align:center;margin-top:10px">
-        <button class="btn-ghost" style="font-size:12px" onclick="_iaCollapseHolders()">
-            Show less</button></div>`;
     return html;
 }
 
-// Build the Recent Transactions table HTML from current data + view.
+// Build the Most Recent Quarter Changes table HTML from current data + view.
 function _iaTxTableHTML() {
     const all = (_iaData && _iaData.recentTransactions) || [];
     const view = _iaTxView;
@@ -10612,7 +11596,7 @@ function _iaTxTableHTML() {
     if (!list.length) {
         return view.q.trim()
             ? `<div class="fp-section-empty">No transactions match “${escHtml(view.q.trim())}”.</div>`
-            : '<div class="fp-section-empty">No recent transactions.</div>';
+            : '<div class="fp-section-empty">No changes this quarter.</div>';
     }
     const collapsed = !view.q.trim() && !view.expanded && list.length > 10;
     const shown = collapsed ? list.slice(0, 10) : list;
@@ -10620,12 +11604,6 @@ function _iaTxTableHTML() {
     const rows  = shown.map(_iaTxRow).join('');
     const cg = `<colgroup><col style="width:10%"><col style="width:28%"><col style="width:9%"><col style="width:13%"><col style="width:10%"><col style="width:14%"><col style="width:16%"></colgroup>`;
     let html = `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
-    if (collapsed) html += `<div style="text-align:center;margin-top:10px">
-        <button class="btn-ghost" style="font-size:12px" onclick="_iaExpandTx()">
-            Show all ${list.length} transactions</button></div>`;
-    else if (!view.q.trim() && view.expanded && list.length > 10) html += `<div style="text-align:center;margin-top:10px">
-        <button class="btn-ghost" style="font-size:12px" onclick="_iaCollapseTx()">
-            Show less</button></div>`;
     return html;
 }
 
@@ -10642,8 +11620,9 @@ function showHolderDetail(idx) {
     if (!_iaData) return;
     const h = (_iaData.holders || [])[idx];
     if (!h) return;
+    if (!_iaSubView) rememberScroll('iaMain', document.getElementById('iaScrollOuter'));
     _iaDestroyCharts();
-    _iaViewingHolder = true;   // ← Back now returns to the holders list
+    _iaSubView = 'holder';   // ← Back now returns to the holders list
 
     const hist = h.history || [];
     // Transaction history table, newest first.
@@ -10687,11 +11666,16 @@ function showHolderDetail(idx) {
 function renderInstitutionalActivityBack() {
     _iaDestroyCharts();
     if (!_iaData) return;
-    _iaViewingHolder = false;   // back on the holders list
+    _iaSubView = null;   // back on the main list
+    // The main list always shows the collapsed (10-row) tables — the dedicated
+    // "View All" sub-pages set expanded=true, so undo that on the way back.
+    _iaHoldersView.expanded = false;
+    _iaTxView.expanded = false;
     document.getElementById('iaBody').innerHTML = renderInstitutionalActivityPage(_iaData);
     _iaRenderSharesChart();
     _iaRenderPutCallChart();
-    document.getElementById('iaScrollOuter').scrollTop = 0;
+    // Land back where the user was on the main list, not at the top.
+    restoreScroll('iaMain', document.getElementById('iaScrollOuter'));
 }
 
 // History rows → ascending, de-duplicated {time, value} ownership-% points.
@@ -11107,7 +12091,7 @@ function buildRecentTargetsSection(targets, candles) {
     const rows = sorted.slice().reverse().map(t => {
         const who = [t.analystName, t.analystCompany].filter(Boolean).map(escHtml).join(' · ') || '—';
         const title = t.newsTitle
-            ? (t.newsURL ? `<a class="ap-link" href="${escHtml(t.newsURL)}" target="_blank" rel="noopener">${escHtml(t.newsTitle)}</a>` : escHtml(t.newsTitle))
+            ? (t.newsURL ? `<a class="ap-link" href="${safeUrl(t.newsURL)}" target="_blank" rel="noopener">${escHtml(t.newsTitle)}</a>` : escHtml(t.newsTitle))
             : '<span style="color:var(--muted)">—</span>';
         return `<tr>
             <td class="ap-date">${_apDate(t.date)}</td>
@@ -11229,7 +12213,7 @@ function apShowPtDetail(i) {
         impl = `<span style="color:${col};font-weight:700">${up >= 0 ? '+' : ''}${up.toFixed(1)}%</span>`;
     }
     const news = p.newsTitle
-        ? (p.newsURL ? `<a class="ap-link" href="${escHtml(p.newsURL)}" target="_blank" rel="noopener">${escHtml(p.newsTitle)}</a>` : escHtml(p.newsTitle))
+        ? (p.newsURL ? `<a class="ap-link" href="${safeUrl(p.newsURL)}" target="_blank" rel="noopener">${escHtml(p.newsTitle)}</a>` : escHtml(p.newsTitle))
         : '';
     el.classList.remove('pt-detail--empty');
     el.innerHTML = `
@@ -11364,6 +12348,17 @@ function setFundamentalsPeriod(stmt, p) {
     if (stmt === 'balance')  _fundamentalsPeriodBalance  = p;
     if (stmt === 'cashflow') _fundamentalsPeriodCashflow = p;
     renderFundamentals();
+}
+
+// Switches the Company Profile sub-page (Profile / Financials / Insider). Unlike
+// the period toggle, this jumps back to the top — it's a different page, not an
+// in-place update of the one you're reading.
+function setFundamentalsTab(tab) {
+    if (tab === _fundamentalsTab) return;
+    _fundamentalsTab = tab;
+    renderFundamentals();
+    const outer = document.getElementById('fpScrollOuter');
+    if (outer) outer.scrollTop = 0;
 }
 
 // ── Formatters used across every fundamentals section ────────
@@ -11556,10 +12551,12 @@ function renderFundamentals() {
     // ── Section 1: Company Profile ──
     const addressBits = [profile.address, profile.city, profile.state, profile.zip].filter(Boolean).join(', ');
     const websiteHtml = profile.website
-        ? `<a class="fp-link" href="${escHtml(profile.website)}" target="_blank" rel="noopener">${escHtml(profile.website.replace(/^https?:\/\//,''))}</a>`
+        ? `<a class="fp-link" href="${safeUrl(profile.website)}" target="_blank" rel="noopener">${escHtml(profile.website.replace(/^https?:\/\//,''))}</a>`
         : null;
-    let html = '';
-    html += `<div class="fp-section fp-section--profile">
+    // Sections are routed into three sub-pages (tabs): Profile / Financials /
+    // Insider. Only the active tab's HTML is mounted (see assembly at the end).
+    let profileHtml = '', financialsHtml = '', insiderHtml = '';
+    profileHtml += `<div class="fp-section fp-section--profile">
         <div class="fp-section-title-row">
             <div class="fp-section-title">Company Profile</div>
         </div>
@@ -11580,13 +12577,15 @@ function renderFundamentals() {
         </div>
         ${_fpDescPending
             ? `<div class="fp-desc fp-desc-loading">${skelLines(4, ['100%','100%','92%','55%'])}</div>`
-            : (_fpDescResult
-                ? `<div class="fp-desc">${_fpRenderDescription(_fpDescResult)}</div>`
-                : '')}
+            : (_fpDescProBlocked
+                ? `<div class="fp-desc">${proLock('The AI company summary is a Pro feature.')}</div>`
+                : (_fpDescResult
+                    ? `<div class="fp-desc">${_fpRenderDescription(_fpDescResult)}</div>`
+                    : ''))}
     </div>`;
 
     // ── Section 2: Key Statistics (from TTM ratios + key-metrics) ──
-    html += `<div class="fp-section fp-section--stats">
+    profileHtml += `<div class="fp-section fp-section--stats">
         <div class="fp-section-title-row">
             <div class="fp-section-title">Key Statistics (TTM)</div>
         </div>
@@ -11685,7 +12684,7 @@ function renderFundamentals() {
     // ── Section 2b: Latest Earnings Transcript Summary ──
     // Inner body is swapped in asynchronously once the transcript fetch
     // resolves (see showFundamentals); here we render whatever state we have.
-    html += `<div class="fp-section fp-section--transcript">
+    profileHtml += `<div class="fp-section fp-section--transcript">
         <div class="fp-section-title-row">
             <div class="fp-section-title">Latest Earnings Transcript Summary</div>
         </div>
@@ -11693,13 +12692,23 @@ function renderFundamentals() {
     </div>`;
 
     // ── Section 3-5: Financial Statements ──
+    // Free plans get a truncated statement history (server-enforced in
+    // routes._ep_fundamentals); make the Pro upside explicit at the top of the tab.
+    if (!Plan.isPro()) {
+        financialsHtml += `<div class="fp-pro-upsell">
+            <span class="fp-pro-upsell-badge">PRO</span>
+            <span class="fp-pro-upsell-text">You're seeing a limited history (3 years / 6 quarters).
+                <a href="#" onclick="showUpgrade('Upgrade to Pro for up to 30 years of financial statements — full income, balance sheet, and cash-flow history.');return false">Upgrade to Pro</a>
+                for up to <strong>30 years</strong> of financial history.</span>
+        </div>`;
+    }
     const periodTitleRow = (label, stmt) => `<div class="fp-section-title-row">
         <div class="fp-section-title">${escHtml(label)}</div>
         ${_fpPeriodToggle(stmt)}
     </div>`;
-    html += `<div class="fp-section fp-section--income">${periodTitleRow('Income Statement', 'income')}${_fpStatementTable(incomeRows, incomeFields, INCOME_EMPHASIS)}</div>`;
-    html += `<div class="fp-section fp-section--balance">${periodTitleRow('Balance Sheet', 'balance')}${_fpStatementTable(balanceRows, balanceFields, BALANCE_EMPHASIS)}</div>`;
-    html += `<div class="fp-section fp-section--cashflow">${periodTitleRow('Cash Flow Statement', 'cashflow')}${_fpStatementTable(cashRows, cashFields, CASH_EMPHASIS)}</div>`;
+    financialsHtml += `<div class="fp-section fp-section--income">${periodTitleRow('Income Statement', 'income')}${_fpStatementTable(incomeRows, incomeFields, INCOME_EMPHASIS)}</div>`;
+    financialsHtml += `<div class="fp-section fp-section--balance">${periodTitleRow('Balance Sheet', 'balance')}${_fpStatementTable(balanceRows, balanceFields, BALANCE_EMPHASIS)}</div>`;
+    financialsHtml += `<div class="fp-section fp-section--cashflow">${periodTitleRow('Cash Flow Statement', 'cashflow')}${_fpStatementTable(cashRows, cashFields, CASH_EMPHASIS)}</div>`;
 
     // ── Section 6: Financial Growth (annual only) ──
     const growth = _fpList(data.financial_growth);
@@ -11718,7 +12727,7 @@ function renderFundamentals() {
         // Every growth row gets the positive/negative coloring — it's the
         // whole point of looking at a growth table.
         const allGrowthKeys = new Set(growthFields.map(f => f[1]));
-        html += `<div class="fp-section fp-section--growth">
+        financialsHtml += `<div class="fp-section fp-section--growth">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Year-over-Year Growth</div>
             </div>
@@ -11738,7 +12747,7 @@ function renderFundamentals() {
                 <span class="fp-list-amount" style="color:#d29922">${amtStr}</span>
             </li>`;
         }).join('');
-        html += `<div class="fp-section fp-section--dividends">
+        profileHtml += `<div class="fp-section fp-section--dividends">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Recent Dividends</div>
             </div>
@@ -11756,7 +12765,7 @@ function renderFundamentals() {
                 : escHtml(s.label || 'Stock split')}</span>
             <span></span>
         </li>`).join('');
-        html += `<div class="fp-section fp-section--splits">
+        profileHtml += `<div class="fp-section fp-section--splits">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Stock Splits</div>
             </div>
@@ -11772,7 +12781,7 @@ function renderFundamentals() {
             <span><strong>${escHtml(e.name || '')}</strong> · <span style="color:var(--muted)">${escHtml(e.title || '')}</span></span>
             <span class="fp-list-amount" style="color:#a371f7">${e.pay != null ? _fpFmtBig(e.pay) : ''}</span>
         </li>`).join('');
-        html += `<div class="fp-section fp-section--executives">
+        insiderHtml += `<div class="fp-section fp-section--executives">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Key Executives</div>
             </div>
@@ -11793,10 +12802,10 @@ function renderFundamentals() {
             return `<li>
                 <span class="fp-list-date">${escHtml(_fpFmtDate(i.transactionDate || i.filingDate))}</span>
                 <span><strong>${escHtml(i.reportingName || i.typeOfOwner || '')}</strong> · <span style="color:${color};font-weight:600">${label}</span> <span style="color:var(--muted)">${escHtml(i.transactionType || '')}</span></span>
-                <span class="fp-list-amount" style="color:${color}">${_fpFmtInt(i.securitiesTransacted)}${i.price ? ' @ $' + _fpFmtNum(i.price, 2) : ''}${i.url ? ` <a href="${escHtml(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:13px;margin-left:4px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>` : ''}</span>
+                <span class="fp-list-amount" style="color:${color}">${_fpFmtInt(i.securitiesTransacted)}${i.price ? ' @ $' + _fpFmtNum(i.price, 2) : ''}${i.url ? ` <a href="${safeUrl(i.url)}" target="_blank" rel="noopener noreferrer" title="View SEC Form 4" style="color:var(--muted);text-decoration:none;font-size:13px;margin-left:4px" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">&#x2197;</a>` : ''}</span>
             </li>`;
         }).join('');
-        html += `<div class="fp-section fp-section--insiders">
+        insiderHtml += `<div class="fp-section fp-section--insiders">
             <div class="fp-section-title-row">
                 <div class="fp-section-title">Recent Insider Activity</div>
                 <button class="insider-view-all-btn" onclick="showInsiderPage()">View All</button>
@@ -11805,8 +12814,26 @@ function renderFundamentals() {
         </div>`;
     }
 
-    if (!html) html = '<div class="fp-loading">No fundamentals data available for this ticker.</div>';
-    body.innerHTML = html;
+    // ── Assemble: tab bar + the active sub-page's sections ──
+    const tab = _fundamentalsTab;
+    const tabBtn = (id, label) =>
+        `<button class="fp-tab${tab === id ? ' active' : ''}" onclick="setFundamentalsTab('${id}')">${label}</button>`;
+    const tabBar = `<div class="fp-tabs">
+        ${tabBtn('profile', 'Profile')}${tabBtn('financials', 'Financials')}${tabBtn('insider', 'Insider')}
+    </div>`;
+
+    const tabHtml = tab === 'financials' ? financialsHtml
+                  : tab === 'insider'    ? insiderHtml
+                  :                        profileHtml;
+    const emptyMsg = `<div class="fp-section-empty">No ${
+        tab === 'financials' ? 'financial-statement' : tab === 'insider' ? 'insider' : 'profile'
+    } data available for this ticker.</div>`;
+
+    if (!profileHtml && !financialsHtml && !insiderHtml) {
+        body.innerHTML = '<div class="fp-loading">No fundamentals data available for this ticker.</div>';
+        return;
+    }
+    body.innerHTML = tabBar + (tabHtml || emptyMsg);
     // Note: scroll position is intentionally preserved here so the period
     // toggle (Annual ↔ Quarterly) doesn't jump the user back to the top.
     // Initial-open scroll reset happens explicitly in showFundamentals.
@@ -12117,13 +13144,39 @@ function toggleSelectionMode() {
 async function analyzeRange() {
     const panel = document.getElementById('summaryPanel');
     panel.style.display = 'grid';
+
+    // The AI period analysis is the metered premium action: 2 free runs for
+    // non-Pro accounts (runs that find no news/earnings don't count). Block up
+    // front once exhausted; the server is the real enforcer.
+    if (!Plan.isPro() && Plan.remaining('news_chart') <= 0) {
+        panel.classList.remove('loading');
+        panel.innerHTML = proLock("You've used your 2 free News-on-Chart analyses. Upgrade to Pro for unlimited.");
+        showUpgrade("You've used your 2 free News-on-Chart analyses. Upgrade to Pro for unlimited access.");
+        return;
+    }
+
     panel.classList.add('loading');
     panel.innerHTML = `<div style="display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px">
         <div class="spinner" style="width:20px;height:20px;border-width:2px;flex-shrink:0"></div>
         Analyzing ${fmtDate(_selectionStart)} → ${fmtDate(_selectionEnd)}…</div>`;
     try {
-        const data = await fi(`/api/summarize/${_chartTicker}?from=${_selectionStart}&to=${_selectionEnd}`);
+        const resp = await fetch(`/api/summarize/${_chartTicker}?from=${_selectionStart}&to=${_selectionEnd}`);
+        if (resp.status === 402) {
+            const err = await resp.json().catch(() => ({}));
+            panel.classList.remove('loading');
+            panel.innerHTML = proLock(err.error || 'Upgrade to Pro for unlimited analyses.');
+            showUpgrade(err.error || "You've used your free News-on-Chart analyses. Upgrade to Pro for unlimited access.");
+            return;
+        }
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
         if (data.error) throw new Error(data.error);
+        // Count locally only when the server counted it — i.e. the run found
+        // news/earnings (noContent is absent). A quiet period is free.
+        if (!Plan.isPro() && !data.noContent) Plan.noteUse('news_chart');
         const articles = data.articles || [];
         panel.classList.remove('loading');
         panel.innerHTML = `
@@ -12187,7 +13240,7 @@ function renderNews(n) {
     const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const major = isImportant(n.headline);
     return `
-    <a class="news-card${major ? ' major' : ''}" href="${escHtml(n.url ?? '#')}" target="_blank" rel="noopener noreferrer">
+    <a class="news-card${major ? ' major' : ''}" href="${safeUrl(n.url)}" target="_blank" rel="noopener noreferrer">
         <div class="news-body">
             <div class="news-title">${escHtml(n.headline ?? '')}</div>
             <div class="news-meta">
@@ -12196,12 +13249,28 @@ function renderNews(n) {
                 ${major ? '<span class="major-badge">Major</span>' : ''}
             </div>
         </div>
-        ${n.image ? `<img class="news-img" src="${escHtml(n.image)}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ''}
+        ${n.image ? `<img class="news-img" src="${safeUrl(n.image)}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ''}
     </a>`;
 }
 
 function escHtml(s) {
     return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Sanitize a URL before it goes into an href/src. escHtml only escapes HTML
+// metacharacters — it does NOT stop a `javascript:`/`data:`/`vbscript:` scheme
+// from executing when the link is clicked. Every URL we render comes from
+// third-party FMP data, so we whitelist http(s) (and protocol-relative //)
+// and fall back to '#' for anything else. Returns an escHtml'd string ready to
+// drop straight into an attribute. Use this for ALL external-data URLs.
+function safeUrl(u) {
+    const raw = String(u ?? '').trim();
+    if (!raw) return '#';
+    // Allow only absolute http(s) or protocol-relative URLs. Reject schemes
+    // like javascript:, data:, vbscript:, file:, etc. The leading-char checks
+    // catch control characters/whitespace a scheme could hide behind.
+    if (/^https?:\/\//i.test(raw) || /^\/\/[^/]/.test(raw)) return escHtml(raw);
+    return '#';
 }
 
 
@@ -12245,18 +13314,32 @@ const _ESCAPE_MODALS = [
 ];
 const _ESCAPE_PAGES = [
     // Order: deeper/transient overlays first, so Esc unwinds the stack the
-    // same way the user navigated into it.
+    // same way the user navigated into it. CHILD overlays MUST come before the
+    // parent they were launched from — the Transcript / Analyst / Insider
+    // "View All" pages open ON TOP of Company Profile (fundamentalsPage), which
+    // stays .active underneath. If fundamentalsPage were checked first, Esc
+    // would hide the page below the one on screen (popping the body-scroll lock
+    // → a second scrollbar appears) and the next Esc would then skip two levels.
     ['visualizeTradePage', () => hideVisualizeTrade()],
     ['viewTradePage',      () => hideViewTrade()],
     ['transcriptPage',     () => hideTranscriptPage()],
-    ['fundamentalsPage',   () => hideFundamentals()],
     ['analystPage',        () => hideAnalystActivity()],
     ['insiderPage',        () => hideInsiderPage()],
-    ['institutionalPage',  () => hideInstitutionalActivity()],
+    ['fundamentalsPage',   () => hideFundamentals()],
+    // Esc mirrors the top-bar ← Back: from a sub-page (holder detail, All
+    // Holders, Most Recent Quarter Changes) it returns to the main list; only
+    // from the list itself does it close the whole page.
+    ['institutionalPage',  () => iaBack()],
     ['chartPage',          () => hideChart()],
     ['analyzePage',        () => hideAnalyzePage()],
     ['aiSuggestPage',      () => hideAISuggestions()],
     ['trackTradesPage',    () => hideTrackedTrades()],
+];
+// Sub-pages that REPLACE #main (not overlays). [markerElementId, backFn] — the
+// marker is an id present only on that page's layout; Esc runs its ← Back.
+const _ESCAPE_MAIN_PAGES = [
+    ['fhRows',     () => backToFundPage()],          // fund/ETF "All Holdings"
+    ['ihControls', () => backToInstitutionPage()],   // institution "All Holdings"
 ];
 
 function _onGlobalEscape(e) {
@@ -12289,6 +13372,17 @@ function _onGlobalEscape(e) {
         if (el && el.classList.contains('active')) {
             e.preventDefault();
             fn();
+            return;
+        }
+    }
+
+    // 4. In-#main "View All" sub-pages. These REPLACE #main rather than overlay
+    //    on top of it (so they're not in _ESCAPE_PAGES). Detect each by a marker
+    //    element unique to its layout and run the same ← Back its button does.
+    for (const [marker, back] of _ESCAPE_MAIN_PAGES) {
+        if (document.getElementById(marker)) {
+            e.preventDefault();
+            back();
             return;
         }
     }

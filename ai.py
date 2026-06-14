@@ -146,7 +146,9 @@ def summarize_news(ticker, from_date, to_date):
     no_news_line = f'No news found for {ticker} between {from_date} and {to_date}.'
     has_content  = bool(articles) or bool(earnings_lines)
     if not has_content:
-        return json_ok({'summary': no_news_line, 'articles': []})
+        # `noContent` lets the route skip metering an empty analysis (a quiet
+        # period that surfaced no news or earnings shouldn't burn a free use).
+        return json_ok({'summary': no_news_line, 'articles': [], 'noContent': True})
 
     lines = []
     for a in articles[:40]:
@@ -836,9 +838,9 @@ _SYS_MARKET_SUMMARY = (
     'Round figures sensibly. No advice, no disclaimers.'
 )
 
-# 30 min: long enough that the whole user base costs at most ~2 Claude calls
-# per hour, short enough that the brief follows the trading day.
-_MARKET_SUMMARY_TTL = 1800
+# 2 min, matching the live overview data. Single-flight still caps the whole
+# user base at ~30 Claude calls/hour (Haiku — fractions of a cent each).
+_MARKET_SUMMARY_TTL = 120
 
 
 def market_summary():

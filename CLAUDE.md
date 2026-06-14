@@ -22,7 +22,7 @@ stock_server.py    # Entrypoint. Re-exports `app` so `gunicorn stock_server:app`
                    # Don't add logic here.
 
 config.py          # Env vars (FMP_KEY, ANTHROPIC_KEY, REDIS_URL, DATABASE_URL,
-                   # OPEN_SIGNUP, ADMIN_EMAIL/PASSWORD, COOKIE_SECURE, …), the
+                   # OPEN_SIGNUP, SIGNUP_CODE, COOKIE_SECURE, …), the
                    # shared HTTP session, the optional `REDIS` client,
                    # `json_ok`/`json_error` Flask helpers, the `FMP_SECTORS`
                    # whitelist, and the auth-page HTML (`_AUTH_PAGE` + the
@@ -36,15 +36,71 @@ db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
                    #     fallback for local dev). LOAD-BEARING — unlike Redis it
                    #     has no no-op fallback. Prod MUST use Postgres (gunicorn's
                    #     workers would hit SQLite lock errors).
-                   #   • Schema: users, invites, analysis_history, user_kv.
+                   #   • Schema: users, password_resets, email_verifications,
+                   #     feature_usage, analysis_history, user_kv. users has plan
+                   #     + stripe_customer_id (Stripe billing). users.google_sub links a
+                   #     Google identity (unique; NULL until first Google sign-
+                   #     in). Google-created accounts get a random throwaway
+                   #     password hash (never matches a typed password; the
+                   #     reset flow can mint a real one). users.email_verified
+                   #     gates password login — password sign-ups start False
+                   #     and must confirm via an emailed link; Google sign-ups
+                   #     are created True; accounts predating the column are
+                   #     grandfathered True by the init_db migration. (users.
+                   #     is_admin is a vestigial, always-False column — there is
+                   #     no admin role anymore; kept to avoid a destructive
+                   #     migration.)
                    #   • Passwords hashed via werkzeug.security (salted scrypt);
-                   #     never stored/logged in plaintext.
-                   #   • Functions: create_user / verify_user / get_user_by_*,
-                   #     create_invite / invite_is_open / consume_invite,
+                   #     never stored/logged in plaintext. Password-reset tokens
+                   #     stored as SHA-256 hashes only (the raw token exists
+                   #     solely in the emailed link); single-use, 1-hour expiry,
+                   #     one outstanding token per user.
+                   #   • Freemium: users.plan ('free'/'pro', PRO_EMAILS-promoted
+                   #     on login, Stripe later) + a server-only feature_usage
+                   #     table (lifetime AI-use counters — NOT the frontend-
+                   #     writable user_kv, so a free user can't self-reset a quota).
+                   #   • Functions: create_user / verify_user / get_user_by_* /
+                   #     delete_user, set_user_plan / get_feature_usage /
+                   #     get_all_feature_usage / incr_feature_usage,
+                   #     set_stripe_customer_id / get_user_by_stripe_customer_id,
+                   #     create_password_reset / get_reset_user_id /
+                   #     consume_password_reset, create_email_verification /
+                   #     get_verification_user_id / consume_email_verification,
+                   #     get_user_by_google_sub /
+                   #     find_or_link_google_user / create_google_user,
                    #     save_snapshot_row / list_history / get_history_entry /
                    #     delete_history(_by_request), get_all_kv / set_kv /
-                   #     delete_kv. `init_db()` creates tables + seeds the
-                   #     bootstrap admin, and runs at import.
+                   #     delete_kv. `init_db()` creates tables and runs at
+                   #     import — it also holds the
+                   #     lightweight ALTER-TABLE migration for columns added to
+                   #     existing tables (create_all only adds missing TABLES).
+
+mailer.py          # Transactional email (Amazon SES via boto3). The single
+                   # chokepoint for every outbound email — the claude_call /
+                   # _fmp_get pattern applied to mail; nothing else touches
+                   # boto3. `send_email(to, subject, html, text)` + feature
+                   # senders `send_welcome` (best-effort, after email is
+                   # confirmed), `send_verification` (the registration confirm
+                   # link), and `send_password_reset` (the /forgot-password link).
+                   # NEVER load-bearing: when the AWS_* / MAIL_FROM env vars
+                   # are unset (or boto3 is missing) the SES client stays None
+                   # and sends no-op returning False — a mail outage can't
+                   # block signup or reset. Depends only on `config`.
+
+billing.py         # Stripe billing — the Pro subscription ($9.99 CAD/mo). The
+                   # single chokepoint for everything Stripe (the claude_call /
+                   # _fmp_get / send_email pattern); nothing else imports
+                   # `stripe`. `enabled()`, `create_checkout_session(user,
+                   # base_url)` (hosted Checkout), `create_portal_session`
+                   # (Customer Portal — manage/cancel), and `handle_webhook
+                   # (payload, sig)` which VERIFIES the signature and flips
+                   # users.plan on checkout.session.completed / customer.
+                   # subscription.updated|deleted — the only thing that grants or
+                   # revokes Pro. No trial, no tax. Degrades to off (checkout/
+                   # portal return None, routes 503) when STRIPE_* is unset.
+                   # Depends on `config` (STRIPE_* + APP_BASE_URL) and `db`
+                   # (set_user_plan / set_stripe_customer_id /
+                   # get_user_by_stripe_customer_id).
 
 cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #   • `get_or_fetch(key, ttl, producer)` — single-flight
@@ -54,8 +110,10 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     institutional data (main + per-quarter), fundamentals
                    #     statements (period-keyed) + daily lists, analyst grades /
                    #     price targets (keyed on the latest item), earnings
-                   #     history, the ETF/fund page overview, the institution page
-                   #     bundle, the home-page market dashboard (indexes / sectors /
+                   #     history + next-earnings date, the ETF/fund page overview,
+                   #     the institution page bundle, the sector page bundle (+
+                   #     the sector PE snapshot),
+                   #     the home-page market dashboard (indexes / sectors /
                    #     movers / headlines on short TTLs + the weekly earnings/
                    #     econ calendar bundle at EOD-Eastern), and the search
                    #     classification indexes (ETF list + institution name
@@ -77,6 +135,11 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     `clear_login_failures` — shared failed-login throttle
                    #     used by the /login route (brute-force defense). Like the
                    #     FMP gate it fails OPEN when Redis is absent.
+                   #   • `rate_limit_ok(name, identifier, limit, window)` —
+                   #     generic fixed-window per-caller limiter behind the
+                   #     public endpoints (routes.py `rate_limited` decorator for
+                   #     per-user API caps + inline per-IP caps on the auth
+                   #     pages). Also fails OPEN without Redis.
                    # (The View Activity cold-load progress bar does NOT use this —
                    # progress rides the response stream itself; see fmp.py
                    # `_institutional_activity_stream` + the `/api/institutional-
@@ -98,7 +161,15 @@ fmp.py             # Financial Modeling Prep data layer.
                    #     `_etf_symbol_set` + the 5-letters-ending-in-X fund
                    #     convention) + 13F institutions matched against the
                    #     cached `_institution_index` (built from the latest-
-                   #     filings feed — FMP has no institution name search)
+                   #     filings feed — FMP has no institution name search) +
+                   #     GICS sectors matched against FMP_SECTORS / aliases
+                   #     (`_search_sectors`, `canonical_sector`)
+                   #   • `_sector_overview_fmp(name)` — the sector page bundle
+                   #     (today's perf + rank, PE + rank, ~5yr/1260-session cap-
+                   #     weighted trend off the sector's SPDR ETF price [_SECTOR_ETF:
+                   #     XLK/XLF/…], the sector's biggest companies + best/worst
+                   #     movers, industry breakdown; from the sector-performance /
+                   #     sector-pe / historical-price-eod / company-screener feeds)
                    #   • `_fund_overview_fmp` — the ETF/mutual-fund page bundle
                    #     (/etf/info + holdings + countries; N-PORT disclosure
                    #     fallback for funds without /etf coverage)
@@ -158,13 +229,28 @@ strategy.py        # Chart pattern detection + Find Setups pipeline.
                    #     pipeline
 
 routes.py          # Flask surface. Every `@app.route` lives here.
-                   #   • Auth: `requires_auth` / `requires_admin` decorators +
-                   #     `current_user_id()`; login / register / logout / index.
-                   #     Session cookie hardening is applied to `app` here.
+                   #   • Auth: `requires_auth` decorator + `current_user_id()`;
+                   #     login / register / logout / index. Registration is
+                   #     gated by OPEN_SIGNUP / SIGNUP_CODE (the shared code; no
+                   #     admin or per-user invites anymore).
+                   #     /verify-email + /resend-verification (email confirmation
+                   #     — password sign-ups are created unverified, emailed a
+                   #     link, and BLOCKED at login until they confirm; GET shows
+                   #     a confirm button, POST consumes the token so a link
+                   #     prefetch can't burn it; welcome email sent on confirm);
+                   #     /forgot-password + /reset-password (single-use emailed
+                   #     token via db.create_password_reset + mailer; the forgot
+                   #     form answers identically whether or not the account
+                   #     exists, and is IP-throttled via the shared cache.login
+                   #     counters); /auth/google + /auth/google/callback
+                   #     ("Sign in with Google", OIDC via Authlib — verified-
+                   #     email only; resolves via db.find_or_link_google_user,
+                   #     and with SIGNUP_CODE/closed signup signs in EXISTING
+                   #     accounts only, never creates one). Session cookie
+                   #     hardening applied to `app` here.
                    #   • `/api/market/{overview,calendar,summary}` — the home-
                    #     page market dashboard (market-wide data, so off the
                    #     per-ticker dispatcher; `summary` is the Claude brief)
-                   #   • `/api/admin/invite` (admin-only) — mint invite codes
                    #   • `/api/store` (GET) + `/api/store/<key>` (PUT/DELETE) —
                    #     the per-user key/value API backing the frontend Store
                    #   • `/api/<endpoint>/<ticker>` dispatcher + `_API_ROUTES`
@@ -173,9 +259,54 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #     <ticker> slot)
                    #   • `/api/search?q=` — universal search (off the
                    #     dispatcher because institution names contain spaces)
+                   #   • `/api/sector?name=` — the sector page (off the
+                   #     dispatcher because sector names contain spaces; ?name=
+                   #     validated via fmp.canonical_sector → 404 if unknown;
+                   #     market-wide data, so no Pro gate)
                    #   • `/api/analyze`, `/api/analyze-history` family
                    #     (user-scoped via db.* + current_user_id())
                    #   • `/api/strategy/{describe,find,find-auto}`
+                   #   • `/api/me` — the signed-in user's plan + AI usage, so the
+                   #     SPA can apply the freemium gates at boot.
+                   #   • Freemium (server-enforced): `_is_pro()` + `requires_pro`
+                   #     (402 for free) + `free_quota(feature, limit)` (lifetime
+                   #     AI caps via db.feature_usage — analyze/describe/find /
+                   #     news_chart = 2 each, counted only on a 2xx). News on Chart
+                   #     is metered on its AI "Analyze Period" summary, NOT on
+                   #     opening the chart (the chart view itself is free): summarize
+                   #     left `_AI_PRO_ONLY`, and `_ep_summarize` hand-rolls the
+                   #     quota (block at the news_chart limit; count a use only when
+                   #     the run actually found news/earnings — ai.summarize_news
+                   #     flags an empty window with `noContent`, which is NOT
+                   #     counted, so analysing a quiet period is free).
+                   #     `_AI_PRO_ONLY` (events) →
+                   #     402; market/summary + strategy/find-auto are
+                   #     requires_pro; company-description returns a pro_required
+                   #     marker for free (NO raw-FMP fallback — the page shows a
+                   #     "blocked" nudge); earnings-transcript still degrades to
+                   #     the transcript text minus the AI summary. Data trims live in
+                   #     plan-aware `_ep_*` adapters: `_ep_fundamentals` (3yr/6q),
+                   #     `_ep_institutional_activity` (8 quarters; the stream route
+                   #     too). 402 is the SPA's "show Upgrade nudge" signal.
+                   #   • Billing (Stripe, via billing.py): `/api/billing/checkout`
+                   #     (start a Pro subscription → hosted Checkout URL),
+                   #     `/api/billing/portal` (manage/cancel → Customer Portal),
+                   #     `/api/billing/sync` (re-read plan from DB into the session
+                   #     after returning from Checkout), and `/api/stripe/webhook`
+                   #     (NO auth — Stripe calls it; the signature check IS the
+                   #     auth, and it's the only thing that flips users.plan).
+                   #     /api/me also reports billing_enabled + can_manage_billing.
+                   #   • Rate limiting: the `rate_limited(limit, window)`
+                   #     decorator (per signed-in user, 429 JSON; place BELOW
+                   #     @requires_auth) on the API routes — dispatcher 120/min,
+                   #     search 30/min, market/summary 10/min, strategy/* 6/min,
+                   #     analyze 5/min+25/hr (two stacked) — plus inline per-IP
+                   #     caps on the pre-login pages (register 5/hr, login 20/min,
+                   #     reset 10/15min, google start 20/hr). All via
+                   #     cache.rate_limit_ok (no-op without Redis). `app.wsgi_app`
+                   #     is wrapped in ProxyFix(x_for=1) so those per-IP caps +
+                   #     the login throttle see the real client IP behind
+                   #     Railway's proxy, not the proxy's.
                    # Routes are deliberately thin: parse, delegate, return.
                    # Business logic does NOT live in this file.
 
@@ -196,7 +327,9 @@ Procfile               # `web: gunicorn stock_server:app --workers 2
                        # monkey-patching gotchas.
 requirements.txt       # Runtime deps: flask, gunicorn, requests,
                        # python-dotenv, numpy, scipy, redis, tzdata,
-                       # SQLAlchemy, psycopg2-binary (Postgres driver).
+                       # SQLAlchemy, psycopg2-binary (Postgres driver),
+                       # boto3 (SES email), Authlib (Google OAuth),
+                       # stripe (Pro subscription billing).
 StockScope_Caching_Reference.docx
                        # Human-readable Word reference of every cached feature
                        # (where it appears, TTL, update trigger, probes).
@@ -214,13 +347,15 @@ build_caching_doc.py   # Generator (python-docx) for the .docx above, and the
 
 ```
 stock_server  →  routes, config
-routes        →  ai, analyze, strategy, fmp, db, cache, config
+routes        →  ai, analyze, strategy, fmp, db, cache, mailer, billing, config
 strategy      →  ai, fmp, config
 analyze       →  fmp, db              (config only transitively)
 ai            →  cache, fmp, config    (fmp: _fmp_get, news translator, earnings-history helper)
 fmp           →  cache, config
 cache         →  config               (config.REDIS client)
-db            →  config               (config.DATABASE_URL + admin-seed vars)
+db            →  config               (config.DATABASE_URL)
+mailer        →  config               (the AWS_* / MAIL_FROM email vars)
+billing       →  config, db           (the STRIPE_* vars + plan/customer writes)
 config        →  (stdlib + flask + dotenv + requests + redis + sqlalchemy)
 ```
 
@@ -249,6 +384,7 @@ top of the file.
 | A new screener filter | `strategy._apply_technical_filters` + add the key to `ai._SYS_STRATEGY_FILTERS` |
 | A new HTTP endpoint | `routes.py` — add the `@app.route` handler, keep it thin |
 | A new table / query / account feature | `db.py` — add the table + data-access function; routes call it |
+| A new outbound email | `mailer.py` — new `_*_HTML` template + `send_*` function calling `send_email`; callers send best-effort |
 | A new piece of per-user client data | add a `Store` method in `stock_research.html` (it auto-persists via `/api/store`) — don't invent a new endpoint |
 | A new async data view / loading state | use the skeleton helpers (`skeletonPage` / `skeletonBody` / `skelTable` / `skelCard` / `skelTiles`) — never a bare spinner or "Loading…" text for content (see Frontend notes → "Loading states") |
 
@@ -265,11 +401,17 @@ Read once in `config.py` (via `python-dotenv`); nothing else touches
 | `FMP_KEY` | Financial Modeling Prep key — powers every data endpoint. Data routes return **503** when unset. |
 | `ANTHROPIC_KEY` | Anthropic key — powers all `ai.py` features. Each returns an error string (callers fall back) when unset. |
 | `DATABASE_URL` | SQL database for accounts + all per-user data (`db.py`). **LOAD-BEARING — no graceful fallback.** When unset, falls back to a local SQLite file (`stockscope.db`) for dev. **Production MUST set this to a Postgres URL** — gunicorn's multiple workers would hit SQLite lock errors. (`postgres://` is auto-normalised to `postgresql://`.) |
-| `OPEN_SIGNUP` | `"1"` = anyone can self-register; `"0"`/unset = **invite-only** (a valid unused invite code is required). Flip to `"1"` to open public sign-up — no code change. |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Bootstrap admin, seeded at startup if that account doesn't exist. The admin mints invite codes via `POST /api/admin/invite`. Set both to create the first account; leave unset once it exists. |
+| `OPEN_SIGNUP` | `"1"` = anyone can self-register; `"0"`/unset = registration requires the shared `SIGNUP_CODE`. Overrides `SIGNUP_CODE` (fully open). |
+| `SIGNUP_CODE` | A single SHARED registration code — the gate for new accounts. When set (and `OPEN_SIGNUP` off), `/register` requires this exact code (constant-time compare; reusable by everyone you share it with). **With neither `OPEN_SIGNUP` nor `SIGNUP_CODE` set, registration is CLOSED.** (There is no admin account or per-user invite system — this is the only signup gate.) |
+| `PRO_EMAILS` | Comma-separated emails auto-promoted to the `'pro'` plan on login (the freemium stopgap until Stripe drives `users.plan`). Lets you flip your own account to full access without touching the DB. Everyone else defaults to `'free'`. |
 | `SECRET_KEY` | Flask session-signing key. Defaults to a random per-boot value, so logins drop on restart unless set. **Must be set to a fixed value once you run more than one worker/host**, or cookies signed by one don't validate on another. |
 | `COOKIE_SECURE` | `"1"`/unset = session cookie is HTTPS-only (production default). The local dev runner (`stock_server.py __main__`) forces it OFF so login works over `http://localhost`. |
 | `REDIS_URL` | Connection URL for the shared cache (`cache.py`). **If unset or unreachable, `config.REDIS` is None and the cache layer no-ops — the app runs identically without it.** On Railway, add a Redis service and reference its URL here. |
+| `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for transactional email (`mailer.py`). The region must match the verified SES identity. **If any is unset, the SES client stays None and every send no-ops** — email is never load-bearing. |
+| `MAIL_FROM` | The From header for outbound email, e.g. `StockScope <noreply@stock--scope.com>`. **Must be an address at the SES-verified domain.** Unset = email disabled (same no-op as missing AWS creds). |
+| `APP_BASE_URL` | Public base URL (no trailing slash), used to build links inside emails — the password-reset link and the welcome CTA — and the Google OAuth redirect URI. When unset, reset links + the OAuth redirect fall back to the request's host URL; the welcome button is omitted. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Web-client credentials for "Sign in with Google" (`routes.py`). The client's authorized redirect URI must be `{APP_BASE_URL}/auth/google/callback`. **If either is unset, the button is hidden and the /auth/google routes bounce to /login** — same degrade-to-off as Redis/SES. |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_ID` | Stripe billing for the Pro plan (`billing.py`). Secret API key, the webhook signing secret for `/api/stripe/webhook`, and the recurring $9.99 CAD price id. **If `STRIPE_SECRET_KEY`/`STRIPE_PRICE_ID` are unset, billing is disabled** — the freemium gates still work, the checkout/portal routes 503, and the SPA hides the Upgrade button. Test-mode and live-mode keys/price/webhook-secret are distinct. |
 | `PORT` | Dev-server port (`stock_server.py`). Defaults to `5000`. |
 
 `APP_PASSWORD` is **retired** — the single shared-password gate was replaced by
@@ -395,6 +537,12 @@ Nasdaq providers — names were scrubbed, nesting kept.)
        EPS + surprise). Cached per ticker, reset at end of each US/Eastern day. The
        chart's earnings markers AND `ai.summarize_news` both read it, so they share
        one cached fetch. `_earnings_history_build` is the uncached producer.
+     • `fmp._next_earnings_fmp` — the NEXT scheduled earnings date for one ticker
+       (the home page's "Earnings This Week" lookup box). Soonest report whose
+       actuals aren't in yet, from `/earnings` (which honours the symbol param,
+       unlike the global `/earnings-calendar`). Keyed `next-earnings:{ticker}`,
+       reset at end of each US/Eastern day. A legit "nothing scheduled" answer
+       (date=None) IS cached; a failed fetch is not.
      • `fmp._insider_activity_fmp` — the dedicated Insider Activity ("View All")
        page. Keyed per ticker (`insider_activity:{ticker}`), reset at end of each
        US/Eastern day. `_insider_activity_data` is the uncached producer: it
@@ -414,7 +562,7 @@ Nasdaq providers — names were scrubbed, nesting kept.)
        ~2,600 names, cached EOD-Eastern) is quoted in parallel /batch-quote
        chunks and ranked by today's move → `mkt:movers`, 2 min (gainers/losers
        by change% with a $10M dollar-volume floor, actives by dollar-volume).
-       General headlines → `mkt:news`, 10 min. The week's calendar bundle
+       General headlines → `mkt:news`, 2 min. The week's calendar bundle
        (`mkt:calendar`, EOD-Eastern reset) filters the global earnings feed to
        US major-exchange listings ranked by market cap via chunked
        /batch-quote calls and keeps high-impact US econ events; it ALSO keeps
@@ -423,6 +571,20 @@ Nasdaq providers — names were scrubbed, nesting kept.)
        re-run per home view on a no-Redis dev box. All market-wide →
        identical across users. `_market_overview_fmp` composes the four live
        pieces in parallel for `/api/market/overview`.
+     • `fmp._sector_overview_fmp` — the sector page bundle (`sector:{name}`,
+       10 min): today's performance + rank and trailing PE + rank (the PE
+       snapshot is its own `mkt:sector-pe` key, 2 min, shared shape with the
+       dashboard's `mkt:sectors`), a ~5-year (~1,260-session) cap-weighted
+       price series off the sector's SPDR ETF (`/historical-price-eod`, NOT the
+       equal-weighted /historical-sector-performance feed — that understates the
+       index badly over multi-year spans); the frontend rebases it to a
+       cumulative-return line and slices it into 1M/3M/6M/1Y/5Y views client-
+       side (one fetch serves every range), and the sector's constituents from
+       one `/company-screener` call (≥ $2B cap) with the 60 largest names
+       quoted in one `/batch-quote` for today's move → largest companies +
+       best/worst movers + industry breakdown. All market-wide → identical
+       across users. No probe; a flat 10-min TTL (intraday-ish data, a few
+       minutes stale is fine, matching the dashboard sector strip).
      • `fmp._etf_symbol_set` + `fmp._institution_index` — the universal search
        bar's classification indexes. `etf-symbol-list` (one ~14k-row /etf-list
        fetch) tags search results as ETFs; `inst-name-index:hr` (up to
@@ -457,9 +619,9 @@ Nasdaq providers — names were scrubbed, nesting kept.)
        call's transcript is immutable, so it uses a long TTL (`_TRANSCRIPT_TTL`,
        ~180d) — a new call is a new key and a fresh fetch, not a daily reset.
      • `ai.market_summary` — the home-page AI market brief
-       (`mkt:ai-summary`, 30 min): Claude bullets built from the
+       (`mkt:ai-summary`, 2 min): Claude bullets built from the
        already-cached `fmp.market_*` pieces. Single-flight caps the whole
-       user base at ~2 Claude calls per hour; the frontend hides the card
+       user base at ~30 Claude calls per hour; the frontend hides the card
        when this endpoint errors (e.g. no ANTHROPIC_KEY).
      (The first three used to be the in-process memo dicts in `ai.py`; they
      moved here so workers share them and they survive restarts.)
@@ -501,18 +663,26 @@ Nasdaq providers — names were scrubbed, nesting kept.)
   note. Mover rows and earnings chips route through `quickSearch(symbol)`.
 - **Universal search + asset-type dispatch.** Both search inputs (topbar +
   welcome screen) get a grouped typeahead via `attachSearchDropdown(inputId,
-  ddId, onSubmit)` (debounced `/api/search?q=` → Stocks / ETFs / Mutual Funds /
-  Institutions). Picking a symbol — or pressing Enter on a raw ticker — goes
-  through `searchStock()`, which fetches the profile FIRST and dispatches on
-  its `isEtf` / `isFund` flags: ETFs and mutual funds render via
+  ddId, onSubmit)` (debounced `/api/search?q=` → Sectors / Stocks / ETFs /
+  Mutual Funds / Institutions). Picking a symbol — or pressing Enter on a raw
+  ticker — goes through `searchStock()`, which fetches the profile FIRST and
+  dispatches on its `isEtf` / `isFund` flags: ETFs and mutual funds render via
   `loadFundPage`/`renderFundPage`, stocks continue down the original parallel
   fetch to `renderPage`. So the dropdown's type tags are cosmetic — a mistag
   self-corrects at dispatch. Institutions render via
   `showInstitutionPage(cik, name)` → `renderInstitutionPage` (keyed by CIK,
-  not ticker; not saved to recent tickers). When the typed text matches no
-  known symbol (`NOT_FOUND`), `showSimilarResults` renders the same /api/search
-  matches as a clickable grouped page instead of an error. The
-  fund/institution/similar renderers set `_chartTicker = null` so the
+  not ticker). Sectors (the 11 GICS sectors) render via `showSectorPage(name)`
+  → `renderSectorPage` (keyed by canonical sector name → `/api/sector?name=`);
+  a sector name typed directly into the bar is caught BEFORE the profile fetch
+  by `_canonicalSector()` (the frontend mirror of fmp.py's FMP_SECTORS +
+  `_SECTOR_ALIASES`). Both institutions and sectors DO appear in Recently
+  Searched: the `recent_tickers` list holds plain ticker strings AND
+  `{type:'inst', cik, name}` / `{type:'sector', name}` objects (saved by
+  `saveRecentInstitution` / `saveRecentSector`, reopened via
+  `quickInstitution(cik)` / `showSectorPage(name)`). When the typed text matches
+  no known symbol (`NOT_FOUND`), `showSimilarResults` renders the same
+  /api/search matches as a clickable grouped page instead of an error. The
+  fund/institution/sector/similar renderers set `_chartTicker = null` so the
   stock-only sub-pages (chart, fundamentals, analyst, 13F history) can't act
   on a stale ticker.
   inline `<script>`. Keys: `recent_tickers`, `ss_trades`, `ss_closed_trades`,
@@ -527,6 +697,14 @@ Nasdaq providers — names were scrubbed, nesting kept.)
   lets the rest of the SPA stay unchanged. A one-time import migrates any old
   localStorage data up on first login. A `fetch` wrapper redirects to `/login`
   on any `401` (expired session).
+- **Freemium gates (`Plan`).** A `Plan` module (next to `Store`) hydrates from
+  `GET /api/me` at boot — `Plan.isPro()`, `.remaining(feature)`, `.noteUse()`,
+  plus the front-end-enforced caps `MAX_STRATEGIES`/`MAX_TRADES`/`MAX_WATCHLIST`
+  (1 / 10 / 25). Gated features call `showUpgrade(msg)` (a modal) or render
+  `proLock(msg)` / `proBadge()` inline; a `402` from any Pro endpoint is the
+  "show the Upgrade nudge" signal. The server is the real enforcer — these are
+  UX only. Trade/strategy/watchlist caps (#8) are front-end-only by design (the
+  Store API is a dumb KV).
 - **Loading states (skeletons).** Any async area that will be REPLACED by fetched
   content must show a shimmer **skeleton** while it loads — never a bare spinner or
   bare "Loading…" text. Use the reusable helpers near `searchStock` in the inline

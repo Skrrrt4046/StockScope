@@ -26,18 +26,19 @@ SECURITY:
   Passwords are never stored or logged in plaintext. We store only a salted
   scrypt hash via werkzeug.security (ships with Flask — no extra dependency).
 
-Dependency position: leaf-ish — imports only `config` (for DATABASE_URL and the
-admin-seed vars), so it sits beside `cache` between `config` and the feature
-modules without forming a cycle.
+Dependency position: leaf-ish — imports only `config` (for DATABASE_URL), so it
+sits beside `cache` between `config` and the feature modules without forming a
+cycle.
 """
+import hashlib
 import json
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import (
     create_engine, MetaData, Table, Column,
     Integer, String, Text, Boolean, DateTime,
-    insert, select, update, delete, event,
+    insert, select, update, delete, event, inspect, PrimaryKeyConstraint,
 )
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -89,19 +90,72 @@ USERS = Table(
     'users', META,
     Column('id',            Integer, primary_key=True),
     Column('email',         String(320), unique=True, nullable=False),
+    # NOT NULL even for Google-created accounts: those get a hash of a random
+    # throwaway secret (create_google_user), which can never match a typed
+    # password — so password login is dead for them unless they mint a real
+    # one via the reset flow. Avoids a nullable-column migration + a None
+    # guard in verify_user.
     Column('password_hash', Text, nullable=False),
+    # Google's stable per-user id ("sub" claim) once the account has signed in
+    # with Google; NULL until then. Unique → one account per Google identity.
+    Column('google_sub',    String(64), unique=True, index=True, nullable=True),
+    # False until the user confirms ownership of their email via the link sent
+    # at registration. Password sign-ups start False and CAN'T log in until they
+    # confirm; Google sign-ups are created True (Google vouches for the address).
+    # Accounts that predate this column are grandfathered to True by the init_db
+    # migration, so the login gate never locks out an existing user.
+    Column('email_verified', Boolean, nullable=False, default=False),
+    # Subscription tier: 'free' (default) or 'pro'. Drives the freemium gates.
+    # Promoted via config.PRO_EMAILS on login, or by the Stripe webhook.
+    # Existing accounts are defaulted to 'free' by the init_db migration.
+    Column('plan',          String(16), nullable=False, default='free'),
+    # Stripe Customer id (cus_…) once the user starts a checkout; NULL otherwise.
+    # Maps subscription webhooks back to the account. Indexed for that lookup.
+    Column('stripe_customer_id', String(64), index=True, nullable=True),
+    # Vestigial: there is no admin account or admin-gated route anymore. The
+    # column stays (always False) because dropping it would be a destructive
+    # cross-dialect migration on the live DB for no user-visible gain; nothing
+    # reads it. Kept with default=False so inserts that omit it still satisfy
+    # the existing NOT NULL column on databases created before the admin was
+    # removed.
     Column('is_admin',      Boolean, nullable=False, default=False),
     Column('created_at',    DateTime, nullable=False, default=datetime.utcnow),
 )
 
-INVITES = Table(
-    'invites', META,
-    Column('code',       String(64), primary_key=True),
-    Column('created_by', Integer, nullable=True),
-    Column('used_by',    Integer, nullable=True),
+# Single-use password-reset tokens. Only a SHA-256 hash of the token is stored
+# (same reasoning as password hashes — a DB leak must not yield working reset
+# links); the raw token exists only in the emailed URL.
+PASSWORD_RESETS = Table(
+    'password_resets', META,
+    Column('token_hash', String(64), primary_key=True),
+    Column('user_id',    Integer, nullable=False, index=True),
+    Column('expires_at', DateTime, nullable=False),
     Column('used_at',    DateTime, nullable=True),
     Column('created_at', DateTime, nullable=False, default=datetime.utcnow),
 )
+
+# Single-use email-verification tokens — same hashed-token design as the
+# password-reset table. Confirms the user owns the address they registered with.
+EMAIL_VERIFICATIONS = Table(
+    'email_verifications', META,
+    Column('token_hash', String(64), primary_key=True),
+    Column('user_id',    Integer, nullable=False, index=True),
+    Column('expires_at', DateTime, nullable=False),
+    Column('used_at',    DateTime, nullable=True),
+    Column('created_at', DateTime, nullable=False, default=datetime.utcnow),
+)
+
+# Per-user lifetime usage counter for metered free-plan features (the AI caps:
+# 'analyze', 'strategy_describe', 'find_setups'). Server-only — NOT the
+# frontend-writable user_kv — so a free user can't reset their own quota.
+FEATURE_USAGE = Table(
+    'feature_usage', META,
+    Column('user_id',    Integer, nullable=False),
+    Column('feature',    String(48), nullable=False),
+    Column('count',      Integer, nullable=False, default=0),
+    Column('updated_at', DateTime, nullable=False, default=datetime.utcnow),
+)
+FEATURE_USAGE.append_constraint(PrimaryKeyConstraint('user_id', 'feature'))
 
 # Full analysis snapshots, one row per saved run. Replaces analysis_history.json
 # (and resolves its read-modify-write race + cross-user leak): rows are isolated
@@ -142,17 +196,18 @@ def _user_row_to_dict(row):
     if row is None:
         return None
     return {
-        'id':       row.id,
-        'email':    row.email,
-        'is_admin': bool(row.is_admin),
+        'id':    row.id,
+        'email': row.email,
+        'email_verified': bool(row.email_verified),
+        'plan':  row.plan or 'free',
+        'stripe_customer_id': row.stripe_customer_id,
     }
 
 
 # ── Init / bootstrap ──────────────────────────────────────────
 def init_db():
-    """Create tables if absent and seed the bootstrap admin from
-    ADMIN_EMAIL/ADMIN_PASSWORD when that account doesn't exist yet. Idempotent
-    and safe to call once per worker process at startup."""
+    """Create tables if absent. Idempotent and safe to call once per worker
+    process at startup."""
     # Report which backend we're actually on (password masked) so a silent
     # SQLite fallback — vs the intended Postgres — is obvious in the logs.
     print(f'  [db] engine: {ENGINE.url.render_as_string(hide_password=True)}')
@@ -162,39 +217,76 @@ def init_db():
 
     META.create_all(ENGINE)
 
-    if config.ADMIN_EMAIL and config.ADMIN_PASSWORD:
-        existing = get_user_by_email(config.ADMIN_EMAIL)
-        if existing is None:
-            try:
-                create_user(config.ADMIN_EMAIL, config.ADMIN_PASSWORD, is_admin=True)
-                print(f'  [db] seeded bootstrap admin {config.ADMIN_EMAIL}')
-            except ValueError:
-                pass   # lost a race with another worker — the admin now exists
-        else:
-            # Keep the bootstrap admin synced to the env vars on every boot:
-            # ensure the admin flag is set, AND reset the password whenever it no
-            # longer matches ADMIN_PASSWORD. This makes ADMIN_PASSWORD the source
-            # of truth — change it on the host, redeploy, and the login password
-            # rotates. The verify_user check skips the write when nothing changed,
-            # so a normal restart costs no DB write and logs nothing.
-            updates = {}
-            if not existing['is_admin']:
-                updates['is_admin'] = True
-            if verify_user(config.ADMIN_EMAIL, config.ADMIN_PASSWORD) is None:
-                updates['password_hash'] = generate_password_hash(config.ADMIN_PASSWORD)
-            if updates:
-                with ENGINE.begin() as conn:
-                    conn.execute(update(USERS).where(USERS.c.id == existing['id'])
-                                 .values(**updates))
-                if 'password_hash' in updates:
-                    print('  [db] reset bootstrap admin password from ADMIN_PASSWORD')
-    else:
-        print('  [db] ADMIN_EMAIL/ADMIN_PASSWORD not set - no bootstrap admin '
-              'seeded (invite-only signup will have no one to mint invites).')
+    # Lightweight migration: create_all only adds missing TABLES, so a column
+    # added to an existing table is ALTERed in here. Currently just
+    # users.google_sub (the Google sign-in link). The index statement matches
+    # the one create_all emits for fresh databases, so both paths converge.
+    with ENGINE.connect() as conn:
+        existing_cols = {c['name'] for c in inspect(conn).get_columns('users')}
+    if 'google_sub' not in existing_cols:
+        # ADD COLUMN isn't guarded by IF NOT EXISTS (unsupported on SQLite), and
+        # gunicorn boots several workers that all run this — so a sibling worker
+        # can add the column between our check and our ALTER. Tolerate that one
+        # race by re-checking: swallow the error only if the column now exists.
+        try:
+            with ENGINE.begin() as conn:
+                conn.exec_driver_sql('ALTER TABLE users ADD COLUMN google_sub VARCHAR(64)')
+            print('  [db] migrated: added users.google_sub')
+        except Exception:
+            with ENGINE.connect() as conn:
+                if 'google_sub' not in {c['name'] for c in inspect(conn).get_columns('users')}:
+                    raise
+        # CREATE … IF NOT EXISTS is already idempotent, so it's race-safe as-is.
+        with ENGINE.begin() as conn:
+            conn.exec_driver_sql(
+                'CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub '
+                'ON users (google_sub)')
+
+    if 'email_verified' not in existing_cols:
+        # Same race-safe ALTER as above. The ADD + grandfather UPDATE run in one
+        # transaction: every account that predates this column is set verified
+        # (so the new login gate can't lock out existing users), while rows
+        # inserted AFTER the column exists keep their False (WHERE … IS NULL
+        # leaves them untouched).
+        try:
+            with ENGINE.begin() as conn:
+                conn.exec_driver_sql('ALTER TABLE users ADD COLUMN email_verified BOOLEAN')
+                conn.exec_driver_sql('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL')
+            print('  [db] migrated: added users.email_verified (existing users grandfathered)')
+        except Exception:
+            with ENGINE.connect() as conn:
+                if 'email_verified' not in {c['name'] for c in inspect(conn).get_columns('users')}:
+                    raise
+
+    if 'plan' not in existing_cols:
+        # Same race-safe ALTER + backfill. Every pre-existing account becomes
+        # 'free'; promote yourself via config.PRO_EMAILS (or Stripe later).
+        try:
+            with ENGINE.begin() as conn:
+                conn.exec_driver_sql('ALTER TABLE users ADD COLUMN plan VARCHAR(16)')
+                conn.exec_driver_sql("UPDATE users SET plan = 'free' WHERE plan IS NULL")
+            print('  [db] migrated: added users.plan')
+        except Exception:
+            with ENGINE.connect() as conn:
+                if 'plan' not in {c['name'] for c in inspect(conn).get_columns('users')}:
+                    raise
+
+    if 'stripe_customer_id' not in existing_cols:
+        try:
+            with ENGINE.begin() as conn:
+                conn.exec_driver_sql('ALTER TABLE users ADD COLUMN stripe_customer_id VARCHAR(64)')
+                conn.exec_driver_sql(
+                    'CREATE INDEX IF NOT EXISTS ix_users_stripe_customer_id '
+                    'ON users (stripe_customer_id)')
+            print('  [db] migrated: added users.stripe_customer_id')
+        except Exception:
+            with ENGINE.connect() as conn:
+                if 'stripe_customer_id' not in {c['name'] for c in inspect(conn).get_columns('users')}:
+                    raise
 
 
 # ── Users / auth ──────────────────────────────────────────────
-def create_user(email, password, is_admin=False):
+def create_user(email, password):
     """Create a user with a salted scrypt password hash. Returns the new user
     dict. Raises ValueError('email-taken') if the email already exists."""
     email = _norm_email(email)
@@ -203,10 +295,10 @@ def create_user(email, password, is_admin=False):
         with ENGINE.begin() as conn:
             res = conn.execute(insert(USERS).values(
                 email=email, password_hash=pw_hash,
-                is_admin=bool(is_admin), created_at=datetime.utcnow(),
+                created_at=datetime.utcnow(),
             ))
             new_id = res.inserted_primary_key[0]
-        return {'id': new_id, 'email': email, 'is_admin': bool(is_admin)}
+        return {'id': new_id, 'email': email}
     except IntegrityError:
         raise ValueError('email-taken')
 
@@ -224,8 +316,7 @@ def get_user_by_id(user_id):
 
 
 def delete_user(user_id):
-    """Remove a user row. Used to roll back a just-created account when invite
-    redemption loses a race (so we never leave an orphan account behind)."""
+    """Remove a user row by id."""
     with ENGINE.begin() as conn:
         conn.execute(delete(USERS).where(USERS.c.id == user_id))
 
@@ -243,44 +334,261 @@ def verify_user(email, password):
     return _user_row_to_dict(row)
 
 
-# ── Invites ───────────────────────────────────────────────────
-def create_invite(created_by):
-    """Mint a single-use invite code (admin action). Returns the code string."""
-    code = secrets.token_urlsafe(12)
+# ── Plan / freemium ───────────────────────────────────────────
+def set_user_plan(user_id, plan):
+    """Set a user's subscription tier ('free' or 'pro'). Called by the
+    PRO_EMAILS promotion on login and by the Stripe webhook."""
     with ENGINE.begin() as conn:
-        conn.execute(insert(INVITES).values(
-            code=code, created_by=created_by, created_at=datetime.utcnow(),
-        ))
-    return code
+        conn.execute(update(USERS).where(USERS.c.id == user_id).values(plan=plan))
 
 
-def invite_is_open(code):
-    """True if `code` exists and is unused. Read-only pre-check so register can
-    reject a bad code BEFORE creating the user (consume_invite does the atomic
-    claim afterwards to settle races)."""
-    code = (code or '').strip()
-    if not code:
-        return False
+def set_stripe_customer_id(user_id, customer_id):
+    """Link a Stripe Customer to a user (set when a checkout completes)."""
+    with ENGINE.begin() as conn:
+        conn.execute(update(USERS).where(USERS.c.id == user_id)
+                     .values(stripe_customer_id=customer_id))
+
+
+def get_user_by_stripe_customer_id(customer_id):
+    """Resolve a Stripe Customer id back to its account — how subscription
+    webhooks (which carry only the customer, not our user_id) find the user."""
+    if not customer_id:
+        return None
     with ENGINE.connect() as conn:
-        row = conn.execute(
-            select(INVITES.c.used_by).where(INVITES.c.code == code)
-        ).first()
-    return row is not None and row.used_by is None
+        row = conn.execute(select(USERS)
+                           .where(USERS.c.stripe_customer_id == customer_id)).first()
+    return _user_row_to_dict(row)
 
 
-def consume_invite(code, user_id):
-    """Atomically mark an unused invite as used by `user_id`. Returns True only
-    if it was unused (so a code can't be redeemed twice, even under a race)."""
-    code = (code or '').strip()
-    if not code:
-        return False
+def get_feature_usage(user_id, feature):
+    """Lifetime use count of a metered feature for a user (0 if never used)."""
+    with ENGINE.connect() as conn:
+        n = conn.execute(select(FEATURE_USAGE.c.count).where(
+            (FEATURE_USAGE.c.user_id == user_id) &
+            (FEATURE_USAGE.c.feature == feature))).scalar()
+    return int(n or 0)
+
+
+def get_all_feature_usage(user_id):
+    """All metered-feature counts for a user, as {feature: count}."""
+    with ENGINE.connect() as conn:
+        rows = conn.execute(select(FEATURE_USAGE.c.feature, FEATURE_USAGE.c.count)
+                            .where(FEATURE_USAGE.c.user_id == user_id)).all()
+    return {r.feature: int(r.count) for r in rows}
+
+
+def incr_feature_usage(user_id, feature):
+    """Increment a user's lifetime use count for a feature by 1. Portable
+    update-then-insert (same pattern as set_kv), composite PK guards the race."""
+    now = datetime.utcnow()
     with ENGINE.begin() as conn:
         res = conn.execute(
-            update(INVITES)
-            .where((INVITES.c.code == code) & (INVITES.c.used_by.is_(None)))
-            .values(used_by=user_id, used_at=datetime.utcnow())
+            update(FEATURE_USAGE)
+            .where((FEATURE_USAGE.c.user_id == user_id) & (FEATURE_USAGE.c.feature == feature))
+            .values(count=FEATURE_USAGE.c.count + 1, updated_at=now))
+        if res.rowcount == 0:
+            try:
+                conn.execute(insert(FEATURE_USAGE).values(
+                    user_id=user_id, feature=feature, count=1, updated_at=now))
+            except IntegrityError:
+                conn.execute(
+                    update(FEATURE_USAGE)
+                    .where((FEATURE_USAGE.c.user_id == user_id) & (FEATURE_USAGE.c.feature == feature))
+                    .values(count=FEATURE_USAGE.c.count + 1, updated_at=now))
+
+
+# ── Google sign-in ────────────────────────────────────────────
+# Account resolution for a Google OIDC identity (routes' /auth/google/callback
+# is the only caller, and only with a Google-VERIFIED email). Policy:
+#   1. google_sub match            → that account (the normal repeat sign-in).
+#   2. else email match            → link the sub to that account (a password
+#                                    user's first "Sign in with Google").
+#   3. else                        → no account; the route decides whether
+#                                    sign-up is allowed (OPEN_SIGNUP).
+def get_user_by_google_sub(sub):
+    if not sub:
+        return None
+    with ENGINE.connect() as conn:
+        row = conn.execute(select(USERS).where(USERS.c.google_sub == sub)).first()
+    return _user_row_to_dict(row)
+
+
+def find_or_link_google_user(sub, email):
+    """Resolve a Google identity to an existing account (steps 1–2 above).
+    Returns the user dict, or None when no account exists for either key."""
+    user = get_user_by_google_sub(sub)
+    if user:
+        return user
+    email = _norm_email(email)
+    with ENGINE.begin() as conn:
+        row = conn.execute(select(USERS).where(USERS.c.email == email)).first()
+        if row is None:
+            return None
+        # Google has verified this email, so linking also confirms it — handy
+        # if the account was a password sign-up that never confirmed.
+        conn.execute(update(USERS).where(USERS.c.id == row.id)
+                     .values(google_sub=sub, email_verified=True))
+    return _user_row_to_dict(row)
+
+
+def create_google_user(email, sub):
+    """Create an account for a first-time Google sign-in (step 3, only when
+    sign-up is open). The password column gets a hash of a random throwaway
+    secret — see the USERS schema note — so Google (or a password minted later
+    via the reset flow) is the only way in."""
+    email = _norm_email(email)
+    try:
+        with ENGINE.begin() as conn:
+            res = conn.execute(insert(USERS).values(
+                email=email,
+                password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+                google_sub=sub, email_verified=True, created_at=datetime.utcnow(),
+            ))
+            new_id = res.inserted_primary_key[0]
+        return {'id': new_id, 'email': email}
+    except IntegrityError:
+        # Lost a creation race (double-submit) — the account exists now, so
+        # resolve it the normal way instead.
+        return find_or_link_google_user(sub, email)
+
+
+# ── Password reset ────────────────────────────────────────────
+# Flow: /forgot-password mints a token and emails it; /reset-password redeems
+# it. The token is high-entropy (secrets.token_urlsafe(32)), so a fast SHA-256
+# is the right hash — scrypt's brute-force resistance only matters for
+# low-entropy secrets like passwords.
+RESET_TOKEN_TTL_MINUTES = 60
+
+
+def _hash_reset_token(token):
+    return hashlib.sha256((token or '').encode()).hexdigest()
+
+
+def create_password_reset(user_id):
+    """Mint a single-use, 1-hour reset token for a user and return the RAW
+    token (for the emailed link). Only its hash is stored. Any earlier tokens
+    for the same user are dropped — exactly one outstanding link at a time."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.utcnow()
+    with ENGINE.begin() as conn:
+        conn.execute(delete(PASSWORD_RESETS)
+                     .where(PASSWORD_RESETS.c.user_id == user_id))
+        conn.execute(insert(PASSWORD_RESETS).values(
+            token_hash=_hash_reset_token(token), user_id=user_id,
+            expires_at=now + timedelta(minutes=RESET_TOKEN_TTL_MINUTES),
+            created_at=now,
+        ))
+    return token
+
+
+def get_reset_user_id(token):
+    """The user_id a token belongs to, if it exists, is unused, and is
+    unexpired — else None. Read-only pre-check (used by the GET form);
+    consume_password_reset does the atomic claim."""
+    with ENGINE.connect() as conn:
+        row = conn.execute(
+            select(PASSWORD_RESETS.c.user_id, PASSWORD_RESETS.c.expires_at,
+                   PASSWORD_RESETS.c.used_at)
+            .where(PASSWORD_RESETS.c.token_hash == _hash_reset_token(token))
+        ).first()
+    if row is None or row.used_at is not None or row.expires_at <= datetime.utcnow():
+        return None
+    return row.user_id
+
+
+def consume_password_reset(token, new_password):
+    """Atomically claim a valid token and set its user's password to
+    `new_password`. Returns the user dict on success, None if the token is
+    missing/used/expired. The guarded UPDATE settles double-submit races —
+    only one claim can see rowcount == 1."""
+    th = _hash_reset_token(token)
+    now = datetime.utcnow()
+    with ENGINE.begin() as conn:
+        res = conn.execute(
+            update(PASSWORD_RESETS)
+            .where((PASSWORD_RESETS.c.token_hash == th) &
+                   (PASSWORD_RESETS.c.used_at.is_(None)) &
+                   (PASSWORD_RESETS.c.expires_at > now))
+            .values(used_at=now)
         )
-    return res.rowcount == 1
+        if res.rowcount != 1:
+            return None
+        user_id = conn.execute(
+            select(PASSWORD_RESETS.c.user_id)
+            .where(PASSWORD_RESETS.c.token_hash == th)
+        ).scalar()
+        conn.execute(update(USERS).where(USERS.c.id == user_id)
+                     .values(password_hash=generate_password_hash(new_password)))
+        row = conn.execute(select(USERS).where(USERS.c.id == user_id)).first()
+    return _user_row_to_dict(row)
+
+
+# ── Email verification ────────────────────────────────────────
+# Same hashed single-use token design as password reset. New password sign-ups
+# start email_verified=False and must click the emailed link before they can log
+# in; consume_email_verification flips the flag.
+VERIFICATION_TOKEN_TTL_HOURS = 24
+
+
+def _hash_verification_token(token):
+    return hashlib.sha256((token or '').encode()).hexdigest()
+
+
+def create_email_verification(user_id):
+    """Mint a single-use 24-hour verification token and return the RAW token
+    (for the emailed link). Only its hash is stored; any earlier token for the
+    user is dropped, so a resend invalidates the previous link."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.utcnow()
+    with ENGINE.begin() as conn:
+        conn.execute(delete(EMAIL_VERIFICATIONS)
+                     .where(EMAIL_VERIFICATIONS.c.user_id == user_id))
+        conn.execute(insert(EMAIL_VERIFICATIONS).values(
+            token_hash=_hash_verification_token(token), user_id=user_id,
+            expires_at=now + timedelta(hours=VERIFICATION_TOKEN_TTL_HOURS),
+            created_at=now,
+        ))
+    return token
+
+
+def get_verification_user_id(token):
+    """The user_id a verification token belongs to if it's valid (exists,
+    unused, unexpired), else None. Read-only pre-check for the GET confirm
+    page; consume_email_verification does the atomic claim."""
+    with ENGINE.connect() as conn:
+        row = conn.execute(
+            select(EMAIL_VERIFICATIONS.c.user_id, EMAIL_VERIFICATIONS.c.expires_at,
+                   EMAIL_VERIFICATIONS.c.used_at)
+            .where(EMAIL_VERIFICATIONS.c.token_hash == _hash_verification_token(token))
+        ).first()
+    if row is None or row.used_at is not None or row.expires_at <= datetime.utcnow():
+        return None
+    return row.user_id
+
+
+def consume_email_verification(token):
+    """Atomically claim a valid token and mark its user's email verified.
+    Returns the user dict on success, None if missing/used/expired."""
+    th = _hash_verification_token(token)
+    now = datetime.utcnow()
+    with ENGINE.begin() as conn:
+        res = conn.execute(
+            update(EMAIL_VERIFICATIONS)
+            .where((EMAIL_VERIFICATIONS.c.token_hash == th) &
+                   (EMAIL_VERIFICATIONS.c.used_at.is_(None)) &
+                   (EMAIL_VERIFICATIONS.c.expires_at > now))
+            .values(used_at=now)
+        )
+        if res.rowcount != 1:
+            return None
+        user_id = conn.execute(
+            select(EMAIL_VERIFICATIONS.c.user_id)
+            .where(EMAIL_VERIFICATIONS.c.token_hash == th)
+        ).scalar()
+        conn.execute(update(USERS).where(USERS.c.id == user_id)
+                     .values(email_verified=True))
+        row = conn.execute(select(USERS).where(USERS.c.id == user_id)).first()
+    return _user_row_to_dict(row)
 
 
 # ── Analysis history ──────────────────────────────────────────
@@ -411,6 +719,6 @@ def delete_kv(user_id, key):
             (USER_KV.c.user_id == user_id) & (USER_KV.c.key == key)))
 
 
-# Create tables + seed admin as soon as this module is imported, so every
-# worker process has a ready database before it serves a request.
+# Create tables as soon as this module is imported, so every worker process
+# has a ready database before it serves a request.
 init_db()
