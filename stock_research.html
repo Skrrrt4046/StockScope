@@ -4089,7 +4089,39 @@ const Nav = {
     },
 };
 
+// The in-page sub-views are full-screen OVERLAYS (`.active`) that sit on top of
+// #main without their own history entry. So on a back/forward, the destination
+// page gets rebuilt UNDER the overlay and nothing visibly changes. Before
+// rendering the popped state we tear down any open overlay so the destination is
+// actually shown. We use each overlay's FULL close (e.g. hideInstitutionalActivity,
+// not the partial iaBack the Esc key uses) since a browser-Back exits the whole
+// sub-view, not one nested level. Children (transcript/analyst/insider open on
+// top of Company Profile) are listed before their parent so the stack unwinds.
+const _OVERLAY_CLOSERS = [
+    ['transcriptPage',     () => hideTranscriptPage()],
+    ['analystPage',        () => hideAnalystActivity()],
+    ['insiderPage',        () => hideInsiderPage()],
+    ['fundamentalsPage',   () => hideFundamentals()],
+    ['institutionalPage',  () => hideInstitutionalActivity()],
+    ['chartPage',          () => hideChart()],
+    ['visualizeTradePage', () => hideVisualizeTrade()],
+    ['viewTradePage',      () => hideViewTrade()],
+    ['analyzePage',        () => hideAnalyzePage()],
+    ['aiSuggestPage',      () => hideAISuggestions()],
+    ['trackTradesPage',    () => hideTrackedTrades()],
+];
+function _closeOpenOverlays() {
+    let closed = false;
+    for (const [id, close] of _OVERLAY_CLOSERS) {
+        const el = document.getElementById(id);
+        if (el && el.classList.contains('active')) { close(); closed = true; }
+    }
+    if (closed) document.body.style.overflow = '';   // ensure the scroll lock is lifted
+    return closed;
+}
+
 window.addEventListener('popstate', (e) => {
+    _closeOpenOverlays();
     Nav.render(e.state || Nav.parseHash());
 });
 
