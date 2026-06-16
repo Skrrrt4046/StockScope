@@ -2131,8 +2131,9 @@ def _market_sectors_build():
     walk back from today until a session answers. Rows arrive one per sector
     PER EXCHANGE; average them into a single per-sector figure."""
     rows, used = None, ''
+    today = cache.eastern_today()
     for back in range(6):
-        d = (datetime.utcnow() - timedelta(days=back)).strftime('%Y-%m-%d')
+        d = (today - timedelta(days=back)).strftime('%Y-%m-%d')
         rows = _fmp_get('/sector-performance-snapshot', date=d)
         if rows:
             used = d
@@ -2220,8 +2221,9 @@ def _sector_pe_build():
     """Per-sector trailing P/E for the most recent trading day, averaged across
     exchanges (same shape/date-walk as _market_sectors_build). None on failure."""
     rows, used = None, ''
+    today = cache.eastern_today()
     for back in range(6):
-        d = (datetime.utcnow() - timedelta(days=back)).strftime('%Y-%m-%d')
+        d = (today - timedelta(days=back)).strftime('%Y-%m-%d')
         rows = _fmp_get('/sector-pe-snapshot', date=d)
         if rows:
             used = d

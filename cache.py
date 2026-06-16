@@ -127,6 +127,16 @@ except Exception as _e:
     _EASTERN = None
 
 
+def eastern_today():
+    """Today's date in US/Eastern (the market's timezone) as a `date`. Use this
+    instead of `datetime.utcnow().date()` for "the most recent trading day": UTC
+    rolls to the next day at 8pm Eastern (7pm during DST), so a UTC-based date
+    walk shows tomorrow's date for the last few evening hours of every day."""
+    if _EASTERN is not None:
+        return datetime.now(_EASTERN).date()                 # DST-aware (preferred)
+    return (datetime.utcnow() - timedelta(hours=4)).date()   # fallback: approx EDT
+
+
 def seconds_until_eod_eastern():
     """Seconds from now until the next midnight in US/Eastern (the market's
     timezone). Used as the `ttl` for caches that should reset at the end of each

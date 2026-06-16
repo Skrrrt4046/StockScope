@@ -281,10 +281,11 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #     counted, so analysing a quiet period is free).
                    #     `_AI_PRO_ONLY` (events) →
                    #     402; market/summary + strategy/find-auto are
-                   #     requires_pro; company-description returns a pro_required
-                   #     marker for free (NO raw-FMP fallback — the page shows a
-                   #     "blocked" nudge); earnings-transcript still degrades to
-                   #     the transcript text minus the AI summary. Data trims live in
+                   #     requires_pro; company-description AND earnings-transcript
+                   #     return a pro_required marker for free (NO data fallback —
+                   #     the page shows a "blocked" nudge; the transcript gates the
+                   #     whole feature, both the AI summary and the raw transcript
+                   #     text, and skips FMP entirely for free). Data trims live in
                    #     plan-aware `_ep_*` adapters: `_ep_fundamentals` (3yr/6q),
                    #     `_ep_institutional_activity` (8 quarters; the stream route
                    #     too). 402 is the SPA's "show Upgrade nudge" signal.

@@ -10493,6 +10493,7 @@ let _fpDescProBlocked = false;         // free plan: AI company summary is Pro-g
 // loading placeholder until the parallel fetch resolves.
 let _fpTranscriptPending = false;      // true while the transcript fetch is in flight
 let _fpTranscriptResult  = null;       // resolved {date, period, year, content}, null if absent
+let _fpTranscriptProBlocked = false;   // true when the free plan blocked the transcript (Pro feature)
 
 async function showFundamentals() {
     if (!_chartTicker) return;
@@ -10512,6 +10513,7 @@ async function showFundamentals() {
     // description, since the transcript also arrives after the bulk payload.
     _fpTranscriptPending = true;
     _fpTranscriptResult  = null;
+    _fpTranscriptProBlocked = false;
 
     // Fire the description reformat in parallel with the bulk fundamentals
     // fetch. Claude takes a few extra seconds — we don't want to block the
@@ -10574,6 +10576,7 @@ async function showFundamentals() {
 
     _fpTranscriptPending = false;
     _fpTranscriptResult  = transcriptData?.transcript || null;
+    _fpTranscriptProBlocked = !!(transcriptData && transcriptData.pro_required);
 
     // Targeted swap of just the transcript block, so the user isn't bounced
     // to the top of the page while reading another section.
@@ -10604,6 +10607,9 @@ function _fpTranscriptInner() {
     if (_fpTranscriptPending) {
         return `<div class="fp-transcript fp-transcript-loading">${skelLines(3)}</div>`;
     }
+    if (_fpTranscriptProBlocked) {            // free plan: the whole transcript is Pro-only
+        return `<div class="fp-transcript">${proLock('The latest earnings transcript & AI summary are a Pro feature.')}</div>`;
+    }
     if (!_fpTranscriptResult || !_fpTranscriptResult.content) {
         return `<div class="fp-transcript fp-transcript-empty">No earnings call transcript available for this company.</div>`;
     }
@@ -10611,12 +10617,13 @@ function _fpTranscriptInner() {
     const dateStr = _fpFmtDate(t.date) || escHtml(t.date || '—');
     const label   = [t.period, t.year].filter(Boolean).join(' ');
 
+    // Only Pro users reach this point — the whole transcript is gated for free
+    // (see the _fpTranscriptProBlocked short-circuit above), so a missing
+    // summary here means Claude failed, not a plan limit.
     const points = Array.isArray(t.summary_points) ? t.summary_points : [];
     const summaryHtml = points.length
         ? `<ul class="fp-transcript-summary-list">${points.map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
-        : (!Plan.isPro()
-            ? `<div style="margin:0 0 16px">${proLock('AI transcript summaries are a Pro feature — the full transcript is below.')}</div>`
-            : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`);
+        : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`;
 
     return `<div class="fp-transcript">
         <div class="fp-transcript-meta">

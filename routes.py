@@ -1313,13 +1313,14 @@ def _ep_earnings_transcript(ticker):
     """Fetch the latest earnings-call transcript and add a Claude-generated
     bullet summary. The raw `content` field is always included so the frontend
     can open a full-transcript page without a second round-trip."""
+    # Free plan: the earnings transcript (both the AI bullet summary AND the raw
+    # transcript text) is Pro-only. We don't hit FMP at all — the frontend shows
+    # a "blocked, upgrade" nudge (same pattern as company-description).
+    if not _is_pro():
+        return json_ok({'transcript': None, 'pro_required': True})
     t = _earnings_transcript_data(ticker)
     if not t:
         return json_ok({'transcript': None})
-    # Free plan: return the transcript text but skip the Claude bullet summary.
-    if not _is_pro():
-        t['summary_points'] = None
-        return json_ok({'transcript': t})
     summary_points = ai.summarize_earnings_transcript(
         ticker, t.get('date', ''), t['content']
     )
@@ -1368,9 +1369,10 @@ _API_FMP_REQUIRED = {
 }
 
 # Per-ticker Claude endpoints that are Pro-only on the free plan (free → 402).
-# company-description + earnings-transcript are deliberately excluded — they
-# degrade to their non-AI data for free instead (see their adapters). `summarize`
-# (the News-on-Chart "Analyze Period" summary) is NOT here either: it's the
-# metered News-on-Chart feature (2 free analyses), gated inside `_ep_summarize`
-# — which counts a use only when the run actually finds news/earnings.
+# company-description + earnings-transcript are deliberately excluded — they're
+# Pro-only too, but hand-roll a 200 `pro_required` marker in their adapters
+# (so the frontend shows an inline "blocked, upgrade" nudge rather than a 402).
+# `summarize` (the News-on-Chart "Analyze Period" summary) is NOT here either:
+# it's the metered News-on-Chart feature (2 free analyses), gated inside
+# `_ep_summarize` — which counts a use only when the run actually finds news/earnings.
 _AI_PRO_ONLY = {'events'}
