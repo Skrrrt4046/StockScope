@@ -3994,7 +3994,16 @@ if (window.location.protocol === 'file:') {
     // during hydrate is caught by the fetch guard above and redirects to login.
     document.getElementById('main').innerHTML =
         '<div class="welcome"><p style="margin-top:40px;color:var(--text-dim)">Loading your workspace…</p></div>';
-    Promise.all([Store._hydrate(), Plan._hydrate()]).then(() => { _renderBillingNav(); renderWelcome(); _handleBillingReturn(); });
+    Promise.all([Store._hydrate(), Plan._hydrate()]).then(() => {
+        _renderBillingNav();
+        // Restore the view named by the URL hash (deep link / reload / shared
+        // link), seeding history.state for this first entry so back/forward and
+        // a later return-to-home behave. Nav.render draws it without re-pushing.
+        const initial = Nav.parseHash();
+        Nav.replace(initial);
+        Nav.render(initial);
+        _handleBillingReturn();
+    });
 }
 
 attachSearchDropdown('tickerInput', 'searchDDtop', searchStock);
@@ -4006,8 +4015,83 @@ function quickSearch(t) {
 
 function goHome() {
     document.getElementById('tickerInput').value = '';
+    Nav.push({ type: 'home' });
     renderWelcome();
 }
+
+// ── Browser history / back-forward navigation ────────────────
+// The SPA swaps views in place, so without this Chrome's back/forward arrows
+// have nothing to act on. We push one history entry per top-level view (home,
+// ticker, institution, sector) carrying BOTH a state object (rich — keeps the
+// institution name) and a hash URL (#t/AAPL, #i/<cik>, #s/<sector>) so the
+// arrows work AND a page is reload-/share-safe. The existing nav functions
+// (searchStock / showInstitutionPage / showSectorPage / goHome) each call
+// Nav.push synchronously before their first await; on a back/forward we set
+// `restoring` so re-running them doesn't push a duplicate entry. Scope is the
+// top-level pages only — the in-page sub-views (fundamentals, analyst, 13F
+// history, transcript, "View All" overlays) keep their own ← Back buttons.
+const Nav = {
+    restoring: false,
+    _url(st) {
+        if (!st || st.type === 'home') return location.pathname + location.search;
+        if (st.type === 'ticker') return '#t/' + encodeURIComponent(st.ticker);
+        if (st.type === 'inst')   return '#i/' + encodeURIComponent(st.cik);
+        if (st.type === 'sector') return '#s/' + encodeURIComponent(st.name);
+        return location.pathname + location.search;
+    },
+    _same(a, b) {
+        return !!a && !!b && a.type === b.type &&
+            a.ticker === b.ticker && String(a.cik) === String(b.cik) && a.name === b.name;
+    },
+    push(st) {
+        if (this.restoring) return;            // came from a back/forward — don't re-push
+        if (this._same(history.state, st)) return;   // collapse duplicate consecutive views
+        history.pushState(st, '', this._url(st));
+    },
+    replace(st) {
+        history.replaceState(st, '', this._url(st));
+    },
+    // Build a state from the current URL hash, for reloads and shared links.
+    parseHash() {
+        const h = location.hash.replace(/^#/, '');
+        if (!h) return { type: 'home' };
+        const slash = h.indexOf('/');
+        const tag = slash === -1 ? h : h.slice(0, slash);
+        const val = slash === -1 ? '' : decodeURIComponent(h.slice(slash + 1));
+        if (tag === 't' && val) return { type: 'ticker', ticker: val.toUpperCase() };
+        if (tag === 'i' && val) return { type: 'inst', cik: val, name: '' };
+        if (tag === 's' && val) return { type: 'sector', name: val };
+        return { type: 'home' };
+    },
+    // Render a state WITHOUT pushing a new entry (used on boot + popstate).
+    render(st) {
+        this.restoring = true;
+        try {
+            switch (st && st.type) {
+                case 'ticker': {
+                    const inp = document.getElementById('tickerInput');
+                    if (inp) inp.value = st.ticker;
+                    searchStock();
+                    break;
+                }
+                case 'inst':   showInstitutionPage(st.cik, st.name || ''); break;
+                case 'sector': showSectorPage(st.name); break;
+                default: {
+                    const inp = document.getElementById('tickerInput');
+                    if (inp) inp.value = '';
+                    renderWelcome();
+                    break;
+                }
+            }
+        } finally {
+            this.restoring = false;
+        }
+    },
+};
+
+window.addEventListener('popstate', (e) => {
+    Nav.render(e.state || Nav.parseHash());
+});
 
 // ── Scroll-position memory ───────────────────────────────────
 // Lets "back" navigation land the user exactly where they were instead of
@@ -7414,6 +7498,10 @@ async function searchStock() {
     const sectorMatch = _canonicalSector(ticker);
     if (sectorMatch) { showSectorPage(sectorMatch); return; }
 
+    // One history entry for this ticker view (stock OR fund — the type dispatch
+    // below resolves which, and a back/forward replays it through here).
+    Nav.push({ type: 'ticker', ticker });
+
     if (_searchController) _searchController.abort();
     _searchController = new AbortController();
     const { signal } = _searchController;
@@ -7793,6 +7881,7 @@ let _ihSearch     = '';      // free-text symbol/company search
 
 async function showInstitutionPage(cik, name) {
     hideSearchDropdowns();
+    Nav.push({ type: 'inst', cik: String(cik), name: name || '' });
     if (_searchController) _searchController.abort();
     _searchController = new AbortController();
     const { signal } = _searchController;
@@ -7937,6 +8026,7 @@ function renderInstitutionPage(d, fallbackName) {
 // = null so the stock-only sub-pages can't act on a stale ticker.
 async function showSectorPage(name) {
     hideSearchDropdowns();
+    Nav.push({ type: 'sector', name });
     if (_searchController) _searchController.abort();
     _searchController = new AbortController();
     const { signal } = _searchController;
