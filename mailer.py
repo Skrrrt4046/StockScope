@@ -1,69 +1,64 @@
 """
-StockScope — transactional email (Amazon SES).
+StockScope — transactional email (Resend).
 
 The single chokepoint for every outbound email, the way `ai.claude_call` wraps
-Anthropic and `fmp._fmp_get` wraps FMP. Account mail (welcome now; password
-reset next) goes through `send_email`; nothing else builds an SES client or
-talks to boto3. If you ever swap email providers, this is the one file to edit.
+Anthropic and `fmp._fmp_get` wraps FMP. Account mail (welcome, email
+verification, password reset) goes through `send_email`; nothing else builds a
+mail client or talks to a provider. If you swap email providers, this is the one
+file to edit.
 
-Degrades gracefully: when the AWS_* / MAIL_FROM vars are unset (or boto3 isn't
-installed), `_SES` stays None and `send_email` no-ops — logs and returns False.
-Email must NEVER be load-bearing for correctness: a welcome message that fails
-to go out can't block account creation. Callers send best-effort and ignore the
-result.
+Resend is reached with a plain HTTPS API call via the shared `config.HTTP`
+session (exactly how `ai.claude_call` talks to Anthropic), so it needs no extra
+dependency — there's no SDK to install. Configured by RESEND_API_KEY + MAIL_FROM.
 
-Depends only on `config` (the AWS_* / MAIL_FROM / APP_BASE_URL vars it already
-parsed from the environment), so it sits just above config in the import graph,
-next to db.py — and, like every other module, never touches os.environ itself.
+Degrades gracefully: when RESEND_API_KEY / MAIL_FROM are unset, `_ENABLED` is
+False and `send_email` no-ops — logs and returns False. Email must NEVER be
+load-bearing for correctness: a welcome message that fails to go out can't block
+account creation. Callers send best-effort and ignore the result.
+
+Depends only on `config` (the RESEND_API_KEY / MAIL_FROM / APP_BASE_URL vars it
+already parsed, plus the shared HTTP session), so it sits just above config in
+the import graph, next to db.py — and, like every other module, never touches
+os.environ itself.
 """
 import config
 
-# ── SES client (built once, guarded) ──────────────────────────
-# Mirrors config.REDIS: any failure to construct the client degrades to None so
-# the app runs identically with email unconfigured. Built at import, reused by
-# every send (boto3 clients are thread-safe for separate calls).
-_SES = None
-if (config.AWS_ACCESS_KEY_ID and config.AWS_SECRET_ACCESS_KEY
-        and config.AWS_REGION and config.MAIL_FROM):
-    try:
-        import boto3
-        _SES = boto3.client(
-            'ses',
-            region_name=config.AWS_REGION,
-            aws_access_key_id=config.AWS_ACCESS_KEY_ID,
-            aws_secret_access_key=config.AWS_SECRET_ACCESS_KEY,
-        )
-        print('  [mailer] SES client ready — transactional email enabled')
-    except Exception as e:
-        print(f'  [mailer] SES unavailable ({e}) — email disabled')
-        _SES = None
-else:
-    print('  [mailer] SES not configured (AWS_*/MAIL_FROM unset) — email disabled')
+_RESEND_URL = 'https://api.resend.com/emails'
+# Resolved once at import: email is on only when both the key and a From address
+# are present. Mirrors config.REDIS — unconfigured degrades to a silent no-op.
+_ENABLED = bool(config.RESEND_API_KEY and config.MAIL_FROM)
+print('  [mailer] Resend ready — transactional email enabled' if _ENABLED
+      else '  [mailer] Resend not configured (RESEND_API_KEY/MAIL_FROM unset) — email disabled')
 
 
 def send_email(to, subject, html_body, text_body=None):
-    """Send one email through SES. Returns True on success, False otherwise.
+    """Send one email through Resend's HTTP API on the shared session (mirrors
+    how ai.claude_call calls Anthropic — no provider SDK needed). Returns True
+    on success, False otherwise.
 
-    Best-effort and never raises: a False return means "not sent" (creds
-    missing, recipient empty, SES error) and callers carry on regardless. A
-    plain-text alternative part is included when supplied (better deliverability
-    + a fallback for text-only clients).
+    Best-effort and never raises: a False return means "not sent" (Resend
+    unconfigured, recipient empty, API error) and callers carry on regardless.
+    A plain-text alternative part is included when supplied (better
+    deliverability + a fallback for text-only clients).
     """
-    if _SES is None or not to:
+    if not _ENABLED or not to:
         return False
-    body = {'Html': {'Data': html_body, 'Charset': 'UTF-8'}}
+    payload = {'from': config.MAIL_FROM, 'to': [to],
+               'subject': subject, 'html': html_body}
     if text_body:
-        body['Text'] = {'Data': text_body, 'Charset': 'UTF-8'}
+        payload['text'] = text_body
     try:
-        _SES.send_email(
-            Source=config.MAIL_FROM,
-            Destination={'ToAddresses': [to]},
-            Message={'Subject': {'Data': subject, 'Charset': 'UTF-8'},
-                     'Body': body},
+        r = config.HTTP.post(
+            _RESEND_URL,
+            headers={'Authorization': f'Bearer {config.RESEND_API_KEY}'},
+            json=payload, timeout=10,
         )
-        return True
+        if r.status_code // 100 == 2:
+            return True
+        print(f'  [mailer] Resend send to {to} failed: {r.status_code} {r.text[:200]}')
+        return False
     except Exception as e:
-        print(f'  [mailer] send to {to} failed: {e}')
+        print(f'  [mailer] Resend send to {to} failed: {e}')
         return False
 
 

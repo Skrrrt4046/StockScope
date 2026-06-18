@@ -18,7 +18,7 @@ lets each handler be a one-arg(ticker) callable and keeps the route body
 to ~6 lines. Adding a new endpoint is a one-liner in _API_ROUTES.
 """
 import json, re, hmac, datetime, concurrent.futures
-from flask import Flask, request, redirect, Response, send_file, session, stream_with_context, url_for
+from flask import Flask, request, redirect, Response, send_file, session, stream_with_context, url_for, g
 from functools import wraps
 
 from config import (
@@ -81,7 +81,7 @@ app.config.update(
 
 # ── Google OAuth (optional) ───────────────────────────────────
 # "Sign in with Google" via OIDC (Authlib). Same degrade-to-off pattern as
-# Redis and SES: without both GOOGLE_CLIENT_* vars, `oauth` stays None, the
+# Redis and Resend: without both GOOGLE_CLIENT_* vars, `oauth` stays None, the
 # button is hidden (_google_btn), and the /auth/google routes bounce to /login.
 oauth = None
 if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
@@ -226,6 +226,61 @@ def _login_user(user):
     session['plan']    = user.get('plan', 'free')
 
 
+# ── Remember-me (persistent login) ────────────────────────────
+# The Flask session cookie above is short-lived — the browser drops it on close.
+# "Keep me signed in" adds a SECOND, long-lived cookie holding a random token
+# whose hash lives in db.remember_tokens. It is stateful and REVOCABLE but does
+# NOT rotate: this is the pattern many sites use — it buys "sign out everywhere"
+# (the feature users actually want) without the per-request rotation races. The
+# token is revoked on logout (this device), /logout-all (all devices), and on a
+# password reset (db.consume_password_reset). _remember_autologin re-establishes
+# the session from it when the session cookie is gone.
+REMEMBER_COOKIE  = 'ss_remember'
+REMEMBER_MAX_AGE = db.REMEMBER_TOKEN_TTL_DAYS * 24 * 3600
+
+
+def _issue_remember_cookie(resp, user_id):
+    """Mint a persistent token for user_id and attach it to `resp`. Mirrors the
+    session cookie's hardening (HttpOnly, Secure per COOKIE_SECURE, SameSite)."""
+    token = db.create_remember_token(user_id)
+    resp.set_cookie(REMEMBER_COOKIE, token, max_age=REMEMBER_MAX_AGE,
+                    httponly=True, secure=COOKIE_SECURE, samesite='Lax', path='/')
+    return resp
+
+
+def _clear_remember_cookie(resp):
+    resp.delete_cookie(REMEMBER_COOKIE, path='/')
+    return resp
+
+
+@app.before_request
+def _remember_autologin():
+    """Auto-sign-in: with no live session but a valid remember cookie, restore
+    the session from it. An invalid/expired/forged cookie is flagged for deletion
+    (see _remember_after) so a dead token isn't retried on every request."""
+    if session.get('user_id'):
+        return
+    token = request.cookies.get(REMEMBER_COOKIE)
+    if not token:
+        return
+    uid = db.get_remember_user_id(token)
+    if uid is None:
+        g._clear_remember = True
+        return
+    user = db.get_user_by_id(uid)
+    if user is None:            # token outlived its account
+        g._clear_remember = True
+        return
+    _login_user(user)
+
+
+@app.after_request
+def _remember_after(resp):
+    if getattr(g, '_clear_remember', False):
+        _clear_remember_cookie(resp)
+    return resp
+
+
 def _current_plan():
     """The signed-in user's plan, resolving + caching it in the session. Heals
     sessions that predate the plan column (look up once, promote if needed)."""
@@ -247,7 +302,7 @@ def _is_pro():
 
 def _send_verification(user_id, email):
     """Mint a verification token and email the confirmation link. Best-effort
-    (the send no-ops without SES); the account stays unverified until clicked."""
+    (the send no-ops without Resend); the account stays unverified until clicked."""
     token = db.create_email_verification(user_id)
     base  = APP_BASE_URL or request.host_url.rstrip('/')
     mailer.send_verification(email, f'{base}/verify-email?token={token}')
@@ -313,7 +368,11 @@ def login():
                             'check your inbox, or '
                             '<a href="/resend-verification">resend the link</a>.')
             _login_user(user)
-            return redirect('/')
+            resp = redirect('/')
+            # "Keep me signed in" → issue a persistent, revocable token cookie.
+            if request.form.get('remember') == '1':
+                _issue_remember_cookie(resp, user['id'])
+            return resp
         cache.record_login_failure(throttle_id)
         return page(error='Incorrect email or password.')
     # /reset-password redirects here with ?reset=done after a successful reset;
@@ -494,7 +553,11 @@ def google_callback():
         user = db.create_google_user(email, sub)
         mailer.send_welcome(email)
     _login_user(user)
-    return redirect('/')
+    # Google sign-in is a deliberate, persistent action (no checkbox on the
+    # button), so issue a remember token by default — revocable like any other.
+    resp = redirect('/')
+    _issue_remember_cookie(resp, user['id'])
+    return resp
 
 
 # ── Password reset ────────────────────────────────────────────
@@ -591,8 +654,28 @@ def logout():
     # navigation (SameSite=Lax sends the session cookie on those), which is a
     # logout-CSRF nuisance. A POST is not sent cross-site under Lax, so this
     # closes that vector. The frontend "Sign out" control submits a form POST.
+    # Revoke THIS device's persistent token (if any) and drop its cookie.
+    token = request.cookies.get(REMEMBER_COOKIE)
+    if token:
+        db.delete_remember_token(token)
     session.clear()
-    return redirect('/login')
+    resp = redirect('/login')
+    _clear_remember_cookie(resp)
+    return resp
+
+
+@app.route('/logout-all', methods=['POST'])
+@requires_auth
+def logout_all():
+    """Sign out everywhere: revoke EVERY persistent token for this user, not
+    just this device's. The headline feature the stateful token model buys —
+    e.g. after losing a device. Other sessions drop on their next request (their
+    remember cookie no longer resolves, and their session cookie isn't renewed)."""
+    db.delete_user_remember_tokens(current_user_id())
+    session.clear()
+    resp = redirect('/login')
+    _clear_remember_cookie(resp)
+    return resp
 
 
 # ── Main page ─────────────────────────────────────────────────

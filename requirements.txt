@@ -8,6 +8,5 @@ redis
 tzdata
 SQLAlchemy
 psycopg2-binary
-boto3
 Authlib
 stripe

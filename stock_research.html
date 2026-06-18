@@ -284,6 +284,24 @@
         }
         .search-dd-item { display: flex; align-items: center; gap: 10px; padding: 8px 14px; cursor: pointer; }
         .search-dd-item.active { background: var(--surface2); }
+        /* ── Profile menu (topbar) ── */
+        .profile-wrap { position: relative; }
+        .profile-menu {
+            position: absolute; top: calc(100% + 8px); right: 0;
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+            padding: 6px; min-width: 190px; z-index: 200;
+            flex-direction: column; gap: 2px;
+        }
+        .profile-menu form { margin: 0; }
+        /* All items share one class, so "Sign out" and "Sign out everywhere"
+           render with the same font color (var(--text)). */
+        .profile-item {
+            width: 100%; text-align: left; background: none; border: none;
+            color: var(--text); font-size: 14px; font-weight: 600;
+            padding: 9px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+        }
+        .profile-item:hover { background: var(--surface2); }
         .search-dd-sym { font-weight: 700; font-size: 13.5px; min-width: 58px; letter-spacing: 0.03em; color: var(--text); }
         .search-dd-name {
             flex: 1; color: var(--muted); font-size: 12.5px;
@@ -1393,7 +1411,8 @@
         }
 
         /* ── Track Trades overlay ── */
-        #trackTradesPage {
+        #trackTradesPage,
+        #watchlistPage {
             display: none;
             position: fixed;
             inset: 0;
@@ -1401,7 +1420,8 @@
             background: var(--bg);
             flex-direction: column;
         }
-        #trackTradesPage.active { display: flex; }
+        #trackTradesPage.active,
+        #watchlistPage.active { display: flex; }
 
         .tt-topbar {
             background: var(--surface);
@@ -2332,6 +2352,58 @@
             margin-top: 80px;
         }
 
+        /* ── Watchlist Insights pane ── */
+        /* Force both split headers to one height so their bottom borders line
+           up — the left header carries a count badge (taller), the right is
+           plain text. Scoped to the watchlist page so the trades page is
+           untouched. */
+        #watchlistPage .tt-pane-header { height: 40px; box-sizing: border-box; }
+        .wl-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 16px;
+            margin-bottom: 14px;
+        }
+        .wl-card-title {
+            font-size: 10px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.07em; color: var(--muted); margin-bottom: 12px;
+        }
+        .wl-cmp { display: flex; gap: 10px; }
+        .wl-cmp-tile {
+            flex: 1; background: var(--bg); border: 1px solid var(--border);
+            border-radius: 8px; padding: 12px 10px; text-align: center;
+        }
+        .wl-cmp-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+        .wl-cmp-value { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .wl-note { font-size: 12px; color: var(--muted); margin-top: 10px; text-align: center; }
+        .wl-breadth { display: flex; gap: 14px; justify-content: center; margin-top: 12px; font-size: 12px; font-weight: 600; }
+        .wl-kv { display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 5px 0; }
+        .wl-kv + .wl-kv { border-top: 1px solid var(--border); }
+        .wl-bar-row {
+            display: grid; grid-template-columns: 120px 1fr 28px;
+            gap: 10px; align-items: center; margin-bottom: 9px; font-size: 12px;
+        }
+        .wl-bar-row:last-child { margin-bottom: 0; }
+        .wl-bar-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .wl-bar-track { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+        .wl-bar-fill { height: 100%; background: var(--blue); border-radius: 4px; }
+        .wl-bar-count { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+        .wl-sec-head, .wl-sec-row {
+            display: grid; grid-template-columns: 1fr 72px 72px; gap: 8px;
+            align-items: center; font-size: 12px; padding: 7px 0;
+        }
+        .wl-sec-head {
+            font-size: 10px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.06em; color: var(--muted); padding-bottom: 8px;
+            border-bottom: 1px solid var(--border);
+        }
+        .wl-sec-row { border-bottom: 1px solid var(--border); }
+        .wl-sec-row:last-child { border-bottom: none; }
+        .wl-sec-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .wl-chip { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .wl-chip.muted { color: var(--muted); font-weight: 400; }
+
         .tt-table {
             width: 100%;
             border-collapse: collapse;
@@ -2653,11 +2725,27 @@
         <button class="btn" onclick="searchStock()">Search</button>
         <div class="search-dd" id="searchDDtop"></div>
     </div>
+    <button class="btn" style="border: 1px solid transparent" onclick="showWatchlists()">Watchlists</button>
     <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
     <span id="billingNav" style="margin-left:auto;display:flex;align-items:center;gap:10px"></span>
-    <form method="POST" action="/logout">
-        <button type="submit" class="btn" style="border: 1px solid transparent;" title="Sign out">Sign out</button>
-    </form>
+    <div class="profile-wrap">
+        <button class="btn" style="border: 1px solid transparent;" onclick="toggleProfileMenu(event)" title="Profile">Profile</button>
+        <div id="profileMenu" class="profile-menu" style="display:none">
+            <button class="profile-item" onclick="openSettings()">Settings</button>
+            <!-- Shown only to users with a Stripe subscription to manage/cancel
+                 (toggled in _renderBillingNav once Plan hydrates from /api/me).
+                 Opens Stripe's Customer Portal, where cancellation happens. -->
+            <button id="manageSubBtn" class="profile-item" style="display:none"
+                    onclick="closeProfileMenu();openBillingPortal()">Manage subscription</button>
+            <form method="POST" action="/logout" onsubmit="return confirm('Sign out of StockScope?')">
+                <button type="submit" class="profile-item">Sign out</button>
+            </form>
+            <form method="POST" action="/logout-all"
+                  onsubmit="return confirm('Sign out of StockScope on all devices? This ends every &quot;Keep me signed in&quot; session.')">
+                <button type="submit" class="profile-item">Sign out everywhere</button>
+            </form>
+        </div>
+    </div>
 </div>
 
 <!-- Full-screen Visualize Trade page (independent from the News chart page) -->
@@ -2881,6 +2969,55 @@
                 <span class="tt-pane-pnl"   id="ttClosedPnl" onclick="togglePnlMode()" title="Click to toggle additive / compounded">—</span>
             </div>
             <div class="tt-pane-body" id="ttClosedBody"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Watchlist page — modeled on Tracked Trades, but single-pane (no Active/
+     Closed split) and without the analyze/history/AI buttons. Lets the user
+     keep named watchlists and add stocks to track their live prices. -->
+<div id="watchlistPage">
+    <div class="tt-topbar">
+        <button class="btn-ghost" onclick="hideWatchlists()">← Back</button>
+        <div class="tt-title">Watchlists</div>
+        <button class="btn" style="border:1px solid transparent" onclick="openAddStock()">+ Add Stock</button>
+    </div>
+    <div class="tt-folderbar">
+        <div class="tt-folder-tabs" id="wlFolderTabs"></div>
+        <button class="tt-folder-new" onclick="createWatchlist()">+ New Watchlist</button>
+    </div>
+    <div class="tt-split">
+        <div class="tt-pane" style="flex:1.4">
+            <div class="tt-pane-header">
+                Stocks
+                <span class="tt-pane-count" id="wlCount">0</span>
+            </div>
+            <div class="tt-pane-body" id="wlBody" style="overflow-x:auto"></div>
+        </div>
+        <div class="tt-vdivider"></div>
+        <div class="tt-pane" style="flex:1;max-width:480px;min-width:300px">
+            <div class="tt-pane-header">Watchlist Insights</div>
+            <div class="tt-pane-body" id="wlInfo"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Add-a-stock modal for the Watchlist page. -->
+<div id="addStockModal" class="modal-overlay" onclick="if(event.target===this)cancelAddStock()">
+    <div class="modal-card" style="max-width:420px">
+        <div class="modal-title">Add Stock to Watchlist</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
+            <input id="addStockTicker" type="text" placeholder="Ticker (e.g. AAPL)" maxlength="10"
+                   autocomplete="off" spellcheck="false"
+                   style="background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);
+                          padding:10px 12px;font-size:14px;font-family:inherit;outline:none;text-transform:uppercase"
+                   oninput="this.value=this.value.toUpperCase()"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();confirmAddStock();}">
+            <div id="addStockError" style="display:none;color:#f85149;font-size:12px"></div>
+        </div>
+        <div class="modal-actions">
+            <button class="btn-ghost" onclick="cancelAddStock()">Cancel</button>
+            <button class="btn" id="addStockBtn" onclick="confirmAddStock()" style="border:1px solid transparent">Add</button>
         </div>
     </div>
 </div>
@@ -3271,6 +3408,17 @@ const Store = (() => {
         getPnlMode()                 { return _getStr('ss_pnl_mode', null); },
         savePnlMode(mode)            { _put('ss_pnl_mode', mode); },
 
+        // Watchlists (the dedicated Watchlist page — distinct from the
+        // per-strategy ss_watchlist_* CSV used by Find Setups). A list of
+        // {id,name} plus per-list ticker arrays under ss_wl_items_<id>.
+        getWatchlists()              { return _get('ss_watchlists', null); },
+        saveWatchlists(list)         { _put('ss_watchlists', list); },
+        getCurrentWatchlistId()      { return _getStr('ss_current_watchlist', null); },
+        saveCurrentWatchlistId(id)   { _put('ss_current_watchlist', id); },
+        getWatchlistItems(id)        { return _get(`ss_wl_items_${id}`, []); },
+        saveWatchlistItems(id, list) { _put(`ss_wl_items_${id}`, list); },
+        clearWatchlistItems(id)      { _del(`ss_wl_items_${id}`); },
+
         // Per-folder data
         getStrategy(folderId)        { return _getStr(`ss_strategy_${folderId}`, ''); },
         saveStrategy(folderId, t)    { _put(`ss_strategy_${folderId}`, t); },
@@ -3367,16 +3515,21 @@ function startCheckout() {
 // "Manage subscription" link, PRO_EMAILS pros get a badge, free users an Upgrade.
 function _renderBillingNav() {
     const el = document.getElementById('billingNav');
-    if (!el) return;
-    if (Plan.canManageBilling()) {
-        el.innerHTML = `<button class="btn" style="border:1px solid transparent" onclick="openBillingPortal()">Manage subscription</button>`;
-    } else if (Plan.isPro()) {
-        el.innerHTML = proBadge();
-    } else if (Plan.billingEnabled()) {
-        el.innerHTML = `<button class="btn" style="border:1px solid transparent;color:#d29922" onclick="showUpgrade()">Upgrade to Pro</button>`;
-    } else {
-        el.innerHTML = '';
+    if (el) {
+        // "Manage subscription" now lives in the Profile menu, so the topbar
+        // only carries the PRO badge (subscribers) or the Upgrade CTA (free).
+        if (Plan.isPro()) {
+            el.innerHTML = proBadge();
+        } else if (Plan.billingEnabled()) {
+            el.innerHTML = `<button class="btn" style="border:1px solid transparent;color:#d29922" onclick="showUpgrade()">Upgrade to Pro</button>`;
+        } else {
+            el.innerHTML = '';
+        }
     }
+    // Profile-menu "Manage subscription": only for users who actually have a
+    // Stripe subscription to manage/cancel (canManageBilling from /api/me).
+    const mng = document.getElementById('manageSubBtn');
+    if (mng) mng.style.display = Plan.canManageBilling() ? 'block' : 'none';
 }
 
 // Open the Stripe Customer Portal (manage card / cancel) for a subscriber.
@@ -4019,6 +4172,30 @@ function goHome() {
     renderWelcome();
 }
 
+// ── Profile menu (topbar) ────────────────────────────────────
+// A small dropdown holding Settings (placeholder) + the two sign-out actions.
+// The actual confirm()/POST for sign-out lives on the forms in the markup.
+function toggleProfileMenu(e) {
+    if (e) e.stopPropagation();   // don't let this click reach the outside-close handler
+    const m = document.getElementById('profileMenu');
+    if (m) m.style.display = (m.style.display === 'none' ? 'flex' : 'none');
+}
+function closeProfileMenu() {
+    const m = document.getElementById('profileMenu');
+    if (m) m.style.display = 'none';
+}
+function openSettings() {
+    // No settings screen yet — close the menu so it isn't left hanging open.
+    closeProfileMenu();
+}
+// Click anywhere outside the menu closes it.
+document.addEventListener('click', (e) => {
+    const m = document.getElementById('profileMenu');
+    if (!m || m.style.display === 'none') return;
+    if (e.target.closest('.profile-wrap')) return;
+    closeProfileMenu();
+});
+
 // ── Browser history / back-forward navigation ────────────────
 // The SPA swaps views in place, so without this Chrome's back/forward arrows
 // have nothing to act on. We push one history entry per top-level view (home,
@@ -4109,6 +4286,7 @@ const _OVERLAY_CLOSERS = [
     ['analyzePage',        () => hideAnalyzePage()],
     ['aiSuggestPage',      () => hideAISuggestions()],
     ['trackTradesPage',    () => hideTrackedTrades()],
+    ['watchlistPage',      () => hideWatchlists()],
 ];
 function _closeOpenOverlays() {
     let closed = false;
@@ -6739,6 +6917,444 @@ function trackTrade() {
     };
 
     showFolderPicker(); // user picks folder; confirmFolderPicker() finishes the save
+}
+
+// ════════════════════════════════════════════════════════════
+// Watchlists (dedicated page)
+// Mirrors the Tracked-Trades folder model: a set of named watchlists (the
+// tabs) each holding a list of tickers. Two panes — LEFT: the stocks table;
+// RIGHT: insights (daily perf vs the S&P, sector allocation, and the
+// watchlist's sectors vs the actual market sectors). Live quotes + per-ticker
+// profiles (for sector) + the market overview are pulled on open / list switch
+// (same "fetch on view, no background polling" model the trades page uses).
+// ════════════════════════════════════════════════════════════
+const DEFAULT_WATCHLIST_ID = 'wl_default';
+const _wlPrices   = {};   // ticker → quote   {c,d,dp,h,l,...}, refreshed on view
+const _wlProfiles = {};   // ticker → profile {sector, marketCapitalization,...}, fetched once
+let   _wlMarket   = null;  // {indexes, sectors} from /api/market/overview
+let   _wlMarketAt = 0;     // when _wlMarket was last fetched (2-min reuse)
+
+function _getWatchlists() {
+    let lists = Store.getWatchlists();
+    if (!Array.isArray(lists) || !lists.length) {
+        lists = [{ id: DEFAULT_WATCHLIST_ID, name: 'My Watchlist' }];
+        Store.saveWatchlists(lists);
+    }
+    return lists;
+}
+function _saveWatchlists(l) { Store.saveWatchlists(l); }
+
+function _getCurrentWatchlistId() {
+    const lists  = _getWatchlists();
+    const stored = Store.getCurrentWatchlistId();
+    return lists.some(l => l.id === stored) ? stored : lists[0].id;
+}
+function _setCurrentWatchlistId(id) { Store.saveCurrentWatchlistId(id); }
+
+// Render both panes (table + insights) and the stock count from current state.
+function _renderWatchlist() {
+    renderWatchlistTable();
+    renderWatchlistInfo();
+    const c = document.getElementById('wlCount');
+    if (c) c.textContent = Store.getWatchlistItems(_getCurrentWatchlistId()).length;
+}
+
+function showWatchlists() {
+    renderWatchlistBar();
+    _renderWatchlist();
+    document.getElementById('watchlistPage').classList.add('active');
+    // Pull fresh quotes + profiles + market data for the current list, then
+    // repaint both panes.
+    _refreshWatchlistData().then(_renderWatchlist);
+}
+function hideWatchlists() {
+    document.getElementById('watchlistPage').classList.remove('active');
+}
+
+function createWatchlist() {
+    const name = prompt('Watchlist name:');
+    if (!name || !name.trim()) return;
+    const lists = _getWatchlists();
+    const nw = { id: 'wl_' + Date.now(), name: name.trim() };
+    lists.push(nw);
+    _saveWatchlists(lists);
+    _setCurrentWatchlistId(nw.id);
+    renderWatchlistBar();
+    _renderWatchlist();
+}
+
+function selectWatchlist(id) {
+    _setCurrentWatchlistId(id);
+    renderWatchlistBar();
+    _renderWatchlist();
+    _refreshWatchlistData().then(_renderWatchlist);
+}
+
+function deleteWatchlist(id, evt) {
+    if (evt) evt.stopPropagation();
+    const lists = _getWatchlists();
+    if (lists.length === 1) { alert('Cannot delete the only watchlist.'); return; }
+    const wl = lists.find(l => l.id === id);
+    if (!confirm(`Delete watchlist "${wl.name}" and all its stocks?`)) return;
+    Store.clearWatchlistItems(id);
+    const remaining = lists.filter(l => l.id !== id);
+    _saveWatchlists(remaining);
+    if (_getCurrentWatchlistId() === id) _setCurrentWatchlistId(remaining[0].id);
+    renderWatchlistBar();
+    _renderWatchlist();
+}
+
+function renameWatchlist(id, evt) {
+    if (evt) evt.stopPropagation();
+    const lists = _getWatchlists();
+    const wl = lists.find(l => l.id === id);
+    if (!wl) return;
+    const name = prompt('Rename watchlist:', wl.name);
+    if (name == null) return;
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === wl.name) return;
+    wl.name = trimmed;
+    _saveWatchlists(lists);
+    renderWatchlistBar();
+}
+
+function renderWatchlistBar() {
+    const tabs = document.getElementById('wlFolderTabs');
+    if (!tabs) return;
+    const lists   = _getWatchlists();
+    const current = _getCurrentWatchlistId();
+    tabs.innerHTML = lists.map(l => {
+        const isActive = l.id === current;
+        const editBtn  = `<span class="tt-folder-x" onclick="renameWatchlist('${l.id}', event)" title="Rename watchlist">✎</span>`;
+        const closeBtn = lists.length > 1
+            ? `<span class="tt-folder-x" onclick="deleteWatchlist('${l.id}', event)" title="Delete watchlist">×</span>`
+            : '';
+        return `
+            <button class="tt-folder-tab ${isActive ? 'active' : ''}" onclick="selectWatchlist('${l.id}')">
+                <span>⭐ ${escHtml(l.name)}</span>
+                ${editBtn}
+                ${closeBtn}
+            </button>`;
+    }).join('');
+}
+
+// Fetch everything the two panes need, in parallel: a fresh quote per ticker
+// (live), a profile per ticker (sector — fetched once, cached), and the market
+// overview (indexes + sector performance, reused for 2 min). Failures are
+// skipped — panes just fill in as data lands, no spinner.
+async function _refreshWatchlistData() {
+    const items   = Store.getWatchlistItems(_getCurrentWatchlistId());
+    const tickers = [...new Set(items.map(i => i.ticker))];
+    const jobs = [];
+    for (const t of tickers) {
+        jobs.push((async () => {
+            try { const q = await fi(`/api/quote/${encodeURIComponent(t)}`); if (q && (q.c || q.pc)) _wlPrices[t] = q; }
+            catch { /* keep any prior price */ }
+        })());
+        if (!_wlProfiles[t]) {
+            jobs.push((async () => {
+                try { const p = await fi(`/api/profile/${encodeURIComponent(t)}`); if (p) _wlProfiles[t] = p; }
+                catch { /* sector falls back to "Unknown" */ }
+            })());
+        }
+    }
+    if (!_wlMarket || Date.now() - _wlMarketAt > 120000) {
+        jobs.push((async () => {
+            try { const d = await fi('/api/market/overview'); if (d) { _wlMarket = d; _wlMarketAt = Date.now(); } }
+            catch { /* market comparison shows "—" until it loads */ }
+        })());
+    }
+    await Promise.all(jobs);
+}
+
+// The right pane: daily perf vs market, sector allocation, and the watchlist's
+// sectors vs the actual market sectors. Renders best-effort from whatever data
+// is loaded (sector = "Unknown" until a profile lands; market = "—" until the
+// overview lands), and is re-rendered when _refreshWatchlistData resolves.
+function renderWatchlistInfo() {
+    const el = document.getElementById('wlInfo');
+    if (!el) return;
+    const items = Store.getWatchlistItems(_getCurrentWatchlistId());
+    if (!items.length) {
+        el.innerHTML = `<div class="tt-empty" style="margin-top:40px">Add stocks to see<br>watchlist analytics.</div>`;
+        return;
+    }
+
+    const pct  = v => (v == null || isNaN(v)) ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`;
+    const cls  = v => (v == null || isNaN(v)) ? 'muted' : (v >= 0 ? 'pos' : 'neg');
+
+    // Per-stock view: today's % change (quote) + sector + market cap (profile).
+    const stocks = items.map(it => {
+        const q = _wlPrices[it.ticker] || {};
+        const p = _wlProfiles[it.ticker] || {};
+        const dp = (q.dp != null && (q.c || q.pc)) ? Number(q.dp) : null;
+        const cap = (p.marketCapitalization != null && !isNaN(p.marketCapitalization))
+            ? Number(p.marketCapitalization) : null;   // in millions of USD
+        return { ticker: it.ticker, dp, sector: p.sector || 'Unknown', cap };
+    });
+    const withPerf = stocks.filter(s => s.dp != null);
+    const withCap  = stocks.filter(s => s.cap != null);
+    const n = stocks.length;
+
+    // ── Overview ──
+    const sectorsHeld = new Set(stocks.map(s => s.sector).filter(s => s !== 'Unknown')).size;
+    const avgCap = withCap.length ? withCap.reduce((a, s) => a + s.cap, 0) / withCap.length : null;
+    const largest = withCap.length ? withCap.reduce((a, b) => b.cap > a.cap ? b : a) : null;
+    const overviewCard = `
+        <div class="wl-card">
+            <div class="wl-card-title">Overview</div>
+            <div class="wl-kv"><span>Stocks</span><span style="font-weight:700">${n}</span></div>
+            <div class="wl-kv"><span>Sectors</span><span style="font-weight:700">${sectorsHeld || '—'}</span></div>
+            <div class="wl-kv"><span>Avg. Market Cap</span><span style="font-weight:700">${avgCap != null ? fmtCap(avgCap) : '—'}</span></div>
+            <div class="wl-kv"><span>Largest Holding</span><span style="font-weight:700">${largest
+                ? `<span class="tt-ticker" style="cursor:pointer;font-size:13px" onclick="searchTickerFromWatchlist('${escHtml(largest.ticker)}')">${escHtml(largest.ticker)}</span> <span style="color:var(--muted);font-weight:400">${fmtCap(largest.cap)}</span>`
+                : '—'}</span></div>
+        </div>`;
+
+    // ── Daily performance: watchlist (equal-weighted avg) vs the major indices ──
+    const wlAvg = withPerf.length ? withPerf.reduce((a, s) => a + s.dp, 0) / withPerf.length : null;
+    const idx   = (_wlMarket && _wlMarket.indexes) || [];
+    const idxCh = sym => { const i = idx.find(x => x.symbol === sym); return i && i.changePct != null ? Number(i.changePct) : null; };
+    const spxCh = idxCh('^GSPC'), nasCh = idxCh('^IXIC'), dowCh = idxCh('^DJI');
+    const diff  = (wlAvg != null && spxCh != null) ? wlAvg - spxCh : null;
+    const diffNote = diff == null ? ''
+        : `<div class="wl-note">Watchlist is <strong class="${cls(diff)}">${pct(Math.abs(diff)).replace('+','')}</strong> ${diff >= 0 ? 'ahead of' : 'behind'} the S&P 500 today</div>`;
+
+    // Breadth (advancers / decliners today).
+    const adv  = withPerf.filter(s => s.dp > 0).length;
+    const dec  = withPerf.filter(s => s.dp < 0).length;
+    const flat = withPerf.length - adv - dec;
+
+    const perfCard = `
+        <div class="wl-card">
+            <div class="wl-card-title">Daily Performance vs Market</div>
+            <div class="wl-cmp">
+                <div class="wl-cmp-tile">
+                    <div class="wl-cmp-label">This Watchlist</div>
+                    <div class="wl-cmp-value ${cls(wlAvg)}">${pct(wlAvg)}</div>
+                </div>
+                <div class="wl-cmp-tile">
+                    <div class="wl-cmp-label">S&amp;P 500</div>
+                    <div class="wl-cmp-value ${cls(spxCh)}">${pct(spxCh)}</div>
+                </div>
+            </div>
+            ${diffNote}
+            <div class="wl-breadth">
+                <span class="pos">▲ ${adv} up</span>
+                <span class="neg">▼ ${dec} down</span>
+                <span style="color:var(--muted)">● ${flat} flat</span>
+            </div>
+            <div style="margin-top:12px">
+                <div class="wl-kv"><span>Nasdaq</span><span class="${cls(nasCh)}" style="font-weight:700">${pct(nasCh)}</span></div>
+                <div class="wl-kv"><span>Dow Jones</span><span class="${cls(dowCh)}" style="font-weight:700">${pct(dowCh)}</span></div>
+            </div>
+        </div>`;
+
+    // ── Best / worst today ──
+    let moversCard = '';
+    if (withPerf.length) {
+        const sorted = [...withPerf].sort((a, b) => b.dp - a.dp);
+        const best = sorted[0], worst = sorted[sorted.length - 1];
+        moversCard = `
+            <div class="wl-card">
+                <div class="wl-card-title">Today's Movers</div>
+                <div class="wl-kv"><span>Best</span>
+                    <span><span class="tt-ticker" style="cursor:pointer;font-size:13px" onclick="searchTickerFromWatchlist('${escHtml(best.ticker)}')">${escHtml(best.ticker)}</span>
+                        <span class="${cls(best.dp)}" style="margin-left:8px;font-weight:700">${pct(best.dp)}</span></span></div>
+                <div class="wl-kv"><span>Worst</span>
+                    <span><span class="tt-ticker" style="cursor:pointer;font-size:13px" onclick="searchTickerFromWatchlist('${escHtml(worst.ticker)}')">${escHtml(worst.ticker)}</span>
+                        <span class="${cls(worst.dp)}" style="margin-left:8px;font-weight:700">${pct(worst.dp)}</span></span></div>
+            </div>`;
+    }
+
+    // ── Market-cap breakdown (cap is in millions: large ≥ $10B, mid $2–10B) ──
+    let capCard = '';
+    if (withCap.length) {
+        const large = withCap.filter(s => s.cap >= 10000).length;
+        const mid   = withCap.filter(s => s.cap >= 2000 && s.cap < 10000).length;
+        const small = withCap.filter(s => s.cap < 2000).length;
+        const cm = withCap.length;
+        const capRow = (label, cnt) => `
+            <div class="wl-bar-row">
+                <span class="wl-bar-name">${label}</span>
+                <div class="wl-bar-track"><div class="wl-bar-fill" style="width:${(cnt / cm * 100).toFixed(1)}%"></div></div>
+                <span class="wl-bar-count">${cnt}</span>
+            </div>`;
+        capCard = `
+            <div class="wl-card">
+                <div class="wl-card-title">Market-Cap Breakdown</div>
+                ${capRow('Large ≥ $10B', large)}
+                ${capRow('Mid $2–10B', mid)}
+                ${capRow('Small &lt; $2B', small)}
+            </div>`;
+    }
+
+    // ── Sector allocation (count of stocks per sector) ──
+    const secCount = {};
+    stocks.forEach(s => { secCount[s.sector] = (secCount[s.sector] || 0) + 1; });
+    const allocEntries = Object.entries(secCount).sort((a, b) => b[1] - a[1]);
+    const allocCard = `
+        <div class="wl-card">
+            <div class="wl-card-title">Sector Allocation</div>
+            ${allocEntries.map(([sec, cnt]) => `
+                <div class="wl-bar-row">
+                    <span class="wl-bar-name" title="${escHtml(sec)}">${escHtml(sec)}</span>
+                    <div class="wl-bar-track"><div class="wl-bar-fill" style="width:${(cnt / n * 100).toFixed(1)}%"></div></div>
+                    <span class="wl-bar-count">${cnt}</span>
+                </div>`).join('')}
+        </div>`;
+
+    // ── Watchlist sectors vs the actual market sectors ──
+    // Build a name→changePct map from the market overview's sector snapshot,
+    // then compare each watchlist sector's avg move to its market counterpart.
+    const mktSec = {};
+    (((_wlMarket || {}).sectors || {}).sectors || []).forEach(s => {
+        if (s && s.sector != null) mktSec[s.sector] = Number(s.changePct);
+    });
+    const wlSecPerf = {};
+    withPerf.forEach(s => { (wlSecPerf[s.sector] = wlSecPerf[s.sector] || []).push(s.dp); });
+    const secRows = Object.keys(wlSecPerf)
+        .map(sec => {
+            const arr = wlSecPerf[sec];
+            const avg = arr.reduce((a, b) => a + b, 0) / arr.length;
+            return { sec, avg, mkt: (sec in mktSec ? mktSec[sec] : null) };
+        })
+        .sort((a, b) => b.avg - a.avg);
+    const sectorPerfCard = secRows.length ? `
+        <div class="wl-card">
+            <div class="wl-card-title">Sector Performance — Watchlist vs Market</div>
+            <div class="wl-sec-head"><span>Sector</span><span style="text-align:right">Watchlist</span><span style="text-align:right">Market</span></div>
+            ${secRows.map(r => `
+                <div class="wl-sec-row">
+                    <span class="wl-sec-name" title="${escHtml(r.sec)}">${escHtml(r.sec)}</span>
+                    <span class="wl-chip ${cls(r.avg)}">${pct(r.avg)}</span>
+                    <span class="wl-chip ${cls(r.mkt)}">${pct(r.mkt)}</span>
+                </div>`).join('')}
+            <div class="wl-note" style="text-align:left;margin-top:10px">Watchlist = avg of your stocks in that sector; Market = the sector's move today.</div>
+        </div>` : '';
+
+    el.innerHTML = overviewCard + perfCard + moversCard + capCard + allocCard + sectorPerfCard;
+}
+
+function renderWatchlistTable() {
+    const body = document.getElementById('wlBody');
+    if (!body) return;
+    const items = Store.getWatchlistItems(_getCurrentWatchlistId());
+
+    if (!items.length) {
+        body.innerHTML = `<div class="tt-empty">No stocks in this watchlist yet.<br>
+            <span style="font-size:13px">Click <strong>+ Add Stock</strong> to start tracking.</span></div>`;
+        return;
+    }
+
+    const fmt = n => (n != null && n !== 0) ? '$' + Number(n).toFixed(2) : '—';
+    const fmtDate = s => {
+        const d = new Date(s);
+        return isNaN(d) ? '—' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    };
+
+    const rows = items.map(it => {
+        const q     = _wlPrices[it.ticker] || {};
+        const price = (q.c != null && q.c !== 0) ? q.c : null;
+        const chg   = q.d;
+        const chgP  = q.dp;
+        const cls   = (chgP || 0) >= 0 ? 'pos' : 'neg';
+        const sign  = (chgP || 0) >= 0 ? '+' : '';
+        const changeCell = (price == null || chgP == null)
+            ? '<span style="color:var(--muted)">—</span>'
+            : `<span class="${cls}">${sign}$${Math.abs(Number(chg)).toFixed(2)} (${sign}${Number(chgP).toFixed(2)}%)</span>`;
+        const range = (q.l && q.h) ? `${fmt(q.l)} – ${fmt(q.h)}` : '—';
+        return `
+            <tr>
+                <td><span class="tt-ticker" style="cursor:pointer" onclick="searchTickerFromWatchlist('${escHtml(it.ticker)}')">${escHtml(it.ticker)}</span></td>
+                <td>${fmt(price)}</td>
+                <td>${changeCell}</td>
+                <td style="color:var(--muted)">${range}</td>
+                <td style="color:var(--muted)">${fmtDate(it.addedAt)}</td>
+                <td style="text-align:right">
+                    <button class="btn-ghost" onclick="searchTickerFromWatchlist('${escHtml(it.ticker)}')">View</button>
+                    <button class="btn-ghost" onclick="removeStockFromWatchlist('${escHtml(it.ticker)}')" title="Remove from watchlist">Remove</button>
+                </td>
+            </tr>`;
+    }).join('');
+
+    body.innerHTML = `
+        <table class="tt-table">
+            <thead>
+                <tr>
+                    <th>Ticker</th>
+                    <th>Price</th>
+                    <th>Change</th>
+                    <th>Day Range</th>
+                    <th>Added</th>
+                    <th style="text-align:right">Actions</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>`;
+}
+
+function searchTickerFromWatchlist(ticker) {
+    if (!ticker) return;
+    hideWatchlists();
+    const input = document.getElementById('tickerInput');
+    if (input) input.value = String(ticker).toUpperCase();
+    searchStock();
+}
+
+function removeStockFromWatchlist(ticker) {
+    const id    = _getCurrentWatchlistId();
+    const items = Store.getWatchlistItems(id).filter(i => i.ticker !== ticker);
+    Store.saveWatchlistItems(id, items);
+    _renderWatchlist();
+}
+
+// ── Add-stock modal ──────────────────────────────────────────
+function openAddStock() {
+    const inp = document.getElementById('addStockTicker');
+    if (inp) inp.value = '';
+    const err = document.getElementById('addStockError');
+    if (err) err.style.display = 'none';
+    document.getElementById('addStockModal').classList.add('active');
+    setTimeout(() => inp && inp.focus(), 30);
+}
+function cancelAddStock() {
+    document.getElementById('addStockModal').classList.remove('active');
+}
+async function confirmAddStock() {
+    const inp = document.getElementById('addStockTicker');
+    const err = document.getElementById('addStockError');
+    const btn = document.getElementById('addStockBtn');
+    const showErr = m => { if (err) { err.style.color = '#f85149'; err.textContent = m; err.style.display = 'block'; } };
+    const ticker = (inp.value || '').trim().toUpperCase();
+    if (!ticker) return;
+    if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker)) { showErr('Enter a valid ticker symbol.'); return; }
+    const id    = _getCurrentWatchlistId();
+    const items = Store.getWatchlistItems(id);
+    if (items.some(i => i.ticker === ticker)) { showErr(`${ticker} is already in this watchlist.`); return; }
+
+    // Confirm the symbol actually resolves to a quote before adding it.
+    if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+    let q = null;
+    try { q = await fi(`/api/quote/${encodeURIComponent(ticker)}`); } catch { /* network */ }
+    if (btn) { btn.disabled = false; btn.textContent = 'Add'; }
+    if (!q || !(q.c || q.pc)) { showErr(`Couldn't find a quote for "${ticker}".`); return; }
+
+    _wlPrices[ticker] = q;
+    items.push({ ticker, addedAt: new Date().toISOString() });
+    Store.saveWatchlistItems(id, items);
+    _renderWatchlist();
+    // Keep the modal open so the user can add several stocks in a row: clear the
+    // field, confirm the add (green), and refocus for the next ticker.
+    if (inp) { inp.value = ''; inp.focus(); }
+    if (err) { err.style.color = '#3fb950'; err.textContent = `Added ${ticker}.`; err.style.display = 'block'; }
+    // Pull the new ticker's profile (sector) so the insights pane updates, then
+    // repaint. Cheap — one fetch, and only if we don't already have it.
+    if (!_wlProfiles[ticker]) {
+        fi(`/api/profile/${encodeURIComponent(ticker)}`)
+            .then(p => { if (p) { _wlProfiles[ticker] = p; renderWatchlistInfo(); } })
+            .catch(() => {});
+    }
 }
 
 function showTrackedTrades() {
@@ -13440,6 +14056,7 @@ const _ESCAPE_MODALS = [
     ['folderPickerModal',     () => cancelFolderPicker()],
     ['analyzePickerModal',    () => cancelAnalyzePicker()],
     ['autoCloseSummaryModal', () => hideAutoCloseSummary()],
+    ['addStockModal',         () => cancelAddStock()],
 ];
 const _ESCAPE_PAGES = [
     // Order: deeper/transient overlays first, so Esc unwinds the stack the
@@ -13463,6 +14080,7 @@ const _ESCAPE_PAGES = [
     ['analyzePage',        () => hideAnalyzePage()],
     ['aiSuggestPage',      () => hideAISuggestions()],
     ['trackTradesPage',    () => hideTrackedTrades()],
+    ['watchlistPage',      () => hideWatchlists()],
 ];
 // Sub-pages that REPLACE #main (not overlays). [markerElementId, backFn] — the
 // marker is an id present only on that page's layout; Esc runs its ← Back.

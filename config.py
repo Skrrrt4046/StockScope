@@ -117,35 +117,33 @@ if REDIS_URL:
         REDIS = None
 
 # ── Transactional email (mailer.py) ───────────────────────────
-# Account mail (welcome now; password reset next) is sent through Amazon SES
-# via boto3. Like the AI features, it degrades gracefully: when these vars are
-# unset (or boto3 is missing) mailer.py builds no client and send_email()
-# no-ops, so a mail outage can never block account creation.
-#   AWS_REGION            — the region the verified SES identity lives in.
-#   AWS_ACCESS_KEY_ID /
-#   AWS_SECRET_ACCESS_KEY — the IAM sending user's programmatic credentials.
-#   MAIL_FROM             — the From header; MUST be an address at the verified
-#                           domain, e.g. "StockScope <noreply@stock--scope.com>".
-#   APP_BASE_URL          — public base URL, used to build links inside emails
-#                           (e.g. the password-reset link). No trailing slash.
-AWS_REGION            = os.environ.get('AWS_REGION', '').strip()
-AWS_ACCESS_KEY_ID     = os.environ.get('AWS_ACCESS_KEY_ID', '').strip()
-AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '').strip()
-MAIL_FROM             = os.environ.get('MAIL_FROM', '').strip()
-APP_BASE_URL          = os.environ.get('APP_BASE_URL', '').strip().rstrip('/')
+# Account mail (welcome, email verification, password reset) is sent through
+# Resend (a plain HTTPS API call on the shared HTTP session — no SDK). Like the
+# AI features it degrades gracefully: when these vars are unset mailer.py sends
+# nothing (send_email() no-ops), so a mail outage can never block account
+# creation.
+#   RESEND_API_KEY — Resend API key (re_…). Set this + MAIL_FROM (with a
+#                    Resend-verified sending domain) to enable email.
+#   MAIL_FROM      — the From header; MUST be an address at the Resend-verified
+#                    domain, e.g. "StockScope <noreply@stock--scope.com>".
+#   APP_BASE_URL   — public base URL, used to build links inside emails (e.g.
+#                    the password-reset link). No trailing slash.
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '').strip()
+MAIL_FROM      = os.environ.get('MAIL_FROM', '').strip()
+APP_BASE_URL   = os.environ.get('APP_BASE_URL', '').strip().rstrip('/')
 
 # ── Google sign-in (routes.py OAuth) ──────────────────────────
 # "Sign in with Google" via OIDC (Authlib). Credentials come from a Google
 # Cloud OAuth 2.0 Web client whose authorized redirect URI is
 # {APP_BASE_URL}/auth/google/callback. Same degrade-to-off pattern as Redis and
-# SES: when either var is unset the button is hidden and the /auth/google
+# Resend: when either var is unset the button is hidden and the /auth/google
 # routes bounce back to /login.
 GOOGLE_CLIENT_ID     = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
 GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()
 
 # ── Stripe billing (billing.py) ───────────────────────────────
 # Pro subscription ($9.99 CAD/mo) via Stripe Checkout + Customer Portal + a
-# webhook that flips users.plan. Same degrade-to-off pattern as Redis/SES: when
+# webhook that flips users.plan. Same degrade-to-off pattern as Redis/Resend: when
 # these are unset, billing.py is disabled and the checkout/portal routes return
 # an error (the freemium gates still work, there's just no way to buy — fine for
 # a dev box without Stripe).
@@ -232,6 +230,8 @@ _AUTH_PAGE = """\
     button:hover {{ background: #2ea043; }}
     .error {{ color: #f85149; font-size: 13px; text-align: center; margin-bottom: 14px; }}
     .notice {{ color: #3fb950; font-size: 13px; text-align: center; margin-bottom: 14px; }}
+    .remember {{ display: flex; align-items: center; gap: 8px; font-size: 13px; color: #8b949e; margin: -2px 0 16px; cursor: pointer; user-select: none; }}
+    .remember input {{ width: auto; margin: 0; cursor: pointer; }}
     .divider {{ display: flex; align-items: center; gap: 10px; color: #8b949e; font-size: 12px; margin: 18px 0 14px; }}
     .divider::before, .divider::after {{ content: ''; flex: 1; height: 1px; background: #30363d; }}
     .gbtn {{
@@ -266,6 +266,9 @@ _AUTH_PAGE = """\
 LOGIN_FIELDS = (
     '<input type="email" name="email" placeholder="Email" autocomplete="email" autofocus required>'
     '<input type="password" name="password" placeholder="Password" autocomplete="current-password" required>'
+    # Persistent login: ticking this issues a revocable remember-me token so the
+    # session survives a browser restart (routes.login + _issue_remember_cookie).
+    '<label class="remember"><input type="checkbox" name="remember" value="1">Keep me signed in</label>'
 )
 REGISTER_FIELDS_BASE = (
     '<input type="email" name="email" placeholder="Email" autocomplete="email" autofocus required>'

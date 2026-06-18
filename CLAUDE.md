@@ -37,7 +37,8 @@ db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
                    #     has no no-op fallback. Prod MUST use Postgres (gunicorn's
                    #     workers would hit SQLite lock errors).
                    #   • Schema: users, password_resets, email_verifications,
-                   #     feature_usage, analysis_history, user_kv. users has plan
+                   #     remember_tokens, feature_usage, analysis_history,
+                   #     user_kv. users has plan
                    #     + stripe_customer_id (Stripe billing). users.google_sub links a
                    #     Google identity (unique; NULL until first Google sign-
                    #     in). Google-created accounts get a random throwaway
@@ -54,7 +55,11 @@ db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
                    #     never stored/logged in plaintext. Password-reset tokens
                    #     stored as SHA-256 hashes only (the raw token exists
                    #     solely in the emailed link); single-use, 1-hour expiry,
-                   #     one outstanding token per user.
+                   #     one outstanding token per user. Remember-me (persistent
+                   #     login) tokens use the same hashed-token design but are
+                   #     REUSABLE (not single-use), 14-day FIXED expiry (non-
+                   #     sliding — users re-auth ~every 2 weeks), one row per
+                   #     device — revoked on logout / logout-all / password reset.
                    #   • Freemium: users.plan ('free'/'pro', PRO_EMAILS-promoted
                    #     on login, Stripe later) + a server-only feature_usage
                    #     table (lifetime AI-use counters — NOT the frontend-
@@ -66,6 +71,8 @@ db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
                    #     create_password_reset / get_reset_user_id /
                    #     consume_password_reset, create_email_verification /
                    #     get_verification_user_id / consume_email_verification,
+                   #     create_remember_token / get_remember_user_id /
+                   #     delete_remember_token / delete_user_remember_tokens,
                    #     get_user_by_google_sub /
                    #     find_or_link_google_user / create_google_user,
                    #     save_snapshot_row / list_history / get_history_entry /
@@ -75,17 +82,20 @@ db.py              # Persistence layer (SQLAlchemy Core). The ONLY module that
                    #     lightweight ALTER-TABLE migration for columns added to
                    #     existing tables (create_all only adds missing TABLES).
 
-mailer.py          # Transactional email (Amazon SES via boto3). The single
-                   # chokepoint for every outbound email — the claude_call /
-                   # _fmp_get pattern applied to mail; nothing else touches
-                   # boto3. `send_email(to, subject, html, text)` + feature
-                   # senders `send_welcome` (best-effort, after email is
-                   # confirmed), `send_verification` (the registration confirm
-                   # link), and `send_password_reset` (the /forgot-password link).
-                   # NEVER load-bearing: when the AWS_* / MAIL_FROM env vars
-                   # are unset (or boto3 is missing) the SES client stays None
-                   # and sends no-op returning False — a mail outage can't
-                   # block signup or reset. Depends only on `config`.
+mailer.py          # Transactional email (Resend). The single chokepoint for
+                   # every outbound email — the claude_call / _fmp_get pattern
+                   # applied to mail; nothing else talks to the mail provider.
+                   # Resend is reached with a plain HTTPS call via the shared
+                   # config.HTTP session, exactly like claude_call hits Anthropic,
+                   # so it needs NO extra dependency (no SDK). Configured by
+                   # RESEND_API_KEY + MAIL_FROM. `send_email(to, subject, html,
+                   # text)` + feature senders `send_welcome` (best-effort, after
+                   # email is confirmed), `send_verification` (the registration
+                   # confirm link), and `send_password_reset` (the /forgot-
+                   # password link). NEVER load-bearing: when RESEND_API_KEY /
+                   # MAIL_FROM are unset `_ENABLED` is False and sends no-op
+                   # returning False — a mail outage can't block signup or reset.
+                   # Depends only on `config`.
 
 billing.py         # Stripe billing — the Pro subscription ($9.99 CAD/mo). The
                    # single chokepoint for everything Stripe (the claude_call /
@@ -248,6 +258,13 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #     and with SIGNUP_CODE/closed signup signs in EXISTING
                    #     accounts only, never creates one). Session cookie
                    #     hardening applied to `app` here.
+                   #     Remember-me (persistent login): a `_remember_autologin`
+                   #     before_request restores the session from a long-lived,
+                   #     revocable `ss_remember` cookie (db.remember_tokens) when
+                   #     the session cookie is gone; the login form's "Keep me
+                   #     signed in" checkbox + Google sign-in issue it, /logout
+                   #     revokes this device, /logout-all revokes every device.
+                   #     Stateful + revocable but NON-rotating (the common pattern).
                    #   • `/api/market/{overview,calendar,summary}` — the home-
                    #     page market dashboard (market-wide data, so off the
                    #     per-ticker dispatcher; `summary` is the Claude brief)
@@ -329,7 +346,7 @@ Procfile               # `web: gunicorn stock_server:app --workers 2
 requirements.txt       # Runtime deps: flask, gunicorn, requests,
                        # python-dotenv, numpy, scipy, redis, tzdata,
                        # SQLAlchemy, psycopg2-binary (Postgres driver),
-                       # boto3 (SES email), Authlib (Google OAuth),
+                       # Authlib (Google OAuth),
                        # stripe (Pro subscription billing).
 StockScope_Caching_Reference.docx
                        # Human-readable Word reference of every cached feature
@@ -355,7 +372,7 @@ ai            →  cache, fmp, config    (fmp: _fmp_get, news translator, earnin
 fmp           →  cache, config
 cache         →  config               (config.REDIS client)
 db            →  config               (config.DATABASE_URL)
-mailer        →  config               (the AWS_* / MAIL_FROM email vars)
+mailer        →  config               (RESEND_API_KEY/MAIL_FROM vars + HTTP session)
 billing       →  config, db           (the STRIPE_* vars + plan/customer writes)
 config        →  (stdlib + flask + dotenv + requests + redis + sqlalchemy)
 ```
@@ -408,10 +425,10 @@ Read once in `config.py` (via `python-dotenv`); nothing else touches
 | `SECRET_KEY` | Flask session-signing key. Defaults to a random per-boot value, so logins drop on restart unless set. **Must be set to a fixed value once you run more than one worker/host**, or cookies signed by one don't validate on another. |
 | `COOKIE_SECURE` | `"1"`/unset = session cookie is HTTPS-only (production default). The local dev runner (`stock_server.py __main__`) forces it OFF so login works over `http://localhost`. |
 | `REDIS_URL` | Connection URL for the shared cache (`cache.py`). **If unset or unreachable, `config.REDIS` is None and the cache layer no-ops — the app runs identically without it.** On Railway, add a Redis service and reference its URL here. |
-| `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for transactional email (`mailer.py`). The region must match the verified SES identity. **If any is unset, the SES client stays None and every send no-ops** — email is never load-bearing. |
-| `MAIL_FROM` | The From header for outbound email, e.g. `StockScope <noreply@stock--scope.com>`. **Must be an address at the SES-verified domain.** Unset = email disabled (same no-op as missing AWS creds). |
+| `RESEND_API_KEY` | Resend API key (`re_…`) — powers all transactional email (`mailer.py`). Set this + `MAIL_FROM` (with a Resend-verified sending domain) to enable email. Uses the shared HTTP session, so no extra dependency. **Unset = email disabled** (sends no-op; never load-bearing). |
+| `MAIL_FROM` | The From header for outbound email, e.g. `StockScope <noreply@stock--scope.com>`. **Must be an address at the Resend-verified sending domain.** Unset = email disabled. |
 | `APP_BASE_URL` | Public base URL (no trailing slash), used to build links inside emails — the password-reset link and the welcome CTA — and the Google OAuth redirect URI. When unset, reset links + the OAuth redirect fall back to the request's host URL; the welcome button is omitted. |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Web-client credentials for "Sign in with Google" (`routes.py`). The client's authorized redirect URI must be `{APP_BASE_URL}/auth/google/callback`. **If either is unset, the button is hidden and the /auth/google routes bounce to /login** — same degrade-to-off as Redis/SES. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Web-client credentials for "Sign in with Google" (`routes.py`). The client's authorized redirect URI must be `{APP_BASE_URL}/auth/google/callback`. **If either is unset, the button is hidden and the /auth/google routes bounce to /login** — same degrade-to-off as Redis/Resend. |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_ID` | Stripe billing for the Pro plan (`billing.py`). Secret API key, the webhook signing secret for `/api/stripe/webhook`, and the recurring $9.99 CAD price id. **If `STRIPE_SECRET_KEY`/`STRIPE_PRICE_ID` are unset, billing is disabled** — the freemium gates still work, the checkout/portal routes 503, and the SPA hides the Upgrade button. Test-mode and live-mode keys/price/webhook-secret are distinct. |
 | `PORT` | Dev-server port (`stock_server.py`). Defaults to `5000`. |
 

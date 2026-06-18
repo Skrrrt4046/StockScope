@@ -145,6 +145,21 @@ EMAIL_VERIFICATIONS = Table(
     Column('created_at', DateTime, nullable=False, default=datetime.utcnow),
 )
 
+# Persistent "remember me" login tokens — the server-side, REVOCABLE half of an
+# auto-sign-in cookie. The cookie holds only a high-entropy random string; the
+# row here stores its SHA-256 hash (same leak-resistance reasoning as the reset
+# tokens). Unlike those, a remember token is NOT single-use: it's reused on every
+# visit until it expires or is deleted. One row per (user, device/login), so
+# deleting all of a user's rows is "sign out everywhere" and deleting one is a
+# single-device logout. No rotation — see the long discussion in routes.py.
+REMEMBER_TOKENS = Table(
+    'remember_tokens', META,
+    Column('token_hash', String(64), primary_key=True),
+    Column('user_id',    Integer, nullable=False, index=True),
+    Column('expires_at', DateTime, nullable=False),
+    Column('created_at', DateTime, nullable=False, default=datetime.utcnow),
+)
+
 # Per-user lifetime usage counter for metered free-plan features (the AI caps:
 # 'analyze', 'strategy_describe', 'find_setups'). Server-only — NOT the
 # frontend-writable user_kv — so a free user can't reset their own quota.
@@ -519,6 +534,10 @@ def consume_password_reset(token, new_password):
         ).scalar()
         conn.execute(update(USERS).where(USERS.c.id == user_id)
                      .values(password_hash=generate_password_hash(new_password)))
+        # Invalidate every persistent login for this user: a reset is exactly
+        # when you want any stolen "remember me" cookie to stop working.
+        conn.execute(delete(REMEMBER_TOKENS)
+                     .where(REMEMBER_TOKENS.c.user_id == user_id))
         row = conn.execute(select(USERS).where(USERS.c.id == user_id)).first()
     return _user_row_to_dict(row)
 
@@ -589,6 +608,71 @@ def consume_email_verification(token):
                      .values(email_verified=True))
         row = conn.execute(select(USERS).where(USERS.c.id == user_id)).first()
     return _user_row_to_dict(row)
+
+
+# ── Remember-me (persistent login) ────────────────────────────
+# Stateful, revocable, non-rotating auto-sign-in. routes.py sets a long-lived
+# cookie holding the RAW token and re-establishes the session from it when the
+# short-lived session cookie is gone. Because the truth lives here, a token can
+# be revoked server-side (one device, all devices, or on a password change).
+# 14 days: the token has a FIXED (non-sliding) expiry, so a user is signed out
+# ~once every two weeks regardless of activity and must sign in again.
+REMEMBER_TOKEN_TTL_DAYS = 14
+
+
+def _hash_remember_token(token):
+    return hashlib.sha256((token or '').encode()).hexdigest()
+
+
+def create_remember_token(user_id):
+    """Mint a persistent login token for a user and return the RAW token (for
+    the cookie). Only its hash is stored. Adds a NEW row (one per device/login)
+    rather than replacing — so other devices stay signed in — and opportunistically
+    sweeps this user's expired rows so the table doesn't accumulate dead tokens."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.utcnow()
+    with ENGINE.begin() as conn:
+        conn.execute(delete(REMEMBER_TOKENS)
+                     .where((REMEMBER_TOKENS.c.user_id == user_id) &
+                            (REMEMBER_TOKENS.c.expires_at <= now)))
+        conn.execute(insert(REMEMBER_TOKENS).values(
+            token_hash=_hash_remember_token(token), user_id=user_id,
+            expires_at=now + timedelta(days=REMEMBER_TOKEN_TTL_DAYS),
+            created_at=now,
+        ))
+    return token
+
+
+def get_remember_user_id(token):
+    """The user_id a remember token belongs to if it exists and is unexpired,
+    else None. Read-only — the token is reused (not consumed) on each visit."""
+    if not token:
+        return None
+    with ENGINE.connect() as conn:
+        row = conn.execute(
+            select(REMEMBER_TOKENS.c.user_id, REMEMBER_TOKENS.c.expires_at)
+            .where(REMEMBER_TOKENS.c.token_hash == _hash_remember_token(token))
+        ).first()
+    if row is None or row.expires_at <= datetime.utcnow():
+        return None
+    return row.user_id
+
+
+def delete_remember_token(token):
+    """Revoke ONE token (single-device logout). Safe if it doesn't exist."""
+    if not token:
+        return
+    with ENGINE.begin() as conn:
+        conn.execute(delete(REMEMBER_TOKENS)
+                     .where(REMEMBER_TOKENS.c.token_hash == _hash_remember_token(token)))
+
+
+def delete_user_remember_tokens(user_id):
+    """Revoke ALL of a user's tokens — 'sign out everywhere'. Also called on a
+    password reset so a stolen long-lived cookie can't outlive the credential."""
+    with ENGINE.begin() as conn:
+        conn.execute(delete(REMEMBER_TOKENS)
+                     .where(REMEMBER_TOKENS.c.user_id == user_id))
 
 
 # ── Analysis history ──────────────────────────────────────────

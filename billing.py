@@ -1,7 +1,7 @@
 """
 StockScope — Stripe billing (Pro subscription).
 
-The single chokepoint for everything Stripe, the way mailer.py wraps SES and
+The single chokepoint for everything Stripe, the way mailer.py wraps Resend and
 ai.py wraps Anthropic — nothing else imports `stripe`. Powers the $9.99 CAD/mo
 Pro plan via Stripe Checkout (hosted payment page) + the Customer Portal (hosted
 manage/cancel page) + a webhook that flips users.plan. No trial, no tax.
