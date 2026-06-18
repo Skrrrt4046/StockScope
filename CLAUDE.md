@@ -13,7 +13,8 @@ private data (history, trades, folders, watchlists), persisted server-side in a
 SQL database via `db.py`.
 
 There are **three tiers**: `guest` < `free` < `pro`. Anonymous visitors (no
-sign-in) browse in a read-only **guest** tier when `GUEST_TIER` is on — they get
+sign-in) browse in a read-only **guest** tier when `GUEST_TIER` is on (it
+defaults OFF — flip it on in prod once verified) — they get
 the research pages (quote/profile/metrics/news/chart/analyst-consensus/
 institutional-summary) but everything that needs an account is gated behind a
 "sign in free" nudge: full financials & history, the deep View-All pages, the
@@ -470,7 +471,7 @@ Read once in `config.py` (via `python-dotenv`); nothing else touches
 | `PRO_EMAILS` | Comma-separated emails auto-promoted to the `'pro'` plan on login (the freemium stopgap until Stripe drives `users.plan`). Lets you flip your own account to full access without touching the DB. Everyone else defaults to `'free'`. |
 | `SECRET_KEY` | Flask session-signing key. Defaults to a random per-boot value, so logins drop on restart unless set. **Must be set to a fixed value once you run more than one worker/host**, or cookies signed by one don't validate on another. |
 | `COOKIE_SECURE` | `"1"`/unset = session cookie is HTTPS-only (production default). The local dev runner (`stock_server.py __main__`) forces it OFF so login works over `http://localhost`. |
-| `GUEST_TIER` | `"1"`/unset = anonymous visitors get the read-only **guest** tier (`/` serves the SPA, which boots in guest mode from `/api/me`'s `signed_in:false`). `"0"` = `/` redirects to `/login` exactly as before the tier existed (kill switch). |
+| `GUEST_TIER` | **Default OFF.** `"0"`/unset = `/` redirects anonymous visitors to `/login` exactly as before the tier existed. `"1"` = anonymous visitors get the read-only **guest** tier (`/` serves the SPA, which boots in guest mode from `/api/me`'s `signed_in:false`). Left dark by default; flip to `"1"` in prod once verified (and back to off if abuse spikes). |
 | `GUEST_RATE_FAILCLOSED` | `"1"`/unset = the per-IP guest limiter (`cache.py`) **fails CLOSED** when Redis is down — guest API calls return 503 rather than running unthrottled (an open API with no limiter is a bot magnet). The dev runner (`stock_server.py __main__`) forces it OFF so local guest testing works without Redis (same dev-only spirit as `COOKIE_SECURE`). Signed-in users are never affected. |
 | `REDIS_URL` | Connection URL for the shared cache (`cache.py`). **If unset or unreachable, `config.REDIS` is None and the cache layer no-ops — the app runs identically without it.** On Railway, add a Redis service and reference its URL here. |
 | `RESEND_API_KEY` | Resend API key (`re_…`) — powers all transactional email (`mailer.py`). Set this + `MAIL_FROM` (with a Resend-verified sending domain) to enable email. Uses the shared HTTP session, so no extra dependency. **Unset = email disabled** (sends no-op; never load-bearing). |

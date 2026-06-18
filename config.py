@@ -70,16 +70,18 @@ COOKIE_SECURE  = os.environ.get('COOKIE_SECURE', '1').strip().lower() in ('1', '
 # user_id" and rate-limited by client IP. Gives a no-friction taste of the
 # research pages while gating everything that needs an account (financials &
 # history, watchlists, trade tracking, all AI features).
-#   GUEST_TIER            — master switch. "1"/default ON: `/` serves the SPA to
-#                           anonymous visitors in guest mode. OFF: `/` redirects
-#                           to /login exactly as before this tier existed (a kill
-#                           switch if guest abuse ever spikes).
+#   GUEST_TIER            — master switch, DEFAULT OFF. "0"/unset: `/` redirects
+#                           anonymous visitors to /login exactly as before this
+#                           tier existed. "1": `/` serves the SPA to anonymous
+#                           visitors in guest mode. Kept off by default so the tier
+#                           is dark until explicitly enabled (flip to "1" in prod
+#                           once verified — and turn off again if abuse spikes).
 #   GUEST_RATE_FAILCLOSED — when the guest per-IP limiter can't reach Redis, "1"/
 #                           default FAILS CLOSED (guest API → 503) rather than
 #                           serving an unthrottled open surface. The dev runner in
 #                           stock_server.py forces this OFF so local guest testing
 #                           works without Redis (same pattern as COOKIE_SECURE).
-GUEST_TIER            = os.environ.get('GUEST_TIER', '1').strip().lower() in ('1', 'true', 'yes', 'on')
+GUEST_TIER            = os.environ.get('GUEST_TIER', '0').strip().lower() in ('1', 'true', 'yes', 'on')
 GUEST_RATE_FAILCLOSED = os.environ.get('GUEST_RATE_FAILCLOSED', '1').strip().lower() in ('1', 'true', 'yes', 'on')
 
 # ── Redis (shared cache — optional, used by cache.py) ─────────
