@@ -2729,7 +2729,7 @@
     <button id="navTrackTrades" class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
     <span id="billingNav" style="margin-left:auto;display:flex;align-items:center;gap:10px"></span>
     <!-- Guests see a Sign-in CTA here instead of the account profile menu (toggled in _applyGuestNav once Plan hydrates). -->
-    <a id="guestSignin" href="/login" class="btn" style="display:none;border:1px solid var(--blue,#58a6ff);color:var(--blue,#58a6ff);text-decoration:none;margin-left:auto">Sign in free</a>
+    <a id="guestSignin" href="/login" class="btn" style="display:none;text-decoration:none;margin-left:auto">Sign in free</a>
     <div class="profile-wrap" id="profileWrap">
         <button class="btn" style="border: 1px solid transparent;" onclick="toggleProfileMenu(event)" title="Profile">Profile</button>
         <div id="profileMenu" class="profile-menu" style="display:none">
@@ -3892,7 +3892,7 @@ function _guestBanner() {
             border:1px solid var(--blue,#58a6ff);border-radius:4px;padding:1px 6px">GUEST</span>
         <span style="flex:1 1 260px">You're browsing as a guest. Sign in free to unlock full financials
             &amp; history, watchlists, trade tracking, and a taste of the AI features.</span>
-        <a href="/login" class="btn" style="border:1px solid var(--blue,#58a6ff);color:var(--blue,#58a6ff);text-decoration:none">Sign in free</a>
+        <a href="/login" class="btn" style="text-decoration:none">Sign in free</a>
     </div>`;
 }
 
