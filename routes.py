@@ -24,6 +24,7 @@ from functools import wraps
 from config import (
     ANTHROPIC_KEY, FMP_KEY, SECRET_KEY, HTML, OPEN_SIGNUP, SIGNUP_CODE, COOKIE_SECURE,
     APP_BASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PRO_EMAILS,
+    GUEST_TIER,
     _AUTH_PAGE, LOGIN_FIELDS, REGISTER_FIELDS_BASE, INVITE_FIELD,
     FORGOT_FIELDS, RESET_FIELDS_BASE, GOOGLE_BUTTON,
     json_ok, json_error,
@@ -168,21 +169,59 @@ def rate_limited(limit, window):
     return deco
 
 
+# ── Guest tier (anonymous, no sign-in) ────────────────────────
+def _is_guest():
+    """True for an anonymous request (no signed-in user_id)."""
+    return current_user_id() is None
+
+
+def _signin_required(msg='Sign in free to unlock this feature.'):
+    """401 for a guest hitting an account-only feature. The `signin_required`
+    flag is what tells the SPA to show a 'sign in free' nudge instead of treating
+    it as an expired session (which would force a /login redirect)."""
+    return Response(json.dumps({'error': msg, 'signin_required': True}),
+                    status=401, mimetype='application/json')
+
+
+def public_route(user_limit, guest_limit, window, *, ticker_quota=False):
+    """Gate a read-only research route open to BOTH signed-in users and anonymous
+    guests (replaces @requires_auth + @rate_limited on those routes):
+      • signed in       → per-USER rate limit (user_limit/window), as before.
+      • guest, tier ON   → per-IP rate limit (guest_limit/window) via the
+                           fail-closed guest limiter (+ optional per-IP daily
+                           distinct-ticker ceiling for the per-ticker dispatcher).
+      • guest, tier OFF  → behaves exactly like @requires_auth (401 / redirect).
+    Place innermost-but-one as the outermost gate on the handler."""
+    def deco(f):
+        name = f'{f.__name__}:{window}s'
+        @wraps(f)
+        def inner(*args, **kwargs):
+            uid = current_user_id()
+            if uid:
+                if not cache.rate_limit_ok(name, uid, user_limit, window):
+                    return json_error(429, 'Too many requests — please slow down and try again.')
+                return f(*args, **kwargs)
+            # Anonymous from here on.
+            if not GUEST_TIER:
+                if request.path.startswith('/api/'):
+                    return json_error(401, 'Authentication required — please sign in.')
+                return redirect('/login')
+            if not cache.guest_tier_available():
+                return json_error(503, 'Guest browsing is temporarily unavailable — please sign in to continue.')
+            ip = request.remote_addr or 'unknown'
+            if not cache.guest_rate_limit_ok(name, ip, guest_limit, window):
+                return json_error(429, 'Too many requests — slow down, or sign in free for higher limits.')
+            if ticker_quota and not cache.guest_ticker_allowed(ip, kwargs.get('ticker', '')):
+                return _signin_required("You've hit today's guest browsing limit. Sign in free to keep exploring.")
+            return f(*args, **kwargs)
+        return inner
+    return deco
+
+
 # 402 Payment Required is the freemium signal: the SPA's fetch wrapper treats it
 # as "show the Upgrade-to-Pro nudge" rather than an error.
 def _pro_required(msg='This is a Pro feature. Upgrade to Pro for access.'):
     return json_error(402, msg)
-
-
-def requires_pro(f):
-    """Gate an API route to 'pro' accounts; free users get a 402. Place BELOW
-    @requires_auth (needs the signed-in session)."""
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if not _is_pro():
-            return _pro_required()
-        return f(*args, **kwargs)
-    return decorated
 
 
 def free_quota(feature, limit):
@@ -210,8 +249,12 @@ def free_quota(feature, limit):
 
 
 # Lifetime free-plan caps for the metered AI features (see freemium gates).
+# Every Claude-backed feature gives free accounts 2 lifetime uses, then 402s;
+# Pro is uncapped. The keys double as the db.feature_usage counter names AND the
+# /api/me `limits` map the SPA reads to show "N of 2 free left".
 _FREE_AI_LIMITS = {'analyze': 2, 'strategy_describe': 2, 'find_setups': 2,
-                   'news_chart': 2}
+                   'news_chart': 5, 'market_brief': 10, 'find_auto': 2,
+                   'events': 3, 'company_desc': 3, 'transcript': 3}
 
 
 def _login_user(user):
@@ -282,8 +325,11 @@ def _remember_after(resp):
 
 
 def _current_plan():
-    """The signed-in user's plan, resolving + caching it in the session. Heals
-    sessions that predate the plan column (look up once, promote if needed)."""
+    """The current plan tier: 'guest' (anonymous), 'free', or 'pro'. For signed-in
+    users it resolves + caches in the session, healing sessions that predate the
+    plan column (look up once, promote if needed)."""
+    if current_user_id() is None:
+        return 'guest'
     plan = session.get('plan')
     if plan is None:
         uid = current_user_id()
@@ -680,15 +726,18 @@ def logout_all():
 
 # ── Main page ─────────────────────────────────────────────────
 @app.route('/')
-@requires_auth
 def index():
+    """Serve the SPA. With the guest tier ON, anonymous visitors get it too (the
+    SPA boots in guest mode from /api/me's signed_in:false); with it OFF this
+    falls back to the old behaviour — anonymous visitors are sent to /login."""
+    if current_user_id() is None and not GUEST_TIER:
+        return redirect('/login')
     return send_file(HTML)
 
 
 # ── /api/<endpoint>/<ticker> dispatcher ───────────────────────
 @app.route('/api/<endpoint>/<ticker>')
-@requires_auth
-@rate_limited(120, 60)        # blanket data-API cap: ~10 page-loads/min (each fires ~12 fetches)
+@public_route(120, 30, 60, ticker_quota=True)   # signed-in 120/min/user · guest 30/min/IP (+ daily distinct-ticker cap)
 def api(endpoint, ticker):
     """Single-ticker dispatcher. Each endpoint is a one-arg(ticker) callable
     registered in _API_ROUTES (defined at module-end so the lookup table can
@@ -701,14 +750,18 @@ def api(endpoint, ticker):
     # or oversized segments are rejected here instead of burning an FMP call.
     if not _SYMBOL_RE.match(ticker):
         return json_error(400, 'Invalid symbol.')
+    # Guest tier: only the lightweight research endpoints are open (see
+    # _GUEST_ENDPOINTS). Everything else — full financials & history, the deep
+    # View-All pages, the raw transcript, and every AI feature — needs an account.
+    if _is_guest() and endpoint not in _GUEST_ENDPOINTS:
+        return _signin_required('Sign in free to unlock full financials, history, and AI features.')
     if endpoint in _API_FMP_REQUIRED and not FMP_KEY:
         return json_error(503,
             'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
-    # Free plan: the per-ticker Claude features are Pro-only (AI news summary +
-    # upcoming events). company-description / earnings-transcript aren't here —
-    # they degrade to their non-AI data inside their adapters instead.
-    if endpoint in _AI_PRO_ONLY and not _is_pro():
-        return _pro_required()
+    # Free-plan metering for the per-ticker Claude features (news summary,
+    # upcoming events, company description, earnings-transcript summary) lives
+    # inside their own adapters via free_quota / hand-rolled counters — there is
+    # no blanket Pro gate here anymore.
     return handler(ticker.upper())
 
 
@@ -717,8 +770,7 @@ def api(endpoint, ticker):
 # (institution names contain spaces), so it travels as ?q= instead of a path
 # segment. Delegates straight to the data layer like every other adapter.
 @app.route('/api/search')
-@requires_auth
-@rate_limited(30, 60)         # typeahead (250ms-debounced) → ~1 call/word
+@public_route(30, 10, 60)     # signed-in 30/min/user · guest 10/min/IP
 def api_search():
     if not FMP_KEY:
         return json_error(503,
@@ -731,8 +783,7 @@ def api_search():
 # ?name= like search does. Market-wide data, so no Pro gate (mirrors the free
 # home-page sector strip); shared-cached per sector in fmp._sector_overview_fmp.
 @app.route('/api/sector')
-@requires_auth
-@rate_limited(30, 60)
+@public_route(30, 15, 60)     # signed-in 30/min/user · guest 15/min/IP
 def api_sector():
     if not FMP_KEY:
         return json_error(503,
@@ -749,7 +800,7 @@ def api_sector():
 # /api/market/* never falls through to the dispatcher.) Data shaping lives in
 # fmp.py / ai.py; these handlers just gate and delegate.
 @app.route('/api/market/overview')
-@requires_auth
+@public_route(60, 20, 60)     # signed-in 60/min/user · guest 20/min/IP
 def api_market_overview():
     if not FMP_KEY:
         return json_error(503,
@@ -758,7 +809,7 @@ def api_market_overview():
 
 
 @app.route('/api/market/calendar')
-@requires_auth
+@public_route(60, 20, 60)     # signed-in 60/min/user · guest 20/min/IP
 def api_market_calendar():
     if not FMP_KEY:
         return json_error(503,
@@ -769,7 +820,7 @@ def api_market_calendar():
 @app.route('/api/market/summary')
 @requires_auth
 @rate_limited(10, 60)         # Claude brief; already globally cached 2min + single-flight
-@requires_pro                 # free plan: home AI brief is Pro-only
+@free_quota('market_brief', _FREE_AI_LIMITS['market_brief'])  # free plan: lifetime cap (the SPA gates the auto-load behind a Generate button)
 def api_market_summary():
     return ai.market_summary()
 
@@ -922,19 +973,32 @@ def api_analyze_history_delete():
 
 # ── Per-user Store (backs the frontend localStorage replacement) ──
 @app.route('/api/me', methods=['GET'])
-@requires_auth
+@public_route(60, 30, 60)
 def api_me():
-    """The signed-in user's plan + AI-feature usage, fetched once at boot so the
-    SPA can apply the freemium gates (hide/disable Pro features, show remaining
-    uses). Pro accounts report no caps."""
+    """The current account state, fetched once at boot so the SPA can apply the
+    freemium gates (hide/disable Pro features, show remaining uses). Anonymous
+    callers get plan:'guest' + signed_in:false so the SPA boots in guest mode;
+    Pro accounts report no caps."""
+    if _is_guest():
+        return json_ok({
+            'signed_in': False,
+            'plan':      'guest',
+            'usage':     {},
+            'limits':    {},
+            'open_signup': OPEN_SIGNUP,          # lets the SPA word the sign-in nudge
+            'billing_enabled':    billing.enabled(),
+            'can_manage_billing': False,
+        })
     plan = _current_plan()
     pro  = plan == 'pro'
     user = db.get_user_by_id(current_user_id()) or {}
     return json_ok({
+        'signed_in': True,
         'email': session.get('email'),
         'plan':  plan,
         'usage':  {} if pro else db.get_all_feature_usage(current_user_id()),
         'limits': {} if pro else dict(_FREE_AI_LIMITS),
+        'open_signup': OPEN_SIGNUP,
         'billing_enabled':    billing.enabled(),
         # Only subscribers (have a Stripe customer) can open the manage/cancel portal.
         'can_manage_billing': billing.enabled() and bool(user.get('stripe_customer_id')),
@@ -1004,10 +1068,13 @@ def api_stripe_webhook():
 
 
 @app.route('/api/store', methods=['GET'])
-@requires_auth
+@public_route(60, 30, 60)
 def api_store_get():
     """All of this user's key→value data, for the frontend to hydrate once on
-    page load."""
+    page load. Guests have no server-side store (their recents live in
+    localStorage), so they get an empty object — boot must not 401 for them."""
+    if _is_guest():
+        return json_ok({})
     try:
         return json_ok(db.get_all_kv(current_user_id()))
     except Exception as e:
@@ -1155,7 +1222,7 @@ def api_strategy_find():
 @app.route('/api/strategy/find-auto', methods=['POST'])
 @requires_auth
 @rate_limited(6, 60)          # Claude-backed
-@requires_pro                 # free plan: Auto-Scan Market is Pro-only
+@free_quota('find_auto', 2)   # free plan: 2 lifetime uses
 def api_strategy_find_auto():
     """Auto-Scan Market — pipeline:
 
@@ -1374,10 +1441,17 @@ def _ep_company_description(ticker):
     """Claude-reformatted version of the company's profile.description.
     Loaded separately from /fundamentals so the page renders fast and the
     formatted prose swaps in a few seconds later. Falls back to the raw
-    FMP description if Claude is unavailable or returns empty."""
-    # Free plan: the AI company summary is Pro-only. We do NOT fall back to the
-    # raw FMP description — the frontend shows a "blocked, upgrade" nudge.
-    if not _is_pro():
+    FMP description if Claude is unavailable or returns empty.
+
+    Free plan: metered at 2 lifetime uses. The SPA doesn't auto-fetch this for
+    free users — it shows a "Generate (N free left)" button, so a use is only
+    spent on a deliberate click. Once the cap is hit we return a `pro_required`
+    marker (the frontend shows the upgrade nudge); a use is counted only when
+    Claude actually produces the formatted prose (source='claude'), never on the
+    raw-text fallback."""
+    uid  = current_user_id()
+    free = not _is_pro()
+    if free and db.get_feature_usage(uid, 'company_desc') >= _FREE_AI_LIMITS['company_desc']:
         return json_ok({'description': '', 'source': 'pro', 'pro_required': True})
     profile = _first(_fmp_get_profile(ticker)) or {}
     raw = (profile.get('description') or '').strip()
@@ -1389,26 +1463,68 @@ def _ep_company_description(ticker):
     formatted, err = ai.format_company_description(ticker, raw)
     if err or not formatted:
         return json_ok({'description': raw, 'source': 'fmp'})
+    if free:
+        db.incr_feature_usage(uid, 'company_desc')
     return json_ok({'description': formatted, 'source': 'claude'})
 
 
 def _ep_earnings_transcript(ticker):
     """Fetch the latest earnings-call transcript and add a Claude-generated
     bullet summary. The raw `content` field is always included so the frontend
-    can open a full-transcript page without a second round-trip."""
-    # Free plan: the earnings transcript (both the AI bullet summary AND the raw
-    # transcript text) is Pro-only. We don't hit FMP at all — the frontend shows
-    # a "blocked, upgrade" nudge (same pattern as company-description).
-    if not _is_pro():
-        return json_ok({'transcript': None, 'pro_required': True})
+    can open a full-transcript page without a second round-trip.
+
+    Plan split: the raw transcript (Read Transcript) is ALWAYS free. The AI bullet
+    summary is metered at 2 lifetime free uses. Pro auto-includes the summary.
+    For free we only run Claude when the frontend explicitly asks (?summary=1) —
+    so the auto-load that fetches the raw text never spends a use:
+      • no ?summary=1  → raw transcript, summary_points=None, summary_metered=True
+                         (the SPA shows a "Generate (N free left)" button)
+      • ?summary=1 + quota left → run Claude, count a use only if it produced
+                                  bullets, return summary_points
+      • ?summary=1 + cap hit    → summary_points=None, summary_pro_required=True"""
     t = _earnings_transcript_data(ticker)
     if not t:
         return json_ok({'transcript': None})
-    summary_points = ai.summarize_earnings_transcript(
-        ticker, t.get('date', ''), t['content']
-    )
-    t['summary_points'] = summary_points
+    if _is_pro():
+        t['summary_points'] = ai.summarize_earnings_transcript(
+            ticker, t.get('date', ''), t['content']
+        )
+        return json_ok({'transcript': t})
+    # Free plan.
+    t['summary_points'] = None
+    if request.args.get('summary') != '1':
+        t['summary_metered'] = True            # raw-only fetch; offer Generate
+        return json_ok({'transcript': t})
+    uid = current_user_id()
+    if db.get_feature_usage(uid, 'transcript') >= _FREE_AI_LIMITS['transcript']:
+        t['summary_pro_required'] = True
+        return json_ok({'transcript': t})
+    points = ai.summarize_earnings_transcript(ticker, t.get('date', ''), t['content'])
+    t['summary_points'] = points
+    if points:                                 # count only a real generation
+        db.incr_feature_usage(uid, 'transcript')
     return json_ok({'transcript': t})
+
+
+def _ep_events(ticker):
+    """Upcoming-events adapter. Metered for free at _FREE_AI_LIMITS['events']
+    lifetime uses (the SPA gates the fetch behind a Generate button). Hand-rolled
+    rather than @free_quota — like News-on-Chart, a run that finds NO upcoming
+    events ('events' is empty) does NOT burn a use; only a non-empty result
+    counts. ai.upcoming_events already returns a non-2xx on failure, so failures
+    never count either."""
+    uid  = current_user_id()
+    free = not _is_pro()
+    limit = _FREE_AI_LIMITS['events']
+    if free and db.get_feature_usage(uid, 'events') >= limit:
+        return _pro_required(
+            f"You've used all {limit} free upcoming-events extractions. "
+            "Upgrade to Pro for unlimited access.")
+    resp = ai.upcoming_events(ticker)
+    if free and 200 <= getattr(resp, 'status_code', 500) < 300:
+        if (resp.get_json() or {}).get('events'):   # non-empty list → catalysts found → count
+            db.incr_feature_usage(uid, 'events')
+    return resp
 
 
 _API_ROUTES = {
@@ -1435,9 +1551,9 @@ _API_ROUTES = {
     'fund-overview':    _ep_fund_overview,
     'fund-history':     _fund_history_fmp,
     'institution':      _institution_fmp,
-    # Claude-backed.
+    # Claude-backed (all metered for free — 2 lifetime uses each).
     'summarize':           _ep_summarize,
-    'events':              ai.upcoming_events,
+    'events':              _ep_events,
     'company-description': _ep_company_description,
 }
 
@@ -1451,11 +1567,23 @@ _API_FMP_REQUIRED = {
     'fund-overview', 'fund-history', 'institution',
 }
 
-# Per-ticker Claude endpoints that are Pro-only on the free plan (free → 402).
-# company-description + earnings-transcript are deliberately excluded — they're
-# Pro-only too, but hand-roll a 200 `pro_required` marker in their adapters
-# (so the frontend shows an inline "blocked, upgrade" nudge rather than a 402).
-# `summarize` (the News-on-Chart "Analyze Period" summary) is NOT here either:
-# it's the metered News-on-Chart feature (2 free analyses), gated inside
-# `_ep_summarize` — which counts a use only when the run actually finds news/earnings.
-_AI_PRO_ONLY = {'events'}
+# All per-ticker Claude endpoints (summarize, events, company-description,
+# earnings-transcript) are metered for free accounts (lifetime caps in
+# _FREE_AI_LIMITS) rather than hard Pro-gated — the metering lives inside each
+# adapter (free_quota for market_brief/find_auto; hand-rolled counters in
+# `_ep_summarize`, `_ep_events`, `_ep_company_description`,
+# `_ep_earnings_transcript` so a use is spent only on a real Claude generation).
+# There is no blanket Pro allow-list anymore.
+
+# Dispatcher endpoints the anonymous GUEST tier may call (everything else needs
+# an account — see the api() guest gate). Guests get the lightweight research
+# data that powers the main stock/ETF/fund/institution pages (quote, profile,
+# key-stat metrics, news, price chart, analyst consensus + targets, institutional
+# SUMMARY). Deliberately excluded: `fundamentals` (full financials), the deep
+# View-All pages (`analyst-activity`, `institutional-activity`, `insider-activity`,
+# `fund-history`), the raw transcript, and every AI feature.
+_GUEST_ENDPOINTS = {
+    'quote', 'profile', 'metrics', 'news', 'recommendations', 'targets',
+    'candles', 'earnings-history', 'next-earnings', 'institutional',
+    'fund-overview', 'institution',
+}

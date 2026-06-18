@@ -65,6 +65,23 @@ PRO_EMAILS     = {e.strip().lower() for e in os.environ.get('PRO_EMAILS', '').sp
 # stock_server.py turns this OFF so login works over plain http://localhost.
 COOKIE_SECURE  = os.environ.get('COOKIE_SECURE', '1').strip().lower() in ('1', 'true', 'yes', 'on')
 
+# ── Anonymous "guest" tier (no sign-in) ───────────────────────
+# A read-only browsing tier below 'free': not signed in, identified by "no
+# user_id" and rate-limited by client IP. Gives a no-friction taste of the
+# research pages while gating everything that needs an account (financials &
+# history, watchlists, trade tracking, all AI features).
+#   GUEST_TIER            — master switch. "1"/default ON: `/` serves the SPA to
+#                           anonymous visitors in guest mode. OFF: `/` redirects
+#                           to /login exactly as before this tier existed (a kill
+#                           switch if guest abuse ever spikes).
+#   GUEST_RATE_FAILCLOSED — when the guest per-IP limiter can't reach Redis, "1"/
+#                           default FAILS CLOSED (guest API → 503) rather than
+#                           serving an unthrottled open surface. The dev runner in
+#                           stock_server.py forces this OFF so local guest testing
+#                           works without Redis (same pattern as COOKIE_SECURE).
+GUEST_TIER            = os.environ.get('GUEST_TIER', '1').strip().lower() in ('1', 'true', 'yes', 'on')
+GUEST_RATE_FAILCLOSED = os.environ.get('GUEST_RATE_FAILCLOSED', '1').strip().lower() in ('1', 'true', 'yes', 'on')
+
 # ── Redis (shared cache — optional, used by cache.py) ─────────
 # Powers the cross-worker cache + the shared FMP rate-limit counter. When
 # REDIS_URL is unset (e.g. local Windows dev, where Redis isn't running) or the

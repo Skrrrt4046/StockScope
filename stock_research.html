@@ -2725,10 +2725,12 @@
         <button class="btn" onclick="searchStock()">Search</button>
         <div class="search-dd" id="searchDDtop"></div>
     </div>
-    <button class="btn" style="border: 1px solid transparent" onclick="showWatchlists()">Watchlists</button>
-    <button class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
+    <button id="navWatchlists" class="btn" style="border: 1px solid transparent" onclick="showWatchlists()">Watchlists</button>
+    <button id="navTrackTrades" class="btn" style="border: 1px solid transparent" onclick="showTrackedTrades()">Track Trades</button>
     <span id="billingNav" style="margin-left:auto;display:flex;align-items:center;gap:10px"></span>
-    <div class="profile-wrap">
+    <!-- Guests see a Sign-in CTA here instead of the account profile menu (toggled in _applyGuestNav once Plan hydrates). -->
+    <a id="guestSignin" href="/login" class="btn" style="display:none;border:1px solid var(--blue,#58a6ff);color:var(--blue,#58a6ff);text-decoration:none;margin-left:auto">Sign in free</a>
+    <div class="profile-wrap" id="profileWrap">
         <button class="btn" style="border: 1px solid transparent;" onclick="toggleProfileMenu(event)" title="Profile">Profile</button>
         <div id="profileMenu" class="profile-menu" style="display:none">
             <button class="profile-item" onclick="openSettings()">Settings</button>
@@ -3285,7 +3287,16 @@
     const _origFetch = window.fetch.bind(window);
     window.fetch = async (...args) => {
         const resp = await _origFetch(...args);
-        if (resp.status === 401) { window.location.href = '/login'; }
+        if (resp.status === 401) {
+            // A guest's 401 means "this needs an account" (signin_required), NOT
+            // an expired session — show a sign-in nudge instead of redirecting.
+            // Signed-in users with a 401 really did expire → back to /login.
+            if (typeof Plan !== 'undefined' && Plan.isGuest && Plan.isGuest()) {
+                showSignin();
+            } else {
+                window.location.href = '/login';
+            }
+        }
         return resp;
     };
 })();
@@ -3329,8 +3340,21 @@ const Store = (() => {
         if (_pending[key]) clearTimeout(_pending[key]);
         _pending[key] = setTimeout(() => _flushKey(key), DEBOUNCE_MS);
     }
+    // Guests have no server account — their Store is persisted to localStorage
+    // under a 'guest:' namespace (kept separate from the legacy ss_* keys and
+    // from any signed-in account's migrated data). Only recents really matter
+    // for guests (trade/watchlist/strategy UIs are hidden), but anything Store
+    // writes round-trips locally so it survives a reload within the browser.
+    const _GUEST_NS = 'guest:';
+    function _lsWrite(key) {
+        try { localStorage.setItem(_GUEST_NS + key, JSON.stringify(_cache[key])); } catch {}
+    }
+    function _lsRemove(key) {
+        try { localStorage.removeItem(_GUEST_NS + key); } catch {}
+    }
     function _flushKey(key, keepalive = false) {
         if (_pending[key]) { clearTimeout(_pending[key]); delete _pending[key]; }
+        if (Plan.isGuest()) { _lsWrite(key); return Promise.resolve(); }
         return fetch(`/api/store/${encodeURIComponent(key)}`, {
             method:  'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -3341,6 +3365,7 @@ const Store = (() => {
     function _del(key) {
         delete _cache[key];
         if (_pending[key]) { clearTimeout(_pending[key]); delete _pending[key]; }
+        if (Plan.isGuest()) { _lsRemove(key); return Promise.resolve(); }
         return fetch(`/api/store/${encodeURIComponent(key)}`, { method: 'DELETE' }).catch(() => {});
     }
     function _flushAll() { for (const k of Object.keys(_pending)) _flushKey(k, true); }
@@ -3370,6 +3395,19 @@ const Store = (() => {
 
     async function hydrate() {
         if (_hydrated) return;
+        // Guests: no server store — load the local guest namespace and stop.
+        if (Plan.isGuest()) {
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith(_GUEST_NS)) {
+                        try { _cache[k.slice(_GUEST_NS.length)] = JSON.parse(localStorage.getItem(k)); } catch {}
+                    }
+                }
+            } catch {}
+            _hydrated = true;
+            return;
+        }
         let server = {};
         try {
             const resp = await fetch('/api/store');
@@ -3437,23 +3475,32 @@ const Store = (() => {
 // Hydrated once from /api/me at boot. Free accounts get the limits below; pro
 // accounts report no caps. Every feature gate in the SPA reads through here.
 const Plan = (() => {
-    let _plan = 'free', _usage = {}, _limits = {}, _billing = false, _canManage = false;
+    // Default to 'guest' until /api/me says otherwise, so the fetch wrapper
+    // treats an early 401 as "needs sign-in" rather than an expired session.
+    let _plan = 'guest', _signedIn = false, _openSignup = false,
+        _usage = {}, _limits = {}, _billing = false, _canManage = false;
     async function hydrate() {
         try {
             const r = await fetch('/api/me');
             if (r.ok) { const d = await r.json();
-                _plan = d.plan || 'free'; _usage = d.usage || {}; _limits = d.limits || {};
+                _signedIn = !!d.signed_in; _openSignup = !!d.open_signup;
+                _plan = d.plan || (_signedIn ? 'free' : 'guest');
+                _usage = d.usage || {}; _limits = d.limits || {};
                 _billing = !!d.billing_enabled; _canManage = !!d.can_manage_billing; }
         } catch {}
     }
     return {
         _hydrate: hydrate,
+        isGuest()           { return !_signedIn; },
+        signedIn()          { return _signedIn; },
+        openSignup()        { return _openSignup; },
         isPro()             { return _plan === 'pro'; },
         plan()              { return _plan; },
         used(f)             { return _usage[f] || 0; },
         limit(f)            { return _limits[f] != null ? _limits[f] : Infinity; },
         remaining(f)        { return Math.max(0, this.limit(f) - this.used(f)); },
         noteUse(f)          { _usage[f] = this.used(f) + 1; },   // optimistic local bump after a use
+        noteExhausted(f)    { _usage[f] = this.limit(f); },      // sync local state after a 402
         billingEnabled()    { return _billing; },
         canManageBilling()  { return _canManage; },
         // Caps used by the front-end-enforced limits (#8).
@@ -3477,6 +3524,23 @@ function proBadge() {
     return `<span style="font-weight:700;font-size:10px;letter-spacing:.5px;color:#d29922;
         border:1px solid #d29922;border-radius:4px;padding:1px 5px;margin-left:6px">PRO</span>`;
 }
+// Free-plan affordance for a metered AI feature (lifetime free cap). The metered
+// AI features don't auto-run for free accounts — this renders a PRO-badged
+// "Generate" button (the click is what spends a use) while uses remain, and the
+// exhausted upgrade nudge once they're gone. Pro accounts never see it (callers
+// guard with Plan.isPro()). `onclick` is an inline handler string.
+function freeAIGate(feature, label, onclick, exhaustedMsg) {
+    if (Plan.remaining(feature) <= 0) return proLock(exhaustedMsg);
+    const rem = Plan.remaining(feature), lim = Plan.limit(feature);
+    return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;
+        background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
+        font-size:13px;color:var(--text-dim,#8b949e)">
+        <span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:#d29922;
+            border:1px solid #d29922;border-radius:4px;padding:1px 6px">PRO</span>
+        <button class="btn" onclick="${onclick}">${label}</button>
+        <span>${rem} of ${lim} free left</span>
+    </div>`;
+}
 function showUpgrade(msg) {
     const text = msg || 'This is part of StockScope Pro. Upgrade for unlimited access to AI features, full history, and more.';
     let el = document.getElementById('upgradeModal');
@@ -3498,6 +3562,60 @@ function showUpgrade(msg) {
     el.onclick = (e) => { if (e.target === el) closeUpgrade(); };
 }
 function closeUpgrade() { const el = document.getElementById('upgradeModal'); if (el) el.remove(); }
+
+// ── Guest "sign in free" nudges ───────────────────────────────
+// The guest tier (not signed in) can't reach account features. guestLock(msg) →
+// an inline placeholder shown in place of a gated feature; showSignin(msg) → a
+// modal on a blocked action. Distinct from the Pro nudges: the call to action
+// is "Sign in free" (and, when registration is open, "Create a free account"),
+// and the pitch mentions that free accounts also get to try the AI features.
+function _signinPitch(msg) {
+    return msg || 'Sign in free to unlock this — financials & history, watchlists, '
+        + 'trade tracking, and a taste of the AI features (free accounts get 5 AI '
+        + 'news summaries, 3 company summaries, and more).';
+}
+function guestLock(msg) {
+    return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;
+        background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
+        font-size:13px;color:var(--text-dim,#8b949e)">
+        <span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:var(--blue,#58a6ff);
+            border:1px solid var(--blue,#58a6ff);border-radius:4px;padding:1px 6px">FREE</span>
+        <span>${msg}</span>
+        <a href="/login" style="color:var(--blue,#58a6ff);text-decoration:none;font-weight:600">Sign in</a>
+    </div>`;
+}
+function showSignin(msg) {
+    const text = _signinPitch(msg);
+    const register = Plan.openSignup()
+        ? `<a href="/register" style="padding:9px 16px;background:#238636;border:none;border-radius:6px;
+              color:#fff;font-weight:600;cursor:pointer;text-decoration:none">Create free account</a>`
+        : '';
+    let el = document.getElementById('signinModal');
+    if (!el) { el = document.createElement('div'); el.id = 'signinModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
+        + 'justify-content:center;background:rgba(0,0,0,.6)';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
+        border-radius:12px;padding:28px;max-width:400px;width:90%;text-align:center">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">Sign in to continue</div>
+        <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">${text}</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+            <button onclick="closeSignin()" style="padding:9px 16px;background:transparent;border:1px solid var(--border,#30363d);
+                border-radius:6px;color:var(--text,#e6edf3);cursor:pointer">Keep browsing</button>
+            <a href="/login" style="padding:9px 16px;background:${register ? 'transparent' : '#238636'};
+                border:1px solid ${register ? 'var(--border,#30363d)' : '#238636'};border-radius:6px;
+                color:${register ? 'var(--text,#e6edf3)' : '#fff'};font-weight:600;cursor:pointer;text-decoration:none">Sign in</a>
+            ${register}
+        </div>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) closeSignin(); };
+}
+function closeSignin() { const el = document.getElementById('signinModal'); if (el) el.remove(); }
+// True (and shows the nudge) when an account-only action is attempted as a guest.
+// Guards account-only entry points: `if (guestBlocked('…')) return;`
+function guestBlocked(msg) {
+    if (Plan.isGuest()) { showSignin(msg); return true; }
+    return false;
+}
 
 // Start a Stripe Checkout session and redirect to the hosted payment page.
 function startCheckout() {
@@ -3530,6 +3648,22 @@ function _renderBillingNav() {
     // Stripe subscription to manage/cancel (canManageBilling from /api/me).
     const mng = document.getElementById('manageSubBtn');
     if (mng) mng.style.display = Plan.canManageBilling() ? 'block' : 'none';
+}
+
+// Toggle the account-only topbar UI for the guest tier: hide Watchlists, Track
+// Trades, the billing CTA and the Profile menu; show a "Sign in free" button
+// instead. Called once after Plan hydrates (alongside _renderBillingNav).
+function _applyGuestNav() {
+    const guest = Plan.isGuest();
+    const tog = (id, vis, shown = '') => {
+        const e = document.getElementById(id);
+        if (e) e.style.display = vis ? shown : 'none';
+    };
+    tog('navWatchlists', !guest);
+    tog('navTrackTrades', !guest);
+    tog('profileWrap',   !guest);
+    tog('billingNav',    !guest, 'flex');
+    tog('guestSignin',   guest);
 }
 
 // Open the Stripe Customer Portal (manage card / cancel) for a subscriber.
@@ -3749,12 +3883,26 @@ function saveRecentSector(name) {
     Store.saveRecentTickers(list);
 }
 
+// Home-screen banner shown to guests inviting a free sign-in.
+function _guestBanner() {
+    return `<div class="guest-banner" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+        padding:12px 16px;margin-bottom:16px;border:1px solid var(--blue,#58a6ff);border-radius:10px;
+        background:rgba(88,166,255,.08);font-size:14px;color:var(--text,#e6edf3)">
+        <span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:var(--blue,#58a6ff);
+            border:1px solid var(--blue,#58a6ff);border-radius:4px;padding:1px 6px">GUEST</span>
+        <span style="flex:1 1 260px">You're browsing as a guest. Sign in free to unlock full financials
+            &amp; history, watchlists, trade tracking, and a taste of the AI features.</span>
+        <a href="/login" class="btn" style="border:1px solid var(--blue,#58a6ff);color:var(--blue,#58a6ff);text-decoration:none">Sign in free</a>
+    </div>`;
+}
+
 function renderWelcome() {
     const recent = getRecentTickers();
     // Hero (search) + the market dashboard. Every dashboard section starts as
     // a skeleton (CLAUDE.md → "Loading states") and is filled in by
     // loadDashboard() as each of the three /api/market/* fetches lands.
     document.getElementById('main').innerHTML = `
+        ${Plan.isGuest() ? _guestBanner() : ''}
         <div class="welcome dash-hero">
             <h2>Research at a Glance</h2>
             <p>Search a stock, ETF, mutual fund, or institution to get started.</p>
@@ -3843,7 +3991,9 @@ function loadDashboard() {
             .then(d => { _dash.summary = d; renderDashSummary(d); })
             .catch(() => renderDashSummary(null));
     } else {
-        renderDashSummary(null);   // free: renderDashSummary shows the Pro nudge
+        // Free: the brief doesn't auto-load — renderDashSummary shows a Generate
+        // button, or re-shows the brief if one was already generated this session.
+        renderDashSummary(_dash.summary);
     }
 }
 
@@ -3953,11 +4103,20 @@ function switchMoverTab(tab) {
 function renderDashSummary(d) {
     const card = _dashEl('dashSummary');
     if (!card) return;
-    if (!Plan.isPro()) {
-        // Free plan: the AI brief is Pro-only — show an upgrade nudge in place.
+    if (Plan.isGuest()) {
+        // Guests don't get the AI brief (or free uses of it) — sign-in nudge.
         card.style.display = '';
         card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${proBadge()}</div>`
-            + proLock('The daily AI market brief is a Pro feature.');
+            + guestLock('Sign in free to read the daily AI market brief.');
+        return;
+    }
+    if (!Plan.isPro() && !(d && d.summary)) {
+        // Free plan: the AI brief doesn't auto-load (metered, a limited free allowance) —
+        // show a Generate button until one has been fetched this session.
+        card.style.display = '';
+        card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${proBadge()}</div>`
+            + freeAIGate('market_brief', 'Generate AI brief', 'generateMarketBrief()',
+                `You've used your ${Plan.limit('market_brief')} free AI market briefs. Upgrade to Pro for the daily brief.`);
         return;
     }
     if (!d || !d.summary) {
@@ -3975,6 +4134,31 @@ function renderDashSummary(d) {
     }
     card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${updated}</div>
         ${renderDashBrief(d.summary)}`;
+}
+
+// Free plan: fetch the AI market brief on demand (the Generate button), spending
+// one free use. Pro users never hit this — their brief auto-loads.
+async function generateMarketBrief() {
+    const card = _dashEl('dashSummary');
+    if (card) card.innerHTML = `<div class="card-title">Today's Market — AI Brief ${proBadge()}</div>
+        ${skelLines(4)}`;
+    try {
+        const res = await fetch('/api/market/summary');
+        if (!res.ok) {
+            if (res.status === 402) {
+                Plan.noteExhausted('market_brief');
+                showUpgrade(`You've used your ${Plan.limit('market_brief')} free AI market briefs. Upgrade to Pro for the daily brief.`);
+            }
+            renderDashSummary(_dash.summary);   // repaint gate (now exhausted) or hide
+            return;
+        }
+        const d = await res.json();
+        _dash.summary = d;
+        Plan.noteUse('market_brief');
+        renderDashSummary(d);
+    } catch (e) {
+        renderDashSummary(_dash.summary);
+    }
 }
 
 // Purpose-built renderer for the market brief. The model emits lines like
@@ -4147,8 +4331,11 @@ if (window.location.protocol === 'file:') {
     // during hydrate is caught by the fetch guard above and redirects to login.
     document.getElementById('main').innerHTML =
         '<div class="welcome"><p style="margin-top:40px;color:var(--text-dim)">Loading your workspace…</p></div>';
-    Promise.all([Store._hydrate(), Plan._hydrate()]).then(() => {
+    // Hydrate Plan FIRST so Store knows whether we're a guest (guests persist to
+    // localStorage, signed-in users to the server) before its first read/write.
+    Plan._hydrate().then(() => Store._hydrate()).then(() => {
         _renderBillingNav();
+        _applyGuestNav();
         // Restore the view named by the URL hash (deep link / reload / shared
         // link), seeding history.state for this first entry so back/forward and
         // a later return-to-home behave. Nav.render draws it without re-pushing.
@@ -5116,6 +5303,7 @@ function _saveSetups(folderId, data) {
 }
 
 function openAISuggestions() {
+    if (guestBlocked('Sign in free to use AI Suggestions — describe a strategy and scan the market for setups.')) return;
     _aiCurrentFolderId   = _getCurrentFolderId();
     const folder         = _getFolders().find(f => f.id === _aiCurrentFolderId);
     _aiCurrentFolderName = folder ? folder.name : 'Untitled strategy';
@@ -5373,7 +5561,6 @@ function saveStrategyDescriptionFromEditor() {
 //
 // The watchlist is now REQUIRED. Empty watchlist → inline error, no request.
 async function autoScanMarket() {
-    if (!Plan.isPro()) { showUpgrade('Auto-Scan Market is a Pro feature.'); return; }
     const description = Store.getStrategy(_aiCurrentFolderId);
     if (!description) return;
 
@@ -5400,9 +5587,16 @@ async function autoScanMarket() {
         });
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({ error: 'Unknown error' }));
+            if (resp.status === 402) {   // free plan: out of free Auto-Scans
+                Plan.noteExhausted('find_auto');
+                showUpgrade(err.error);
+                container.innerHTML = proLock(err.error);
+                return;
+            }
             throw new Error(err.error || `HTTP ${resp.status}`);
         }
         const data = await resp.json();
+        Plan.noteUse('find_auto');
         // Reuse the same daily cache as Analyze List, so closing/reopening
         // preserves the results until tomorrow OR until the next scan.
         _saveSetups(_aiCurrentFolderId, data);
@@ -6960,6 +7154,7 @@ function _renderWatchlist() {
 }
 
 function showWatchlists() {
+    if (guestBlocked('Sign in free to build watchlists and track them across devices.')) return;
     renderWatchlistBar();
     _renderWatchlist();
     document.getElementById('watchlistPage').classList.add('active');
@@ -7358,6 +7553,7 @@ async function confirmAddStock() {
 }
 
 function showTrackedTrades() {
+    if (guestBlocked('Sign in free to track trades, organize strategies, and analyze your performance.')) return;
     renderFolderBar();
     renderTrackedTradesTable();
     document.getElementById('trackTradesPage').classList.add('active');
@@ -9803,7 +9999,7 @@ function renderPage(ticker, quote, profile, metrics, candles, newsItems, recomme
         <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
                 <div class="card-title" style="margin-bottom:0">News</div>
-                <button class="btn" onclick="showChart()" title="View price chart with news + earnings markers; Analyze Period runs an AI summary (Pro feature, 2 free)">News On Chart</button>
+                <button class="btn" onclick="showChart()" title="Free: view the price chart with news + earnings markers. Only the AI 'Analyze Period' summary is metered (${Plan.limit('news_chart')} free, then Pro)">News On Chart</button>
             </div>
             <div class="news-note">${newsItems.length} article${newsItems.length !== 1 ? 's' : ''} found</div>
             ${newsItems.length === 0
@@ -10146,21 +10342,38 @@ function attachVtDragListeners() {
     });
 }
 
-async function loadVtEvents(ticker) {
+async function loadVtEvents(ticker, fromGenerate) {
     const container = document.getElementById('vtEventsContainer');
     if (!container) return;
-    if (!Plan.isPro()) {   // free plan: AI-extracted events are Pro-only
-        container.innerHTML = proLock('AI-extracted upcoming events are a Pro feature.');
+    if (!Plan.isPro() && !fromGenerate) {
+        // Free plan: events are metered (a limited free allowance) and don't auto-load —
+        // show a Generate button (or the upgrade nudge once exhausted).
+        container.innerHTML = freeAIGate('events', 'Generate events',
+            `loadVtEvents('${ticker}', true)`,
+            `You've used your ${Plan.limit('events')} free upcoming-events extractions. Upgrade to Pro for unlimited.`);
         return;
     }
     container.innerHTML = '<div class="vt-events-loading">' + skelLines(4) + '</div>';
     try {
-        const data = await fi(`/api/events/${ticker}`);
+        const res = await fetch(`/api/events/${ticker}`);
+        if (!res.ok) {
+            if (res.status === 402) {   // free plan: out of free extractions
+                Plan.noteExhausted('events');
+                showUpgrade(`You've used your ${Plan.limit('events')} free upcoming-events extractions. Upgrade to Pro for unlimited access.`);
+                container.innerHTML = proLock(`You've used your ${Plan.limit('events')} free upcoming-events extractions. Upgrade to Pro for unlimited.`);
+                return;
+            }
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
         const events = data?.events;
         if (!Array.isArray(events) || events.length === 0) {
+            // No catalysts found — the server doesn't count this against the free
+            // allowance (only a non-empty result does), so neither do we.
             container.innerHTML = '<div class="vt-events-empty">No upcoming events found.</div>';
             return;
         }
+        if (!Plan.isPro()) Plan.noteUse('events');   // free: a non-empty result spent a use
 
         // Safety-net filter: server already strips past dates, but if the
         // backend's in-memory cache straddles midnight (or the server is in
@@ -10192,6 +10405,7 @@ async function loadVtEvents(ticker) {
 }
 
 async function showVisualizeTrade() {
+    if (guestBlocked('Sign in free to use Visualize Trade — plot entries/exits on the chart and track trades.')) return;
     if (!_chartTicker) return;
     document.getElementById('vtTitle').textContent = `${_chartTicker} — Visualizing Trade`;
     document.getElementById('visualizeTradePage').classList.add('active');
@@ -11223,17 +11437,20 @@ let _fundamentalsTab = 'profile';      // 'profile' | 'financials' | 'insider' �
 // We render a "Loading description…" placeholder until this resolves, never
 // the FMP raw text — surfacing the raw version for a moment before it gets
 // replaced is visually jarring.
-let _fpDescPending = false;            // true while Claude is reformatting
+let _fpDescPending = false;            // true while Claude is reformatting (Pro auto-load)
 let _fpDescResult  = null;             // resolved formatted (or raw fallback) text, null if absent
-let _fpDescProBlocked = false;         // free plan: AI company summary is Pro-gated (show a nudge, no text)
+let _fpDescMetered = false;            // free plan: don't auto-generate — show a Generate button (metered, a limited free allowance)
 // Latest earnings-call transcript — loaded separately from the bulk payload
 // (it's a two-step FMP fetch and the content can be tens of KB). We render a
 // loading placeholder until the parallel fetch resolves.
 let _fpTranscriptPending = false;      // true while the transcript fetch is in flight
-let _fpTranscriptResult  = null;       // resolved {date, period, year, content}, null if absent
-let _fpTranscriptProBlocked = false;   // true when the free plan blocked the transcript (Pro feature)
+let _fpTranscriptResult  = null;       // resolved {date, period, year, content, summary_metered, summary_pro_required}, null if absent
+// The raw transcript (Read Transcript) is always free; only the AI bullet
+// summary is metered (a limited free allowance) — per-result the server flags it with
+// `summary_metered` (offer Generate) or `summary_pro_required` (cap hit).
 
 async function showFundamentals() {
+    if (guestBlocked('Sign in free to open the full Company Profile — financial statements, key stats, insider trades, and the AI summary.')) return;
     if (!_chartTicker) return;
     const ticker = _chartTicker;   // capture for late-arriving description swap
     document.getElementById('fpTitle').textContent = `${ticker} — Company Profile`;
@@ -11241,25 +11458,32 @@ async function showFundamentals() {
     document.getElementById('fundamentalsPage').classList.add('active');
     document.body.style.overflow = 'hidden';
 
-    // Reset description state — first render will show a loading placeholder
-    // instead of the FMP raw text, so the user never sees the dense paragraph.
-    _fpDescPending = true;
+    // Reset description state.
+    _fpDescPending = false;
     _fpDescResult  = null;
-    _fpDescProBlocked = false;
+    _fpDescMetered = false;
 
     // Reset transcript state — same loading-placeholder pattern as the
     // description, since the transcript also arrives after the bulk payload.
     _fpTranscriptPending = true;
     _fpTranscriptResult  = null;
-    _fpTranscriptProBlocked = false;
 
-    // Fire the description reformat in parallel with the bulk fundamentals
-    // fetch. Claude takes a few extra seconds — we don't want to block the
-    // page render on it. .catch keeps the chain alive on failure.
-    const descPromise = fi(`/api/company-description/${ticker}`).catch(() => null);
+    // Description: Pro auto-generates the AI summary in parallel with the bulk
+    // fetch (Claude takes a few seconds — don't block the page render). Free
+    // accounts don't auto-generate (metered, a limited free allowance) — they get a Generate
+    // button and only fetch on click, so a passive profile open spends nothing.
+    let descPromise = null;
+    if (Plan.isPro()) {
+        _fpDescPending = true;
+        descPromise = fi(`/api/company-description/${ticker}`).catch(() => null);
+    } else {
+        _fpDescMetered = true;
+    }
 
-    // Same deal for the latest earnings-call transcript — a two-step FMP
-    // fetch that can return tens of KB. Don't block the page render on it.
+    // The latest earnings-call transcript — a two-step FMP fetch that can return
+    // tens of KB. The raw text is free for everyone, so always fetch it (no
+    // ?summary=1 → for free the server returns the transcript WITHOUT spending a
+    // summary use; Pro gets the bullet summary inline).
     const transcriptPromise = fi(`/api/earnings-transcript/${ticker}`).catch(() => null);
 
     try {
@@ -11279,31 +11503,30 @@ async function showFundamentals() {
         return;
     }
 
-    // ── Description swap, once Claude responds ──
-    // If the user navigated away (different ticker, closed the page) before
-    // Claude returned, we skip the swap — the staleness checks protect us.
-    const descData = await descPromise;
-    if (!_fundamentalsData) return;             // page was closed
-    if (_chartTicker !== ticker) return;        // user switched tickers
+    // ── Description swap, once Claude responds (Pro auto-load only) ──
+    // Free accounts have no descPromise — they keep the Generate button until
+    // they click it (see generateCompanyDescription). If the user navigated away
+    // before Claude returned, the staleness checks below skip the swap.
+    if (descPromise) {
+        const descData = await descPromise;
+        if (!_fundamentalsData) return;             // page was closed
+        if (_chartTicker !== ticker) return;        // user switched tickers
 
-    _fpDescPending = false;
-    _fpDescResult  = descData?.description || null;
-    _fpDescProBlocked = !!(descData && descData.pro_required);
+        _fpDescPending = false;
+        _fpDescResult  = descData?.description || null;
 
-    // Swap the loading placeholder for the resolved description — targeted
-    // DOM update so the user doesn't get bounced to the top of the page.
-    // Guarded (not early-returned) so a missing block can't also skip the
-    // transcript swap below.
-    const block = document.querySelector('#fpBody .fp-desc');
-    if (block) {
-        if (_fpDescProBlocked) {                 // free plan: AI summary blocked
-            block.classList.remove('fp-desc-loading');
-            block.innerHTML = proLock('The AI company summary is a Pro feature.');
-        } else if (_fpDescResult) {
-            block.classList.remove('fp-desc-loading');
-            block.innerHTML = _fpRenderDescription(_fpDescResult);
-        } else {
-            block.remove();                     // description couldn't be loaded; hide block entirely
+        // Swap the loading placeholder for the resolved description — targeted
+        // DOM update so the user doesn't get bounced to the top of the page.
+        // Guarded (not early-returned) so a missing block can't also skip the
+        // transcript swap below.
+        const block = document.querySelector('#fpBody .fp-desc');
+        if (block) {
+            if (_fpDescResult) {
+                block.classList.remove('fp-desc-loading');
+                block.innerHTML = _fpRenderDescription(_fpDescResult);
+            } else {
+                block.remove();                     // description couldn't be loaded; hide block entirely
+            }
         }
     }
 
@@ -11314,7 +11537,6 @@ async function showFundamentals() {
 
     _fpTranscriptPending = false;
     _fpTranscriptResult  = transcriptData?.transcript || null;
-    _fpTranscriptProBlocked = !!(transcriptData && transcriptData.pro_required);
 
     // Targeted swap of just the transcript block, so the user isn't bounced
     // to the top of the page while reading another section.
@@ -11345,9 +11567,6 @@ function _fpTranscriptInner() {
     if (_fpTranscriptPending) {
         return `<div class="fp-transcript fp-transcript-loading">${skelLines(3)}</div>`;
     }
-    if (_fpTranscriptProBlocked) {            // free plan: the whole transcript is Pro-only
-        return `<div class="fp-transcript">${proLock('The latest earnings transcript & AI summary are a Pro feature.')}</div>`;
-    }
     if (!_fpTranscriptResult || !_fpTranscriptResult.content) {
         return `<div class="fp-transcript fp-transcript-empty">No earnings call transcript available for this company.</div>`;
     }
@@ -11355,13 +11574,24 @@ function _fpTranscriptInner() {
     const dateStr = _fpFmtDate(t.date) || escHtml(t.date || '—');
     const label   = [t.period, t.year].filter(Boolean).join(' ');
 
-    // Only Pro users reach this point — the whole transcript is gated for free
-    // (see the _fpTranscriptProBlocked short-circuit above), so a missing
-    // summary here means Claude failed, not a plan limit.
-    const points = Array.isArray(t.summary_points) ? t.summary_points : [];
-    const summaryHtml = points.length
-        ? `<ul class="fp-transcript-summary-list">${points.map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
-        : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`;
+    // The raw transcript (Read Transcript, below) is always free; only the AI
+    // bullet summary is metered. Free plan: the server sends `summary_metered`
+    // (offer a Generate button — a limited free allowance) until the user generates, then
+    // `summary_pro_required` once the cap is hit. For Pro a missing summary
+    // means Claude failed, not a plan limit.
+    let summaryHtml;
+    if (t.summary_metered) {
+        summaryHtml = freeAIGate('transcript', 'Generate AI summary',
+            'generateTranscriptSummary()',
+            `You've used your ${Plan.limit('transcript')} free AI earnings-call summaries. Upgrade to Pro for unlimited.`);
+    } else if (t.summary_pro_required) {
+        summaryHtml = proLock(`You've used your ${Plan.limit('transcript')} free AI earnings-call summaries. Upgrade to Pro for unlimited.`);
+    } else {
+        const points = Array.isArray(t.summary_points) ? t.summary_points : [];
+        summaryHtml = points.length
+            ? `<ul class="fp-transcript-summary-list">${points.map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
+            : `<p style="color:var(--muted);font-style:italic;font-size:13px;margin:0 0 16px">Summary unavailable.</p>`;
+    }
 
     return `<div class="fp-transcript">
         <div class="fp-transcript-meta">
@@ -11373,6 +11603,69 @@ function _fpTranscriptInner() {
             <button class="btn" onclick="showTranscriptPage()">Read Transcript</button>
         </div>
     </div>`;
+}
+
+// Free plan: generate the AI company summary on demand (the Generate button in
+// the Profile description block), spending one free use. The server
+// runs Claude + counts a use only when it returns source='claude'.
+async function generateCompanyDescription() {
+    const ticker = _chartTicker;
+    const block = document.querySelector('#fpBody .fp-desc');
+    if (block) { block.classList.add('fp-desc-loading'); block.innerHTML = skelLines(4, ['100%','100%','92%','55%']); }
+    try {
+        const res = await fetch(`/api/company-description/${ticker}`);
+        if (_chartTicker !== ticker) return;            // navigated away mid-fetch
+        const data = res.ok ? await res.json() : null;
+        const blk  = document.querySelector('#fpBody .fp-desc');
+        if (!blk) return;
+        blk.classList.remove('fp-desc-loading');
+        if (res.status === 402 || (data && data.pro_required)) {
+            Plan.noteExhausted('company_desc');
+            blk.innerHTML = proLock(`You've used your ${Plan.limit('company_desc')} free AI company summaries. Upgrade to Pro for unlimited.`);
+            showUpgrade(`You've used your ${Plan.limit('company_desc')} free AI company summaries. Upgrade to Pro for unlimited access.`);
+            return;
+        }
+        const text = data?.description || '';
+        if (data?.source === 'claude') Plan.noteUse('company_desc');   // matches the server's count-on-claude rule
+        _fpDescResult = text || null;
+        _fpDescMetered = false;
+        blk.innerHTML = text
+            ? _fpRenderDescription(text)
+            : '<span style="color:var(--muted);font-style:italic;font-size:13px">No description available.</span>';
+    } catch (e) {
+        const blk = document.querySelector('#fpBody .fp-desc');
+        if (blk) { blk.classList.remove('fp-desc-loading');
+            blk.innerHTML = '<span style="color:var(--muted);font-style:italic;font-size:13px">Could not generate summary.</span>'; }
+    }
+}
+
+// Free plan: generate the AI earnings-call summary on demand. Re-fetches the
+// transcript endpoint with ?summary=1 (runs Claude + meters server-side), then
+// swaps the section. The raw transcript itself was already fetched for free.
+async function generateTranscriptSummary() {
+    if (!_fpTranscriptResult) return;
+    const ticker = _chartTicker;
+    const block = document.querySelector('#fpBody .fp-transcript');
+    if (block) block.innerHTML = skelLines(3);
+    try {
+        const res  = await fetch(`/api/earnings-transcript/${ticker}?summary=1`);
+        if (_chartTicker !== ticker) return;
+        const data = res.ok ? await res.json() : null;
+        const tx   = data && data.transcript;
+        if (res.status === 402 || (tx && tx.summary_pro_required)) {
+            Plan.noteExhausted('transcript');
+            _fpTranscriptResult.summary_metered = false;
+            _fpTranscriptResult.summary_pro_required = true;
+            showUpgrade(`You've used your ${Plan.limit('transcript')} free AI earnings-call summaries. Upgrade to Pro for unlimited access.`);
+        } else if (tx) {
+            const points = Array.isArray(tx.summary_points) ? tx.summary_points : [];
+            _fpTranscriptResult.summary_points = points;
+            _fpTranscriptResult.summary_metered = false;
+            if (points.length) Plan.noteUse('transcript');   // matches the server's count-on-points rule
+        }
+    } catch (e) { /* re-render below falls back to "Summary unavailable." */ }
+    const blk = document.querySelector('#fpBody .fp-transcript');
+    if (blk) blk.outerHTML = _fpTranscriptInner();
 }
 
 // Render the raw speaker-turn content of a transcript into paragraphs.
@@ -11420,6 +11713,7 @@ function hideTranscriptPage() {
 // target summary, rating history) via /api/analyst-activity and renders them
 // as a stack of fp-section cards.
 async function showAnalystActivity() {
+    if (guestBlocked('Sign in free to see full analyst activity — every grade change, price target, and rating history.')) return;
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     document.getElementById('apTitle').textContent = `${ticker} — Analyst Activity`;
@@ -11462,6 +11756,7 @@ let _insiderPageSearch = '';    // free-text name filter
 let _insiderChart      = null;  // lightweight-charts: buys (green, +) / sells (red, -)
 
 async function showInsiderPage() {
+    if (guestBlocked('Sign in free to see the full insider-trading history (every open-market buy and sell).')) return;
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     document.getElementById('insiderPageTitle').textContent = `${ticker} — Insider Activity`;
@@ -11810,6 +12105,7 @@ function _iaProgressShell() {
 }
 
 async function showInstitutionalActivity(autoHolder = null) {
+    if (guestBlocked('Sign in free to explore the full 13F institutional history — per-quarter holder changes and ownership trends.')) return;
     if (!_chartTicker) return;
     const ticker = _chartTicker;
     _iaTicker = ticker;
@@ -13322,8 +13618,10 @@ function renderFundamentals() {
         </div>
         ${_fpDescPending
             ? `<div class="fp-desc fp-desc-loading">${skelLines(4, ['100%','100%','92%','55%'])}</div>`
-            : (_fpDescProBlocked
-                ? `<div class="fp-desc">${proLock('The AI company summary is a Pro feature.')}</div>`
+            : (_fpDescMetered
+                ? `<div class="fp-desc">${freeAIGate('company_desc', 'Generate AI summary',
+                       'generateCompanyDescription()',
+                       `You've used your ${Plan.limit('company_desc')} free AI company summaries. Upgrade to Pro for unlimited.`)}</div>`
                 : (_fpDescResult
                     ? `<div class="fp-desc">${_fpRenderDescription(_fpDescResult)}</div>`
                     : ''))}
@@ -13890,13 +14188,22 @@ async function analyzeRange() {
     const panel = document.getElementById('summaryPanel');
     panel.style.display = 'grid';
 
-    // The AI period analysis is the metered premium action: 2 free runs for
-    // non-Pro accounts (runs that find no news/earnings don't count). Block up
-    // front once exhausted; the server is the real enforcer.
+    // The chart + news/earnings markers are free for guests; only this AI summary
+    // needs an account (free accounts then get a metered allowance).
+    if (Plan.isGuest()) {
+        panel.classList.remove('loading');
+        panel.innerHTML = guestLock('Sign in free to AI-summarize the news & earnings in any period you select.');
+        showSignin('Sign in free to use AI period summaries — free accounts get 5, then it\'s a Pro feature.');
+        return;
+    }
+
+    // The AI period analysis is the metered premium action: a lifetime free
+    // allowance for non-Pro accounts (runs that find no news/earnings don't
+    // count). Block up front once exhausted; the server is the real enforcer.
     if (!Plan.isPro() && Plan.remaining('news_chart') <= 0) {
         panel.classList.remove('loading');
-        panel.innerHTML = proLock("You've used your 2 free News-on-Chart analyses. Upgrade to Pro for unlimited.");
-        showUpgrade("You've used your 2 free News-on-Chart analyses. Upgrade to Pro for unlimited access.");
+        panel.innerHTML = proLock(`You've used your ${Plan.limit('news_chart')} free News-on-Chart analyses. Upgrade to Pro for unlimited.`);
+        showUpgrade(`You've used your ${Plan.limit('news_chart')} free News-on-Chart analyses. Upgrade to Pro for unlimited access.`);
         return;
     }
 

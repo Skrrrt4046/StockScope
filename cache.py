@@ -31,7 +31,7 @@ import json, time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from config import REDIS
+from config import REDIS, GUEST_RATE_FAILCLOSED
 
 # ── Single-flight cache ───────────────────────────────────────
 _LOCK_TTL   = 60           # lock auto-expires if a worker dies mid-fetch (> the
@@ -196,6 +196,56 @@ def rate_limit_ok(name, identifier, limit, window):
         return n <= limit
     except Exception:
         return True                              # fail open — never block on a limiter error
+
+
+# ── Guest-tier per-IP limiter (stricter; Redis REQUIRED) ──────
+# The anonymous guest surface (routes.py public_route) is rate-limited per client
+# IP, much tighter than the per-user caps. UNLIKE every other limiter here, this
+# one FAILS CLOSED when Redis is unavailable (config.GUEST_RATE_FAILCLOSED): an
+# open, unauthenticated JSON API with no working limiter is a bot magnet, so we'd
+# rather 503 the guest tier than serve it unthrottled. The dev runner forces
+# GUEST_RATE_FAILCLOSED off so local guest testing works without Redis.
+_GUEST_TICKER_DAILY = 200          # distinct symbols one guest IP may pull per Eastern day
+
+
+def guest_tier_available():
+    """False when the guest tier must be refused wholesale — Redis is down AND
+    we're configured to fail closed. Lets routes return a clear 503 ('sign in')
+    instead of a misleading 429, before they bother with per-IP counting."""
+    return not (REDIS is None and GUEST_RATE_FAILCLOSED)
+
+
+def guest_rate_limit_ok(name, ip, limit, window):
+    """True if guest action `name` from `ip` is under `limit` in the current
+    `window`-second bucket. When Redis is down: blocks (False) if fail-closed is
+    on, else allows (True). Same fixed-window shape as rate_limit_ok."""
+    if REDIS is None:
+        return not GUEST_RATE_FAILCLOSED
+    try:
+        bucket = f'grl:{name}:{ip}:{int(time.time() // window)}'
+        n = REDIS.incr(bucket)
+        if n == 1:
+            REDIS.expire(bucket, window + 30)   # outlive the window so it self-cleans
+        return n <= limit
+    except Exception:
+        return not GUEST_RATE_FAILCLOSED        # honour the fail-closed posture on error too
+
+
+def guest_ticker_allowed(ip, ticker):
+    """Anti-scrape ceiling: track the DISTINCT symbols a guest IP requests per
+    Eastern day and block once it exceeds _GUEST_TICKER_DAILY. Repeated views of
+    the same ticker are free (a set, not a counter). Fail-closed like
+    guest_rate_limit_ok when Redis is down."""
+    if REDIS is None:
+        return not GUEST_RATE_FAILCLOSED
+    try:
+        key = f'gtick:{ip}:{eastern_today().isoformat()}'
+        REDIS.sadd(key, (ticker or '').upper())
+        if REDIS.ttl(key) < 0:
+            REDIS.expire(key, 36 * 3600)        # ~1.5 days — safely covers the Eastern day
+        return REDIS.scard(key) <= _GUEST_TICKER_DAILY
+    except Exception:
+        return not GUEST_RATE_FAILCLOSED
 
 
 # ── Login brute-force throttle ────────────────────────────────

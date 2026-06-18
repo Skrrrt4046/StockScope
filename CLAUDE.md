@@ -10,7 +10,20 @@ do not pile everything into `routes.py`.**
 
 It is **multi-tenant**: every user has an email+password account and their own
 private data (history, trades, folders, watchlists), persisted server-side in a
-SQL database via `db.py`. There is no "open" mode — auth is mandatory.
+SQL database via `db.py`.
+
+There are **three tiers**: `guest` < `free` < `pro`. Anonymous visitors (no
+sign-in) browse in a read-only **guest** tier when `GUEST_TIER` is on — they get
+the research pages (quote/profile/metrics/news/chart/analyst-consensus/
+institutional-summary) but everything that needs an account is gated behind a
+"sign in free" nudge: full financials & history, the deep View-All pages, the
+raw transcript, watchlists, trade tracking, and ALL AI features (no free uses —
+that's a sign-in incentive). Guests are identified by "no `user_id`", rate-
+limited **per IP** (much tighter than the per-user caps) via the fail-closed
+guest limiter in `cache.py`, and their client state lives in `localStorage` only
+(no `/api/store`). With `GUEST_TIER` off, `/` redirects to `/login` exactly as
+before the tier existed (the kill switch). Signed-in `free`/`pro` behaviour is
+unchanged.
 
 ---
 
@@ -150,6 +163,13 @@ cache.py           # Shared cross-worker cache layer (Redis-backed).
                    #     public endpoints (routes.py `rate_limited` decorator for
                    #     per-user API caps + inline per-IP caps on the auth
                    #     pages). Also fails OPEN without Redis.
+                   #   • `guest_rate_limit_ok(name, ip, limit, window)` +
+                   #     `guest_ticker_allowed(ip, ticker)` (daily distinct-ticker
+                   #     ceiling) + `guest_tier_available()` — the anonymous guest
+                   #     tier's per-IP throttle (routes.py `public_route`). UNLIKE
+                   #     every other limiter here these FAIL CLOSED when Redis is
+                   #     down (config.GUEST_RATE_FAILCLOSED) — an open API with no
+                   #     limiter is a bot magnet; the dev runner relaxes that.
                    # (The View Activity cold-load progress bar does NOT use this —
                    # progress rides the response stream itself; see fmp.py
                    # `_institutional_activity_stream` + the `/api/institutional-
@@ -243,6 +263,17 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #     login / register / logout / index. Registration is
                    #     gated by OPEN_SIGNUP / SIGNUP_CODE (the shared code; no
                    #     admin or per-user invites anymore).
+                   #   • Guest tier: `public_route(user_limit, guest_limit,
+                   #     window, ticker_quota=)` gates the read-only research
+                   #     routes for BOTH signed-in users (per-user cap) AND
+                   #     anonymous guests (per-IP cap via cache's fail-closed
+                   #     guest limiter; tier OFF → behaves like requires_auth).
+                   #     The dispatcher additionally restricts guests to
+                   #     `_GUEST_ENDPOINTS`; everything else → `_signin_required`
+                   #     (401 + signin_required flag, which the SPA turns into a
+                   #     "sign in free" nudge instead of a /login redirect).
+                   #     `_is_guest()` / `_current_plan()` returns 'guest' when
+                   #     there's no user_id; index serves the SPA to guests.
                    #     /verify-email + /resend-verification (email confirmation
                    #     — password sign-ups are created unverified, emailed a
                    #     link, and BLOCKED at login until they confirm; GET shows
@@ -285,27 +316,42 @@ routes.py          # Flask surface. Every `@app.route` lives here.
                    #   • `/api/strategy/{describe,find,find-auto}`
                    #   • `/api/me` — the signed-in user's plan + AI usage, so the
                    #     SPA can apply the freemium gates at boot.
-                   #   • Freemium (server-enforced): `_is_pro()` + `requires_pro`
-                   #     (402 for free) + `free_quota(feature, limit)` (lifetime
-                   #     AI caps via db.feature_usage — analyze/describe/find /
-                   #     news_chart = 2 each, counted only on a 2xx). News on Chart
-                   #     is metered on its AI "Analyze Period" summary, NOT on
-                   #     opening the chart (the chart view itself is free): summarize
-                   #     left `_AI_PRO_ONLY`, and `_ep_summarize` hand-rolls the
-                   #     quota (block at the news_chart limit; count a use only when
-                   #     the run actually found news/earnings — ai.summarize_news
-                   #     flags an empty window with `noContent`, which is NOT
-                   #     counted, so analysing a quiet period is free).
-                   #     `_AI_PRO_ONLY` (events) →
-                   #     402; market/summary + strategy/find-auto are
-                   #     requires_pro; company-description AND earnings-transcript
-                   #     return a pro_required marker for free (NO data fallback —
-                   #     the page shows a "blocked" nudge; the transcript gates the
-                   #     whole feature, both the AI summary and the raw transcript
-                   #     text, and skips FMP entirely for free). Data trims live in
-                   #     plan-aware `_ep_*` adapters: `_ep_fundamentals` (3yr/6q),
-                   #     `_ep_institutional_activity` (8 quarters; the stream route
-                   #     too). 402 is the SPA's "show Upgrade nudge" signal.
+                   #   • Freemium (server-enforced): `_is_pro()` +
+                   #     `free_quota(feature, limit)` (lifetime AI caps via
+                   #     db.feature_usage, counted only on a 2xx). EVERY Claude-
+                   #     backed feature is metered at a lifetime free cap, then
+                   #     402/blocked; Pro is uncapped. `_FREE_AI_LIMITS` is the
+                   #     single source of the per-feature caps AND the /api/me
+                   #     `limits` map (the SPA reads it as Plan.limit(feature), so
+                   #     all the "N free left" copy stays in sync). Current caps:
+                   #     market_brief 10; news_chart 5; events/company_desc/
+                   #     transcript 3; analyze/strategy_describe/find_setups/
+                   #     find_auto 2. There is no hard Pro-only AI gate anymore (the
+                   #     old `requires_pro` decorator + `_AI_PRO_ONLY` set are gone).
+                   #     Two metering shapes:
+                   #       – Decorator `free_quota` (any 2xx = a use): market/summary
+                   #         (`market_brief`), strategy/find-auto (`find_auto`).
+                   #       – Hand-rolled (count only a USEFUL Claude generation):
+                   #         `_ep_summarize` (news_chart; skips `noContent` quiet
+                   #         windows), `_ep_events` (events; skips an empty
+                   #         "no upcoming events" result), `_ep_company_description`
+                   #         (counts only when source='claude', not the raw-text
+                   #         fallback), `_ep_earnings_transcript` (raw transcript
+                   #         ALWAYS free; the summary is metered + only generated on
+                   #         ?summary=1, counted only when Claude returns bullets).
+                   #     The SPA does NOT auto-spend uses on passive navigation: the
+                   #     features that used to auto-load (market brief on the home
+                   #     dashboard, company summary + transcript summary on the
+                   #     profile page) render a `freeAIGate` "Generate (N of 2 free
+                   #     left)" button for free accounts and only fetch on click;
+                   #     Pro keeps auto-loading. company-description/earnings-
+                   #     transcript signal the free state inline (200 + `pro_required`
+                   #     / `summary_pro_required` once exhausted, `summary_metered`
+                   #     while uses remain); the decorator features 402. Data trims
+                   #     live in plan-aware `_ep_*` adapters: `_ep_fundamentals`
+                   #     (3yr/6q), `_ep_institutional_activity` (8 quarters; the
+                   #     stream route too). 402 is the SPA's "show Upgrade nudge"
+                   #     signal.
                    #   • Billing (Stripe, via billing.py): `/api/billing/checkout`
                    #     (start a Pro subscription → hosted Checkout URL),
                    #     `/api/billing/portal` (manage/cancel → Customer Portal),
@@ -424,6 +470,8 @@ Read once in `config.py` (via `python-dotenv`); nothing else touches
 | `PRO_EMAILS` | Comma-separated emails auto-promoted to the `'pro'` plan on login (the freemium stopgap until Stripe drives `users.plan`). Lets you flip your own account to full access without touching the DB. Everyone else defaults to `'free'`. |
 | `SECRET_KEY` | Flask session-signing key. Defaults to a random per-boot value, so logins drop on restart unless set. **Must be set to a fixed value once you run more than one worker/host**, or cookies signed by one don't validate on another. |
 | `COOKIE_SECURE` | `"1"`/unset = session cookie is HTTPS-only (production default). The local dev runner (`stock_server.py __main__`) forces it OFF so login works over `http://localhost`. |
+| `GUEST_TIER` | `"1"`/unset = anonymous visitors get the read-only **guest** tier (`/` serves the SPA, which boots in guest mode from `/api/me`'s `signed_in:false`). `"0"` = `/` redirects to `/login` exactly as before the tier existed (kill switch). |
+| `GUEST_RATE_FAILCLOSED` | `"1"`/unset = the per-IP guest limiter (`cache.py`) **fails CLOSED** when Redis is down — guest API calls return 503 rather than running unthrottled (an open API with no limiter is a bot magnet). The dev runner (`stock_server.py __main__`) forces it OFF so local guest testing works without Redis (same dev-only spirit as `COOKIE_SECURE`). Signed-in users are never affected. |
 | `REDIS_URL` | Connection URL for the shared cache (`cache.py`). **If unset or unreachable, `config.REDIS` is None and the cache layer no-ops — the app runs identically without it.** On Railway, add a Redis service and reference its URL here. |
 | `RESEND_API_KEY` | Resend API key (`re_…`) — powers all transactional email (`mailer.py`). Set this + `MAIL_FROM` (with a Resend-verified sending domain) to enable email. Uses the shared HTTP session, so no extra dependency. **Unset = email disabled** (sends no-op; never load-bearing). |
 | `MAIL_FROM` | The From header for outbound email, e.g. `StockScope <noreply@stock--scope.com>`. **Must be an address at the Resend-verified sending domain.** Unset = email disabled. |
@@ -723,6 +771,21 @@ Nasdaq providers — names were scrubbed, nesting kept.)
   "show the Upgrade nudge" signal. The server is the real enforcer — these are
   UX only. Trade/strategy/watchlist caps (#8) are front-end-only by design (the
   Store API is a dumb KV).
+- **Guest tier (`Plan.isGuest()`).** When `/api/me` reports `signed_in:false`,
+  the SPA runs in guest mode: `Plan.isGuest()` is true, `Store` persists to a
+  `guest:`-namespaced `localStorage` instead of the server (Plan is hydrated
+  BEFORE Store at boot so Store knows which), `_applyGuestNav()` hides the
+  account-only topbar (Watchlists / Track Trades / Profile / billing) and shows a
+  "Sign in free" button, and `renderWelcome` shows `_guestBanner()`. Account-only
+  entry points (`showFundamentals`, `showAnalystActivity`, `showInsiderPage`,
+  `showInstitutionalActivity`, `showVisualizeTrade`, `showTrackedTrades`,
+  `openAISuggestions`, `showWatchlists`, the AI gates, `analyzeRange`) guard with
+  `guestBlocked(msg)` → `showSignin(msg)` (modal) or render `guestLock(msg)`
+  inline — the guest equivalents of `showUpgrade`/`proLock`. The global
+  `window.fetch` 401 handler shows `showSignin()` for guests (a `signin_required`
+  feature) instead of redirecting to `/login` (an expired session for signed-in
+  users). The chart + news/earnings markers stay free for guests; only the AI
+  "Analyze Period" summary is gated.
 - **Loading states (skeletons).** Any async area that will be REPLACED by fetched
   content must show a shimmer **skeleton** while it loads — never a bare spinner or
   bare "Loading…" text. Use the reusable helpers near `searchStock` in the inline
