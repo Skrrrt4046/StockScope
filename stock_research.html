@@ -160,6 +160,9 @@
         .dash-idx-chg { font-size: 12px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
         /* Two-column body (sectors + news | movers + calendars) */
         .dash-cols { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; align-items: start; }
+        /* min-width:0 keeps the fr tracks from growing to fit content (e.g. the
+           Most Active tab's wider rows), so column widths stay fixed across tabs. */
+        .dash-cols > div { min-width: 0; }
         .dash-cols .card { margin-bottom: 14px; }
         @media (max-width: 920px) { .dash-cols { grid-template-columns: 1fr; } }
         .dash-note { font-size: 12.5px; color: var(--muted); padding: 4px 0; }
@@ -191,7 +194,7 @@
         }
         .mover-row:hover { background: var(--surface2); }
         .mover-sym { font-weight: 700; min-width: 52px; color: var(--blue); }
-        .mover-name { flex: 1; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mover-name { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .mover-px  { font-variant-numeric: tabular-nums; }
         .mover-chg { width: 64px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
         /* This-week calendars (earnings chips + economic rows) */
@@ -3467,6 +3470,12 @@ const Store = (() => {
         clearSetups(folderId)        { _del(`ss_setups_${folderId}`); },
         getLastViewed(folderId)      { return _getStr(`ss_last_viewed_${folderId}`, null); },
         saveLastViewed(folderId, iso){ _put(`ss_last_viewed_${folderId}`, iso); },
+
+        // UI preference: hide all Pro upgrade promotions (Settings toggle, free
+        // accounts only). "Feature unavailable" notices are kept; only the
+        // upgrade CTAs / Pro badges / benefit callouts are suppressed.
+        getHidePromos()              { return _get('ss_hide_promos', false) === true; },
+        setHidePromos(v)             { _put('ss_hide_promos', !!v); },
     };
 })();
 
@@ -3508,9 +3517,34 @@ const Plan = (() => {
     };
 })();
 
+// True when a signed-in free user has opted out of Pro promotions (Settings →
+// "Hide Pro promotions"). We still surface "feature unavailable" notices — we
+// just drop the upgrade CTAs, Pro badges, price, and benefit callouts. Pro users
+// never see promos anyway; guests use the separate sign-in nudges.
+function _promosHidden() {
+    try { return !Plan.isPro() && Store.getHidePromos(); } catch { return false; }
+}
+// Strip Pro-pitch sentences from a nudge message, keeping the factual part
+// (e.g. "You've used your 10 free AI briefs." / "The free plan allows up to 25
+// tickers."). Used when promos are hidden so no upgrade language leaks through.
+function _stripPromo(text) {
+    if (!text) return '';
+    return String(text).split(/(?<=[.!?])\s+/)
+        .filter(s => !/\bupgrade\b|\bpro\b/i.test(s))
+        .join(' ').trim();
+}
+
 // "Upgrade to Pro" nudges. proLock(msg) → an inline placeholder shown in place
 // of a gated feature; showUpgrade(msg) → a modal on a blocked action.
 function proLock(msg) {
+    if (_promosHidden()) {
+        // Promotions hidden: keep an "unavailable" notice, drop the PRO badge + CTA.
+        return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;
+            background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
+            font-size:13px;color:var(--text-dim,#8b949e)">
+            <span>${_stripPromo(msg) || 'Not available on the free plan.'}</span>
+        </div>`;
+    }
     return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;
         background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
         font-size:13px;color:var(--text-dim,#8b949e)">
@@ -3521,8 +3555,26 @@ function proLock(msg) {
     </div>`;
 }
 function proBadge() {
+    if (_promosHidden()) return '';
     return `<span style="font-weight:700;font-size:10px;letter-spacing:.5px;color:#d29922;
         border:1px solid #d29922;border-radius:4px;padding:1px 5px;margin-left:6px">PRO</span>`;
+}
+// Clickable variant of the PRO badge for the topbar — opens subscription
+// management (Stripe Customer Portal: update payment / cancel). See
+// manageSubscription() for the no-Stripe-subscription fallback.
+function proManageButton() {
+    return `<button onclick="manageSubscription()" title="Manage your subscription (update card or cancel)"
+        style="font-weight:700;font-size:10px;letter-spacing:.5px;color:#d29922;background:none;
+        border:1px solid #d29922;border-radius:4px;padding:2px 7px;cursor:pointer;
+        display:inline-flex;align-items:center;gap:4px;font-family:inherit"
+        onmouseover="this.style.background='rgba(210,153,34,0.12)'"
+        onmouseout="this.style.background='none'">PRO <span style="font-size:8px;opacity:.8">▾</span></button>`;
+}
+// Click handler for the topbar PRO button. Real Stripe subscribers go to the
+// Customer Portal; comped/PRO_EMAILS pros (no Stripe subscription) get a note.
+function manageSubscription() {
+    if (Plan.canManageBilling()) { openBillingPortal(); return; }
+    alert("Your Pro access isn't billed through Stripe, so there's no subscription to manage or cancel here.");
 }
 // Free-plan affordance for a metered AI feature (lifetime free cap). The metered
 // AI features don't auto-run for free accounts — this renders a PRO-badged
@@ -3532,16 +3584,20 @@ function proBadge() {
 function freeAIGate(feature, label, onclick, exhaustedMsg) {
     if (Plan.remaining(feature) <= 0) return proLock(exhaustedMsg);
     const rem = Plan.remaining(feature), lim = Plan.limit(feature);
+    // The Generate button + free-uses counter are functional (not a Pro pitch),
+    // so they stay; only the PRO badge is dropped when promotions are hidden.
+    const badge = _promosHidden() ? '' : `<span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:#d29922;
+            border:1px solid #d29922;border-radius:4px;padding:1px 6px">PRO</span>`;
     return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;
         background:var(--surface2,#161b22);border:1px solid var(--border,#30363d);border-radius:8px;
         font-size:13px;color:var(--text-dim,#8b949e)">
-        <span style="font-weight:700;font-size:11px;letter-spacing:.5px;color:#d29922;
-            border:1px solid #d29922;border-radius:4px;padding:1px 6px">PRO</span>
+        ${badge}
         <button class="btn" onclick="${onclick}">${label}</button>
         <span>${rem} of ${lim} free left</span>
     </div>`;
 }
 function showUpgrade(msg) {
+    if (_promosHidden()) { showUnavailable(msg); return; }
     const text = msg || 'This is part of StockScope Pro. Upgrade for unlimited access to AI features, full history, and more.';
     let el = document.getElementById('upgradeModal');
     if (!el) { el = document.createElement('div'); el.id = 'upgradeModal'; document.body.appendChild(el); }
@@ -3562,6 +3618,24 @@ function showUpgrade(msg) {
     el.onclick = (e) => { if (e.target === el) closeUpgrade(); };
 }
 function closeUpgrade() { const el = document.getElementById('upgradeModal'); if (el) el.remove(); }
+
+// Neutral "feature unavailable" modal shown in place of the upgrade modal when
+// the user has hidden Pro promotions — states the limit, no price/benefits/CTA.
+function showUnavailable(msg) {
+    const text = _stripPromo(msg) || 'This feature isn’t available on the free plan.';
+    let el = document.getElementById('upgradeModal');
+    if (!el) { el = document.createElement('div'); el.id = 'upgradeModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
+        + 'justify-content:center;background:rgba(0,0,0,.6)';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
+        border-radius:12px;padding:28px;max-width:380px;width:90%;text-align:center">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">Not available</div>
+        <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">${text}</p>
+        <button onclick="closeUpgrade()" style="padding:9px 16px;background:#238636;border:none;
+            border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Got it</button>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) closeUpgrade(); };
+}
 
 // ── Guest "sign in free" nudges ───────────────────────────────
 // The guest tier (not signed in) can't reach account features. guestLock(msg) →
@@ -3634,11 +3708,12 @@ function startCheckout() {
 function _renderBillingNav() {
     const el = document.getElementById('billingNav');
     if (el) {
-        // "Manage subscription" now lives in the Profile menu, so the topbar
-        // only carries the PRO badge (subscribers) or the Upgrade CTA (free).
+        // The topbar PRO badge is a button for every Pro user: Stripe subscribers
+        // get the Customer Portal (manage card / cancel); PRO_EMAILS-promoted pros
+        // (no Stripe subscription) get a short "nothing to manage" note instead.
         if (Plan.isPro()) {
-            el.innerHTML = proBadge();
-        } else if (Plan.billingEnabled()) {
+            el.innerHTML = proManageButton();
+        } else if (Plan.billingEnabled() && !_promosHidden()) {
             el.innerHTML = `<button class="btn" style="border:1px solid transparent;color:#d29922" onclick="showUpgrade()">Upgrade to Pro</button>`;
         } else {
             el.innerHTML = '';
@@ -3983,6 +4058,9 @@ function loadDashboard() {
     fi('/api/market/overview')
         .then(d => { _dash.overview = d; _dash.at = Date.now(); renderDashOverview(d); })
         .catch(() => renderDashOverview(null));
+    // Fold the user's watchlist stocks into the Top Movers rankings (async; the
+    // movers card repaints when their quotes land). No-op for guests.
+    _getWatchlistMovers().then(() => renderDashMovers()).catch(() => {});
     fi('/api/market/calendar')
         .then(d => { _dash.calendar = d; renderDashCalendar(d); })
         .catch(() => renderDashCalendar(null));
@@ -4079,7 +4157,7 @@ function renderDashMovers() {
     if (!card) return;
     const movers = ((_dash.overview || {}).movers) || {};
     const tabs = [['gainers', 'Gainers'], ['losers', 'Losers'], ['actives', 'Most Active']];
-    const rows = movers[_dashMoverTab] || [];
+    const rows = _mergeWatchlistMovers(movers[_dashMoverTab] || [], _dashMoverTab);
     card.innerHTML = `
         <div class="card-title">Top Movers</div>
         <div class="dash-tabs">${tabs.map(([k, label]) =>
@@ -4087,12 +4165,30 @@ function renderDashMovers() {
                      onclick="switchMoverTab('${k}')">${label}</button>`).join('')}</div>
         ${rows.length ? rows.map(r => `
             <div class="mover-row" onclick="quickSearch('${escHtml(r.symbol)}')">
-                <span class="mover-sym">${escHtml(r.symbol)}</span>
+                <span class="mover-sym">${r._wl ? '<span title="In your watchlist" style="color:var(--gold)">★</span> ' : ''}${escHtml(r.symbol)}</span>
                 <span class="mover-name">${escHtml(r.name)}</span>
                 <span class="mover-px">${fmtP(r.price)}</span>
                 <span class="mover-chg ${_dashChgCls(r.changePct)}">${(r.changePct ?? 0) >= 0 ? '+' : ''}${Number(r.changePct ?? 0).toFixed(1)}%</span>
             </div>`).join('')
         : `<div class="dash-note">Unavailable.</div>`}`;
+}
+
+// Fold watchlist stocks into the change%-based Top Movers tabs (gainers/losers),
+// re-ranking and keeping the same row count — so a watched name only shows if it
+// out-ranks the server's rows. 'Most Active' is dollar-volume ranked (we have no
+// volume for the server rows), so it's left untouched.
+function _mergeWatchlistMovers(rows, tab) {
+    if (tab !== 'gainers' && tab !== 'losers') return rows;
+    const wl = _wlMoversCache.rows || [];
+    if (!wl.length) return rows;
+    const have = new Set(rows.map(r => r.symbol));
+    const extra = wl.filter(r => r.changePct != null && !have.has(r.symbol)
+        && (tab === 'gainers' ? r.changePct > 0 : r.changePct < 0));
+    if (!extra.length) return rows;
+    const cap = rows.length || 8;
+    return rows.concat(extra)
+        .sort((a, b) => tab === 'gainers' ? b.changePct - a.changePct : a.changePct - b.changePct)
+        .slice(0, cap);
 }
 
 function switchMoverTab(tab) {
@@ -4372,8 +4468,45 @@ function closeProfileMenu() {
     if (m) m.style.display = 'none';
 }
 function openSettings() {
-    // No settings screen yet — close the menu so it isn't left hanging open.
     closeProfileMenu();
+    let el = document.getElementById('settingsModal');
+    if (!el) { el = document.createElement('div'); el.id = 'settingsModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
+        + 'justify-content:center;background:rgba(0,0,0,.6)';
+    // The "Hide Pro promotions" toggle is only meaningful for signed-in free
+    // accounts (Pro users see no promos; guests have a separate sign-in flow).
+    const showPromoToggle = Plan.signedIn() && !Plan.isPro();
+    const checked = Store.getHidePromos() ? 'checked' : '';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
+        border-radius:12px;padding:24px 26px;max-width:430px;width:90%">
+        <div style="font-size:18px;font-weight:700;margin-bottom:16px;color:var(--text,#e6edf3)">Settings</div>
+        ${showPromoToggle ? `
+        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+            <input type="checkbox" id="setHidePromos" ${checked} onchange="setHidePromos(this.checked)" style="margin-top:3px;width:16px;height:16px;cursor:pointer">
+            <span>
+                <span style="display:block;font-size:14px;font-weight:600;color:var(--text,#e6edf3)">Hide Pro promotions</span>
+                <span style="display:block;font-size:12.5px;color:var(--text-dim,#8b949e);line-height:1.5;margin-top:3px">Removes upgrade prompts, Pro badges, and benefit callouts. You’ll still see a short note when a feature isn’t included in the free plan.</span>
+            </span>
+        </label>` : `<p style="font-size:13px;color:var(--text-dim,#8b949e);margin:0">No preferences to configure.</p>`}
+        <div style="display:flex;justify-content:flex-end;margin-top:22px">
+            <button onclick="closeSettings()" style="padding:9px 16px;background:#238636;border:none;
+                border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Done</button>
+        </div>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) closeSettings(); };
+}
+function closeSettings() { const el = document.getElementById('settingsModal'); if (el) el.remove(); }
+
+// Persist the "hide Pro promotions" preference and reflect it live: the topbar
+// CTA updates immediately; inline badges/locks on the current page refresh on
+// the next render (navigation), which is enough since the setting is sticky.
+function setHidePromos(on) {
+    Store.setHidePromos(!!on);
+    _renderBillingNav();
+    // Refresh the most visible promo surfaces if the home dashboard is mounted
+    // (these no-op when their containers aren't present); other pages' badges
+    // refresh on next navigation.
+    try { renderDashSummary(_dash && _dash.summary); renderDashMovers(); } catch {}
 }
 // Click anywhere outside the menu closes it.
 document.addEventListener('click', (e) => {
@@ -7128,6 +7261,67 @@ const _wlProfiles = {};   // ticker → profile {sector, marketCapitalization,..
 let   _wlMarket   = null;  // {indexes, sectors} from /api/market/overview
 let   _wlMarketAt = 0;     // when _wlMarket was last fetched (2-min reuse)
 
+// ── Watchlist stocks → Top Movers ────────────────────────────
+// The dashboard "Top Movers" and the sector page "Top Movers Today" are both
+// server-computed, cross-user-cached, market-wide lists — so they can't know
+// about a single user's watchlists. We fold watchlist stocks into those
+// rankings CLIENT-SIDE: fetch their quotes here, then merge them into the
+// displayed gainers/losers so a watched name shows up IF it ranks (it competes
+// against the server's top rows, surfacing watched names that fall outside the
+// default mover universe). Quotes/profiles are shared with the watchlist page's
+// _wlPrices/_wlProfiles caches and the merged rows are memoized for the dash TTL.
+let _wlMoversCache = { rows: null, at: 0 };
+
+// Every unique symbol across ALL of the user's watchlists (read raw so we don't
+// trigger _getWatchlists' default-list side effect; empty for guests).
+function _allWatchlistSymbols() {
+    const lists = Store.getWatchlists();
+    if (!Array.isArray(lists)) return [];
+    const out = new Set();
+    for (const wl of lists) {
+        for (const it of (Store.getWatchlistItems(wl.id) || [])) {
+            const t = it && it.ticker ? String(it.ticker).toUpperCase().trim() : '';
+            if (t) out.add(t);
+        }
+    }
+    return [...out];
+}
+
+// Quote (+ profile for name/sector) each watchlist symbol → mover-shaped rows
+// tagged _wl:true. Best-effort: a symbol that won't quote is dropped. Capped so
+// a huge combined watchlist can't fan out into hundreds of requests.
+async function _watchlistMoverRows(symbols) {
+    const caps = symbols.slice(0, 60);
+    const rows = await Promise.all(caps.map(async sym => {
+        try {
+            const [q, p] = await Promise.all([
+                fi(`/api/quote/${encodeURIComponent(sym)}`),
+                _wlProfiles[sym] ? Promise.resolve(_wlProfiles[sym])
+                                 : fi(`/api/profile/${encodeURIComponent(sym)}`).catch(() => null),
+            ]);
+            if (q && (q.c || q.pc)) _wlPrices[sym] = q;
+            if (p) _wlProfiles[sym] = p;
+            if (!q || q.c == null || q.dp == null || !(q.c || q.pc)) return null;
+            return { symbol: sym, name: (p && p.name) || sym,
+                     price: Number(q.c), changePct: Number(q.dp),
+                     sector: (p && p.sector) || '', _wl: true };
+        } catch { return null; }
+    }));
+    return rows.filter(Boolean);
+}
+
+// Memoized fetch of the watchlist mover rows (shared by the dashboard + every
+// sector page). Reuses results within the dashboard's client cache window.
+async function _getWatchlistMovers() {
+    if (_wlMoversCache.rows && Date.now() - _wlMoversCache.at < _DASH_TTL_MS) {
+        return _wlMoversCache.rows;
+    }
+    const syms = _allWatchlistSymbols();
+    const rows = syms.length ? await _watchlistMoverRows(syms) : [];
+    _wlMoversCache = { rows, at: Date.now() };
+    return rows;
+}
+
 function _getWatchlists() {
     let lists = Store.getWatchlists();
     if (!Array.isArray(lists) || !lists.length) {
@@ -8777,6 +8971,11 @@ function renderInstitutionPage(d, fallbackName) {
         const pos = h.sharesChange > 0;
         return `<span class="${pos ? 'pos' : 'neg'}">${pos ? '+' : '−'}${fmtCount(Math.abs(h.sharesChange))}</span>`;
     };
+    const actCell = h => h.symbol
+        ? `<button class="insider-filter-btn" style="padding:3px 10px;font-size:11px;white-space:nowrap"
+             onclick="showInstitutionHoldingHistory('${escHtml(h.symbol)}')"
+             title="See this institution's ${escHtml(h.symbol)} holding over time">History →</button>`
+        : '';
 
     document.getElementById('main').innerHTML = `
         <!-- Header -->
@@ -8838,7 +9037,7 @@ function renderInstitutionPage(d, fallbackName) {
                 <thead><tr>
                     <th>#</th><th>Symbol</th><th>Company</th>
                     <th class="ap-num">Market Value</th><th class="ap-num">% of Portfolio</th>
-                    <th class="ap-num">Shares</th><th class="ap-num">Δ Shares (QoQ)</th>
+                    <th class="ap-num">Shares</th><th class="ap-num">Δ Shares (QoQ)</th><th></th>
                 </tr></thead>
                 <tbody>
                     ${holdings.map((h, i) => `<tr>
@@ -8849,6 +9048,7 @@ function renderInstitutionPage(d, fallbackName) {
                         <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
                         <td class="ap-num">${fmtCount(h.shares)}</td>
                         <td class="ap-num">${chgCell(h)}</td>
+                        <td class="ap-num">${actCell(h)}</td>
                     </tr>`).join('')}
                 </tbody>
             </table>
@@ -8861,6 +9061,18 @@ function renderInstitutionPage(d, fallbackName) {
     `;
 
     _chartTicker = null;   // stock-only sub-pages must not act on a stale ticker
+}
+
+// From a holding row on the institution page: open THAT stock's Institutional
+// Activity overlay and auto-jump to this institution's "Ownership Over Time"
+// detail (showInstitutionalActivity's autoHolder path finds the holder by name).
+// Reads the institution name from the preserved payload so we never have to
+// escape it into an inline onclick. (For guests, showInstitutionalActivity
+// shows the sign-in nudge — same gate as every other 13F-history entry point.)
+function showInstitutionHoldingHistory(symbol) {
+    if (!symbol || !_instHoldingsData) return;
+    _chartTicker = symbol;   // showInstitutionalActivity captures this synchronously
+    showInstitutionalActivity(_instHoldingsData.name || null);
 }
 
 // ── Sector page ──────────────────────────────────────────────
@@ -9072,20 +9284,79 @@ function _sectorIndustryBars(rows) {
         </div>`).join('');
 }
 
+// Build the "Top Movers Today" card for a sector. Extracted from renderSectorPage
+// so it can be re-rendered after the user's watchlist stocks are folded in (see
+// _augmentSectorMovers). Returns '' when there's nothing to show. Watchlist rows
+// (tagged _wl) get a ★ marker.
+function _secMoversCard(gainers, losers, count, largestLen) {
+    if (!gainers.length && !losers.length) return '';
+    const signed = v => v == null ? '—' : (v >= 0 ? '+' : '') + fmtN(v) + '%';
+    const pn = v => (v ?? 0) >= 0 ? 'pos' : 'neg';
+    const moverRow = m => `<div onclick="quickSearch('${escHtml(m.symbol)}')"
+         style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer"
+         onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background='transparent'">
+        <div style="overflow:hidden">${m._wl ? '<span title="In your watchlist" style="color:var(--gold)">★</span> ' : ''}<span style="font-weight:700;color:var(--blue)">${escHtml(m.symbol)}</span>
+            <span style="font-size:12px;color:var(--muted)">${escHtml((m.name || '').slice(0, 22))}</span></div>
+        <div class="${pn(m.changePct)}" style="font-weight:600;white-space:nowrap">${signed(m.changePct)}</div>
+    </div>`;
+    return `<div class="card">
+        <div class="card-title">Top Movers Today</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+            <div>
+                <div style="font-size:12px;font-weight:600;color:var(--green);margin-bottom:6px">Gainers</div>
+                ${gainers.map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
+            </div>
+            <div>
+                <div style="font-size:12px;font-weight:600;color:var(--red);margin-bottom:6px">Losers</div>
+                ${losers.map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
+            </div>
+        </div>
+        <div style="margin-top:10px;font-size:11px;color:var(--muted)">Among the ${largestLen ? Math.min(count, 60) : 0} largest companies in the sector${gainers.concat(losers).some(m => m._wl) ? ', plus your watchlist' : ''}.</div>
+    </div>`;
+}
+
+// Merge watchlist rows belonging to this sector into a server gainers/losers list,
+// re-ranking by change% and keeping the same row count (so they compete in).
+function _mergeSectorMovers(rows, wlRows, kind) {
+    const have = new Set(rows.map(r => r.symbol));
+    const extra = wlRows.filter(r => r.changePct != null && !have.has(r.symbol)
+        && (kind === 'gainers' ? r.changePct > 0 : r.changePct < 0));
+    if (!extra.length) return rows;
+    const cap = rows.length || 5;
+    return rows.concat(extra)
+        .sort((a, b) => kind === 'gainers' ? b.changePct - a.changePct : a.changePct - b.changePct)
+        .slice(0, cap);
+}
+
+// After the sector page renders, fold in the user's watchlist stocks that belong
+// to this sector and repaint just the Top Movers Today card. Guarded against the
+// user navigating to a different sector (or away) while the quotes are in flight.
+async function _augmentSectorMovers(d) {
+    let wl;
+    try { wl = await _getWatchlistMovers(); } catch { return; }
+    if (_secCurrentSector !== d.sector) return;     // navigated away mid-fetch
+    const mine = (wl || []).filter(r => r.sector && r.sector === d.sector);
+    if (!mine.length) return;
+    const el = document.getElementById('secMovers');
+    if (!el) return;
+    const c = d.constituents || {};
+    el.innerHTML = _secMoversCard(
+        _mergeSectorMovers(c.gainers || [], mine, 'gainers'),
+        _mergeSectorMovers(c.losers  || [], mine, 'losers'),
+        c.count, (c.largest || []).length);
+}
+
+// The sector currently shown (so an in-flight _augmentSectorMovers can bail if
+// the user switched sectors before its quotes landed).
+let _secCurrentSector = null;
+
 function renderSectorPage(d) {
     const c = d.constituents || {};
+    _secCurrentSector = d.sector;
     _sectorHist = d.history || [];   // full 5Y price series; the chart slices it per range
     const signed = v => v == null ? '—' : (v >= 0 ? '+' : '') + fmtN(v) + '%';
     const pn = v => (v ?? 0) >= 0 ? 'pos' : 'neg';
     const rankTxt = (r, t) => (r && t) ? `#${r} of ${t} sectors` : '';
-
-    const moverRow = m => `<div onclick="quickSearch('${escHtml(m.symbol)}')"
-         style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer"
-         onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background='transparent'">
-        <div style="overflow:hidden"><span style="font-weight:700;color:var(--blue)">${escHtml(m.symbol)}</span>
-            <span style="font-size:12px;color:var(--muted)">${escHtml((m.name || '').slice(0, 22))}</span></div>
-        <div class="${pn(m.changePct)}" style="font-weight:600;white-space:nowrap">${signed(m.changePct)}</div>
-    </div>`;
 
     const largest = c.largest || [];
     const largestRows = largest.map((h, i) => `<tr>
@@ -9145,21 +9416,7 @@ function renderSectorPage(d) {
             ${_sectorPerfBars(d.allSectors, d.sector)}
         </div>` : ''}
 
-        ${(c.gainers || []).length || (c.losers || []).length ? `
-        <div class="card">
-            <div class="card-title">Top Movers Today</div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
-                <div>
-                    <div style="font-size:12px;font-weight:600;color:var(--green);margin-bottom:6px">Gainers</div>
-                    ${(c.gainers || []).map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
-                </div>
-                <div>
-                    <div style="font-size:12px;font-weight:600;color:var(--red);margin-bottom:6px">Losers</div>
-                    ${(c.losers || []).map(moverRow).join('') || '<div style="color:var(--muted);font-size:13px">—</div>'}
-                </div>
-            </div>
-            <div style="margin-top:10px;font-size:11px;color:var(--muted)">Among the ${largest.length ? Math.min(c.count, 60) : 0} largest companies in the sector.</div>
-        </div>` : ''}
+        <div id="secMovers">${_secMoversCard(c.gainers || [], c.losers || [], c.count, largest.length)}</div>
 
         ${largest.length ? `
         <div class="card">
@@ -9181,6 +9438,7 @@ function renderSectorPage(d) {
     `;
 
     _chartTicker = null;   // stock-only sub-pages must not act on a stale ticker
+    _augmentSectorMovers(d);   // fold in watchlist stocks in this sector (async)
 }
 
 // ── Shared helpers for the fund / institution pages ──────────
@@ -9716,6 +9974,11 @@ function _renderIhTable() {
         const pos = h.sharesChange > 0;
         return `<span class="${pos ? 'pos' : 'neg'}">${pos ? '+' : '−'}${fmtCount(Math.abs(h.sharesChange))}</span>`;
     };
+    const actCell = h => h.symbol
+        ? `<button class="insider-filter-btn" style="padding:3px 10px;font-size:11px;white-space:nowrap"
+             onclick="showInstitutionHoldingHistory('${escHtml(h.symbol)}')"
+             title="See this institution's ${escHtml(h.symbol)} holding over time">History →</button>`
+        : '';
 
     // Sortable th helper — highlights active column and shows direction arrow.
     // Arrow: ↓ = desc (default for numerics), ↑ = asc.
@@ -9739,6 +10002,7 @@ function _renderIhTable() {
             ${th('weight', '% of Portfolio', 'ap-num ')}
             ${th('shares', 'Shares',         'ap-num ')}
             ${th('chg',    'Δ Shares (QoQ)', 'ap-num ')}
+            <th></th>
         </tr></thead>
         <tbody>${rows.map((h, i) => `<tr>
             <td style="color:var(--muted)">${i + 1}</td>
@@ -9748,6 +10012,7 @@ function _renderIhTable() {
             <td class="ap-num">${h.weight != null ? fmtN(h.weight) + '%' : '—'}</td>
             <td class="ap-num">${fmtCount(h.shares)}</td>
             <td class="ap-num">${chgCell(h)}</td>
+            <td class="ap-num">${actCell(h)}</td>
         </tr>`).join('')}</tbody>
     </table>`;
 }
@@ -12317,8 +12582,8 @@ function renderInstitutionalActivityPage(data) {
     // ── Pro upsell ──
     // Free plans get a truncated 13F history (8 quarters, server-enforced in
     // routes._ep_institutional_activity + the stream route); make the Pro
-    // upside explicit at the top of the page.
-    if (!Plan.isPro()) {
+    // upside explicit at the top of the page. Suppressed when promos are hidden.
+    if (!Plan.isPro() && !_promosHidden()) {
         sections.push(`<div class="fp-pro-upsell">
             <span class="fp-pro-upsell-badge">PRO</span>
             <span class="fp-pro-upsell-text">You're seeing a limited history (8 quarters).
@@ -12371,16 +12636,6 @@ function renderInstitutionalActivityPage(data) {
         <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span></div>
         <div id="ia-major-section">${_iaMajorTableHTML()}</div></div>`);
 
-    // ── All institutional holders ──
-    sections.push(`<div class="fp-section fp-section--balance">
-        <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
-        <div style="display:flex;align-items:center;gap:12px">
-            <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span>
-            ${holders.length > 10 ? `<button class="insider-view-all-btn" onclick="showAllHolders()">View All</button>` : ''}
-        </div></div>
-        ${_iaSearchInput('ia-holders-search', '_iaFilterHolders', 'Search institutions…', _iaHoldersView.q)}
-        <div id="ia-holders-section">${_iaHoldersTableHTML()}</div></div>`);
-
     // ── Recent transactions ──
     sections.push(`<div class="fp-section fp-section--cashflow">
         <div class="fp-section-title-row"><h3 class="fp-section-title">Most Recent Quarter Changes</h3>
@@ -12390,6 +12645,16 @@ function renderInstitutionalActivityPage(data) {
         </div></div>
         ${_iaSearchInput('ia-tx-search', '_iaFilterTx', 'Search institutions…', _iaTxView.q)}
         <div id="ia-tx-section">${_iaTxTableHTML()}</div></div>`);
+
+    // ── All institutional holders ──
+    sections.push(`<div class="fp-section fp-section--balance">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">All Institutional Holders</h3>
+        <div style="display:flex;align-items:center;gap:12px">
+            <span style="font-size:11px;color:var(--muted)">Click a holder for history · click a column to sort</span>
+            ${holders.length > 10 ? `<button class="insider-view-all-btn" onclick="showAllHolders()">View All</button>` : ''}
+        </div></div>
+        ${_iaSearchInput('ia-holders-search', '_iaFilterHolders', 'Search institutions…', _iaHoldersView.q)}
+        <div id="ia-holders-section">${_iaHoldersTableHTML()}</div></div>`);
 
     // ── Unavailable-quarters notice (quarters that failed to load from FMP) ──
     // Pinned to the top so the user knows the history has a gap and can retry.
@@ -12580,6 +12845,7 @@ function showAllTx() {
     document.getElementById('iaBody').innerHTML = `
         <h2 class="ia-detail-name">Most Recent Quarter Changes</h2>
         <div class="ia-detail-sub">${all.length.toLocaleString()} change${all.length === 1 ? '' : 's'}${asOf ? ' · ' + asOf : ''}</div>
+        ${_iaTxActionChartHTML(all)}
         <div class="fp-section fp-section--cashflow">
             <div class="fp-section-title-row"><h3 class="fp-section-title">Most Recent Quarter Changes</h3>
             <span style="font-size:11px;color:var(--muted)">Most recent 13F quarter${asOf ? ' · ' + asOf : ''} · click a column to sort</span></div>
@@ -12627,6 +12893,44 @@ function _iaHoldersTableHTML() {
     const cg = `<colgroup><col style="width:36%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:15%"><col style="width:3%"></colgroup>`;
     let html = `<table class="ap-table ia-table">${cg}<thead>${head}</thead><tbody>${rows}</tbody></table>`;
     return html;
+}
+
+// Horizontal bar chart for the "Most Recent Quarter Changes" View-All page:
+// y-axis = Buy / Sell / New Position, x-axis = total shares moved for each action
+// this quarter. Aggregates over ALL recent transactions (not the search filter —
+// it's a quarter-wide summary). 'Sold Out' exits are intentionally excluded; the
+// three bars match the three actions requested. Built as plain divs (like wtBars)
+// because each bar wants its own colour.
+function _iaTxActionChartHTML(transactions) {
+    const totals = { buy: 0, sell: 0, new: 0 };
+    for (const t of (transactions || [])) {
+        if (!(t.type in totals)) continue;   // skip 'exit'/unchanged
+        const sh = Math.abs(t.sharesChange != null ? t.sharesChange : (t.shares || 0));
+        totals[t.type] += sh;
+    }
+    if (totals.buy + totals.sell + totals.new <= 0) return '';
+    const maxV = Math.max(totals.buy, totals.sell, totals.new, 1);
+    const rows = [
+        { key: 'buy',  label: 'Buy',          color: 'var(--green)' },
+        { key: 'sell', label: 'Sell',         color: 'var(--red)' },
+        { key: 'new',  label: 'New Position',  color: 'var(--gold)' },
+    ];
+    const bars = rows.map(r => {
+        const v = totals[r.key];
+        const w = v > 0 ? Math.max(2, v / maxV * 100) : 0;
+        return `<div style="display:flex;align-items:center;gap:10px;margin:7px 0">
+            <div style="width:92px;min-width:92px;font-size:12px;color:var(--text-dim,#8b949e);text-align:right">${r.label}</div>
+            <div style="flex:1;height:18px;background:var(--border,#30363d);border-radius:4px;overflow:hidden">
+                <div style="height:100%;width:${w.toFixed(1)}%;background:${r.color};border-radius:4px"></div>
+            </div>
+            <div style="width:78px;min-width:78px;font-size:12px;font-weight:600;color:var(--text);text-align:right">${_iaShares(v)}</div>
+        </div>`;
+    }).join('');
+    return `<div class="fp-section fp-section--profile">
+        <div class="fp-section-title-row"><h3 class="fp-section-title">Shares by Action</h3>
+        <span style="font-size:11px;color:var(--muted)">Total shares bought, sold &amp; newly acquired this quarter</span></div>
+        ${bars}
+    </div>`;
 }
 
 // Build the Most Recent Quarter Changes table HTML from current data + view.
@@ -13737,7 +14041,8 @@ function renderFundamentals() {
     // ── Section 3-5: Financial Statements ──
     // Free plans get a truncated statement history (server-enforced in
     // routes._ep_fundamentals); make the Pro upside explicit at the top of the tab.
-    if (!Plan.isPro()) {
+    // Suppressed when the user has hidden Pro promotions.
+    if (!Plan.isPro() && !_promosHidden()) {
         financialsHtml += `<div class="fp-pro-upsell">
             <span class="fp-pro-upsell-badge">PRO</span>
             <span class="fp-pro-upsell-text">You're seeing a limited history (3 years / 6 quarters).

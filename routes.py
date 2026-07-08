@@ -257,16 +257,36 @@ _FREE_AI_LIMITS = {'analyze': 2, 'strategy_describe': 2, 'find_setups': 2,
                    'events': 3, 'company_desc': 3, 'transcript': 3}
 
 
-def _login_user(user):
-    """Establish the signed-in session for a user dict. Promotes accounts in
-    PRO_EMAILS to 'pro' here so it applies on every sign-in path."""
-    if user.get('email') in PRO_EMAILS and user.get('plan') != 'pro':
+def _sync_comped_plan(user):
+    """Reconcile a comped account with the PRO_EMAILS list, BOTH ways: promote to
+    'pro' when the email is present, demote back to 'free' when it's removed. Real
+    Stripe subscribers (identified by a stripe_customer_id) are NEVER touched here
+    — their plan is owned by the billing webhook, not the comp list. Mutates the
+    DB + the passed dict; returns the resolved plan.
+
+    This is what makes PRO_EMAILS a true toggle: without the demote half, removing
+    an email would leave the persisted users.plan='pro' in place forever."""
+    listed = (user.get('email') or '').lower() in PRO_EMAILS
+    plan   = user.get('plan', 'free')
+    if listed and plan != 'pro':
         db.set_user_plan(user['id'], 'pro')
         user['plan'] = 'pro'
+    elif not listed and plan == 'pro' and not user.get('stripe_customer_id'):
+        db.set_user_plan(user['id'], 'free')
+        user['plan'] = 'free'
+    return user.get('plan', 'free')
+
+
+def _login_user(user):
+    """Establish the signed-in session for a user dict. Reconciles the PRO_EMAILS
+    comp list (promote if listed, demote if removed) on every sign-in path."""
+    _sync_comped_plan(user)
     session.permanent = True
     session['user_id'] = user['id']
     session['email']   = user['email']
     session['plan']    = user.get('plan', 'free')
+    # Lets _current_plan fast-path a Stripe-backed pro without a per-request DB hit.
+    session['stripe_pro'] = user.get('plan') == 'pro' and bool(user.get('stripe_customer_id'))
 
 
 # ── Remember-me (persistent login) ────────────────────────────
@@ -327,19 +347,28 @@ def _remember_after(resp):
 def _current_plan():
     """The current plan tier: 'guest' (anonymous), 'free', or 'pro'. For signed-in
     users it resolves + caches in the session, healing sessions that predate the
-    plan column (look up once, promote if needed)."""
+    plan column and keeping comped accounts in sync with PRO_EMAILS both ways."""
     if current_user_id() is None:
         return 'guest'
-    plan = session.get('plan')
-    if plan is None:
-        uid = current_user_id()
-        u   = db.get_user_by_id(uid) if uid else None
-        plan = (u or {}).get('plan', 'free')
-        if u and u.get('email') in PRO_EMAILS and plan != 'pro':
-            db.set_user_plan(uid, 'pro')
-            plan = 'pro'
-        session['plan'] = plan
-    return plan
+    uid    = current_user_id()
+    plan   = session.get('plan')
+    listed = (session.get('email') or '').lower() in PRO_EMAILS
+    # Fast paths (no DB hit) when the cached plan already agrees with the comp list
+    # or a known Stripe subscription.
+    if plan == 'pro' and (listed or session.get('stripe_pro')):
+        return 'pro'
+    if plan == 'free' and not listed:
+        return 'free'
+    # Reconcile from the DB: heals a missing cache, promotes/demotes comped
+    # accounts after PRO_EMAILS changes, and confirms Stripe-backed pros (cached
+    # via stripe_pro so we don't re-hit the DB on every request).
+    u = db.get_user_by_id(uid) if uid else None
+    if not u:
+        return plan or 'free'
+    resolved = _sync_comped_plan(u)
+    session['plan']       = resolved
+    session['stripe_pro'] = resolved == 'pro' and bool(u.get('stripe_customer_id'))
+    return resolved
 
 
 def _is_pro():
