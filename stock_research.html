@@ -3563,7 +3563,7 @@ function proBadge() {
 // management (Stripe Customer Portal: update payment / cancel). See
 // manageSubscription() for the no-Stripe-subscription fallback.
 function proManageButton() {
-    return `<button onclick="manageSubscription()" title="Manage your subscription (update card or cancel)"
+    return `<button onclick="manageSubscription()" title="Your Pro membership"
         style="font-weight:700;font-size:10px;letter-spacing:.5px;color:#d29922;background:none;
         border:1px solid #d29922;border-radius:4px;padding:2px 7px;cursor:pointer;
         display:inline-flex;align-items:center;gap:4px;font-family:inherit"
@@ -3574,7 +3574,41 @@ function proManageButton() {
 // Customer Portal; comped/PRO_EMAILS pros (no Stripe subscription) get a note.
 function manageSubscription() {
     if (Plan.canManageBilling()) { openBillingPortal(); return; }
-    alert("Your Pro access isn't billed through Stripe, so there's no subscription to manage or cancel here.");
+    // Monetisation is off — Pro is granted free, so "manage" just offers a way to
+    // cancel (drop back to free). Legacy Stripe subscribers go to the portal above.
+    showCancelPro();
+}
+
+// Small modal that appears when a (free-granted) Pro user clicks the PRO icon:
+// confirms they're on Pro and offers a one-click cancel back to the free plan.
+function showCancelPro() {
+    let el = document.getElementById('cancelProModal');
+    if (!el) { el = document.createElement('div'); el.id = 'cancelProModal'; document.body.appendChild(el); }
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
+        + 'justify-content:center;background:rgba(0,0,0,.6)';
+    el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
+        border-radius:12px;padding:28px;max-width:380px;width:90%;text-align:center">
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">You’re on StockScope Pro</div>
+        <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">All Pro features are unlocked — free. You can cancel any time and drop back to the free plan.</p>
+        <div style="display:flex;gap:10px;justify-content:center">
+            <button onclick="closeCancelPro()" style="padding:9px 16px;background:#238636;border:none;
+                border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Keep Pro</button>
+            <button onclick="cancelPro()" style="padding:9px 16px;background:transparent;border:1px solid var(--red,#f85149);
+                border-radius:6px;color:var(--red,#f85149);font-weight:600;cursor:pointer">Cancel Pro</button>
+        </div>
+    </div>`;
+    el.onclick = (e) => { if (e.target === el) closeCancelPro(); };
+}
+function closeCancelPro() { const el = document.getElementById('cancelProModal'); if (el) el.remove(); }
+
+// Cancel a free-granted Pro membership: downgrade to free, then re-hydrate the
+// plan and repaint the topbar + current view so the free gates re-apply.
+function cancelPro() {
+    closeCancelPro();
+    fetch('/api/billing/cancel-pro', { method: 'POST' })
+        .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
+        .then(() => location.reload())   // full reload so every gate re-evaluates as free
+        .catch(e => alert((e && e.error) || 'Could not cancel Pro. Please try again.'));
 }
 // Free-plan affordance for a metered AI feature (lifetime free cap). The metered
 // AI features don't auto-run for free accounts — this renders a PRO-badged
@@ -3598,21 +3632,23 @@ function freeAIGate(feature, label, onclick, exhaustedMsg) {
 }
 function showUpgrade(msg) {
     if (_promosHidden()) { showUnavailable(msg); return; }
-    const text = msg || 'This is part of StockScope Pro. Upgrade for unlimited access to AI features, full history, and more.';
+    // Monetisation is off: "Upgrade to Pro" now unlocks Pro instantly for free —
+    // no Stripe, no price. (grantPro hits /api/billing/grant-pro.)
+    const text = msg || 'Unlock everything in StockScope Pro — AI features, full history, unlimited watchlists and strategies, and more.';
     let el = document.getElementById('upgradeModal');
     if (!el) { el = document.createElement('div'); el.id = 'upgradeModal'; document.body.appendChild(el); }
     el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
         + 'justify-content:center;background:rgba(0,0,0,.6)';
     el.innerHTML = `<div style="background:var(--surface,#161b22);border:1px solid var(--border,#30363d);
         border-radius:12px;padding:28px;max-width:380px;width:90%;text-align:center">
-        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">Upgrade to StockScope Pro</div>
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text,#e6edf3)">Unlock StockScope Pro</div>
         <p style="font-size:14px;line-height:1.6;color:var(--text-dim,#8b949e);margin:0 0 20px">${text}</p>
-        <p style="font-size:12px;color:var(--text-dim,#8b949e);margin:0 0 16px">StockScope Pro — $9.99 CAD / month. Cancel anytime.</p>
+        <p style="font-size:12px;color:var(--text-dim,#8b949e);margin:0 0 16px">It’s free — every Pro feature, unlocked instantly.</p>
         <div style="display:flex;gap:10px;justify-content:center">
             <button onclick="closeUpgrade()" style="padding:9px 16px;background:transparent;border:1px solid var(--border,#30363d);
                 border-radius:6px;color:var(--text,#e6edf3);cursor:pointer">Maybe later</button>
-            <button onclick="startCheckout()" style="padding:9px 16px;background:#238636;border:none;
-                border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Upgrade — $9.99/mo</button>
+            <button onclick="grantPro()" style="padding:9px 16px;background:#238636;border:none;
+                border-radius:6px;color:#fff;font-weight:600;cursor:pointer">Unlock Pro — Free</button>
         </div>
     </div>`;
     el.onclick = (e) => { if (e.target === el) closeUpgrade(); };
@@ -3703,17 +3739,30 @@ function startCheckout() {
         .catch(e => alert((e && e.error) || 'Could not start checkout. Please try again.'));
 }
 
+// Monetisation is disabled: grant Pro for free (no Stripe). Re-hydrates the plan,
+// re-renders the topbar + current view so every gate unlocks immediately, then
+// shows the same welcome a paid upgrade would. startCheckout above is kept but
+// no longer wired to any button.
+function grantPro() {
+    closeUpgrade();
+    fetch('/api/billing/grant-pro', { method: 'POST' })
+        .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
+        .then(() => location.reload())   // full reload so every Pro gate re-evaluates
+        .catch(e => alert((e && e.error) || 'Could not unlock Pro. Please try again.'));
+}
+
 // Topbar billing affordance, set after Plan hydrates: subscribers get a
 // "Manage subscription" link, PRO_EMAILS pros get a badge, free users an Upgrade.
 function _renderBillingNav() {
     const el = document.getElementById('billingNav');
     if (el) {
-        // The topbar PRO badge is a button for every Pro user: Stripe subscribers
-        // get the Customer Portal (manage card / cancel); PRO_EMAILS-promoted pros
-        // (no Stripe subscription) get a short "nothing to manage" note instead.
+        // Pro users get a clickable PRO badge (→ manage/cancel); free users get an
+        // "Upgrade to Pro" button. Upgrading is now a free one-click grant (no
+        // Stripe), so the button no longer depends on billing being configured —
+        // only on the user not having hidden promotions.
         if (Plan.isPro()) {
             el.innerHTML = proManageButton();
-        } else if (Plan.billingEnabled() && !_promosHidden()) {
+        } else if (!_promosHidden()) {
             el.innerHTML = `<button class="btn" style="border:1px solid transparent;color:#d29922" onclick="showUpgrade()">Upgrade to Pro</button>`;
         } else {
             el.innerHTML = '';
@@ -8628,14 +8677,10 @@ async function searchStock() {
             window.location.href = '/login';
             return;
         }
-        const isNetErr = err.message.includes('fetch') || err.message.includes('network') || err.message.includes('connect');
-        const hint = isNetErr
-            ? 'Cannot reach the server. Make sure <code style="background:var(--surface2);padding:1px 5px;border-radius:3px">python stock_server.py</code> is running, then try again.'
-            : escHtml(err.message);
         document.getElementById('main').innerHTML = `
             <div class="error-box">
-                <strong>Could not load data for "${ticker}"</strong>
-                <span>${hint}</span>
+                <strong>Couldn’t load data for “${ticker}”</strong>
+                <span>${escHtml(friendlyError(err))}</span>
             </div>`;
     }
 }
@@ -8936,8 +8981,8 @@ async function showInstitutionPage(cik, name) {
         console.error(err);
         document.getElementById('main').innerHTML = `
             <div class="error-box">
-                <strong>Could not load data for "${escHtml(name || cik)}"</strong>
-                <span>${escHtml(err.message)}</span>
+                <strong>Couldn’t load data for “${escHtml(name || cik)}”</strong>
+                <span>${escHtml(friendlyError(err))}</span>
             </div>`;
     }
 }
@@ -9101,8 +9146,8 @@ async function showSectorPage(name) {
         console.error(err);
         document.getElementById('main').innerHTML = `
             <div class="error-box">
-                <strong>Could not load the ${escHtml(name)} sector</strong>
-                <span>${escHtml(err.message)}</span>
+                <strong>Couldn’t load the ${escHtml(name)} sector</strong>
+                <span>${escHtml(friendlyError(err))}</span>
             </div>`;
     }
 }
@@ -10044,8 +10089,34 @@ function _setIhSearch(v)  { _ihSearch = v; _renderIhTable(); }
 // ── Local server fetch ────────────────────────────────────────
 async function fi(path, signal) {
     const res = await fetch(path, signal ? { signal } : {});
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; throw e; }
     return res.json();
+}
+
+// Turn a fetch error into a clear, user-facing sentence (no raw HTTP codes or
+// internal config detail). Used by the page-level "could not load" surfaces so a
+// data outage reads plainly instead of "HTTP 503". Specific app-level messages
+// (e.g. "No 13F filings found for this institution.") are passed through as-is;
+// only network failures and HTTP-status errors get a mapped, friendly message.
+function friendlyError(err) {
+    const m = (err && err.message) || '';
+    if (/fetch|network|connect|Failed to fetch/i.test(m)) {
+        return 'Can’t reach the server. Check your connection and try again.';
+    }
+    if (err && err.status) {
+        switch (err.status) {
+            case 503: return 'Market data is temporarily unavailable. Please try again in a few minutes.';
+            case 429: return 'You’re loading data a bit too fast — please wait a moment and try again.';
+            case 500:
+            case 502:
+            case 504: return 'Something went wrong loading this data. Please try again shortly.';
+            case 404: return 'We couldn’t find data for this.';
+        }
+        return 'This data is currently unavailable. Please try again shortly.';
+    }
+    // No HTTP status → a specific, human-readable app message; keep it.
+    if (m && !/^HTTP\s*\d/.test(m)) return m;
+    return 'This data is currently unavailable. Please try again shortly.';
 }
 
 // ── Date helpers ─────────────────────────────────────────────
@@ -11764,7 +11835,7 @@ async function showFundamentals() {
         document.getElementById('fpScrollOuter').scrollTop = 0;
     } catch (e) {
         document.getElementById('fpBody').innerHTML =
-            `<div class="fp-loading" style="color:#f85149">Failed to load fundamentals: ${escHtml(e.message)}</div>`;
+            `<div class="fp-loading" style="color:#f85149">Couldn’t load fundamentals — ${escHtml(friendlyError(e))}</div>`;
         return;
     }
 
@@ -12001,7 +12072,7 @@ async function showAnalystActivity() {
         document.getElementById('apScrollOuter').scrollTop = 0;
     } catch (e) {
         document.getElementById('apBody').innerHTML =
-            `<div class="fp-loading" style="color:#f85149">Failed to load analyst activity: ${escHtml(e.message)}</div>`;
+            `<div class="fp-loading" style="color:#f85149">Couldn’t load analyst activity — ${escHtml(friendlyError(e))}</div>`;
     }
 }
 
@@ -12045,7 +12116,7 @@ async function showInsiderPage() {
         document.getElementById('insiderPageScrollOuter').scrollTop = 0;
     } catch (e) {
         document.getElementById('insiderPageBody').innerHTML =
-            `<div class="fp-loading" style="color:#f85149">Failed to load insider activity: ${escHtml(e.message)}</div>`;
+            `<div class="fp-loading" style="color:#f85149">Couldn’t load insider activity — ${escHtml(friendlyError(e))}</div>`;
     }
 }
 
@@ -12482,7 +12553,7 @@ async function showInstitutionalActivity(autoHolder = null) {
         }
     } catch (e) {
         document.getElementById('iaBody').innerHTML =
-            `<div class="fp-loading" style="color:#f85149">Failed to load institutional activity: ${escHtml(e.message)}</div>`;
+            `<div class="fp-loading" style="color:#f85149">Couldn’t load institutional activity — ${escHtml(friendlyError(e))}</div>`;
     } finally {
         clearInterval(tickTimer);
         clearTimeout(decideTimer);

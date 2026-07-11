@@ -256,6 +256,12 @@ _FREE_AI_LIMITS = {'analyze': 2, 'strategy_describe': 2, 'find_setups': 2,
                    'news_chart': 5, 'market_brief': 10, 'find_auto': 2,
                    'events': 3, 'company_desc': 3, 'transcript': 3}
 
+# User-facing 503 body for data endpoints when the market-data provider isn't
+# available (no FMP_KEY, or the key is rejected). Kept free of internal detail
+# (no ".env" / key names) so it reads fine if it ever surfaces to a user; the
+# specific "FMP_KEY not set" reason is logged separately for the operator.
+_DATA_UNAVAILABLE_MSG = 'Market data is temporarily unavailable. Please try again later.'
+
 
 def _sync_comped_plan(user):
     """Reconcile a comped account with the PRO_EMAILS list, BOTH ways: promote to
@@ -271,10 +277,21 @@ def _sync_comped_plan(user):
     if listed and plan != 'pro':
         db.set_user_plan(user['id'], 'pro')
         user['plan'] = 'pro'
-    elif not listed and plan == 'pro' and not user.get('stripe_customer_id'):
+    elif (not listed and plan == 'pro'
+          and not user.get('stripe_customer_id')
+          and not user.get('granted_pro')):
+        # Not comped, not a Stripe sub, not a free grant → nothing keeps this
+        # 'pro', so it was a PRO_EMAILS grant whose email has since been removed.
         db.set_user_plan(user['id'], 'free')
         user['plan'] = 'free'
     return user.get('plan', 'free')
+
+
+def _pro_is_sticky(user):
+    """A pro that must NOT be demoted by the comp-list sweep — a Stripe
+    subscriber or a directly-granted (free 'unlock Pro') account. Cached in the
+    session so _current_plan can fast-path it without a DB hit."""
+    return bool(user.get('stripe_customer_id')) or bool(user.get('granted_pro'))
 
 
 def _login_user(user):
@@ -285,8 +302,8 @@ def _login_user(user):
     session['user_id'] = user['id']
     session['email']   = user['email']
     session['plan']    = user.get('plan', 'free')
-    # Lets _current_plan fast-path a Stripe-backed pro without a per-request DB hit.
-    session['stripe_pro'] = user.get('plan') == 'pro' and bool(user.get('stripe_customer_id'))
+    # Lets _current_plan fast-path a Stripe-backed or granted pro without a DB hit.
+    session['pro_sticky'] = user.get('plan') == 'pro' and _pro_is_sticky(user)
 
 
 # ── Remember-me (persistent login) ────────────────────────────
@@ -354,20 +371,20 @@ def _current_plan():
     plan   = session.get('plan')
     listed = (session.get('email') or '').lower() in PRO_EMAILS
     # Fast paths (no DB hit) when the cached plan already agrees with the comp list
-    # or a known Stripe subscription.
-    if plan == 'pro' and (listed or session.get('stripe_pro')):
+    # or a known sticky (Stripe / granted) pro.
+    if plan == 'pro' and (listed or session.get('pro_sticky')):
         return 'pro'
     if plan == 'free' and not listed:
         return 'free'
     # Reconcile from the DB: heals a missing cache, promotes/demotes comped
-    # accounts after PRO_EMAILS changes, and confirms Stripe-backed pros (cached
-    # via stripe_pro so we don't re-hit the DB on every request).
+    # accounts after PRO_EMAILS changes, and confirms sticky pros (cached via
+    # pro_sticky so we don't re-hit the DB on every request).
     u = db.get_user_by_id(uid) if uid else None
     if not u:
         return plan or 'free'
     resolved = _sync_comped_plan(u)
     session['plan']       = resolved
-    session['stripe_pro'] = resolved == 'pro' and bool(u.get('stripe_customer_id'))
+    session['pro_sticky'] = resolved == 'pro' and _pro_is_sticky(u)
     return resolved
 
 
@@ -785,8 +802,7 @@ def api(endpoint, ticker):
     if _is_guest() and endpoint not in _GUEST_ENDPOINTS:
         return _signin_required('Sign in free to unlock full financials, history, and AI features.')
     if endpoint in _API_FMP_REQUIRED and not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     # Free-plan metering for the per-ticker Claude features (news summary,
     # upcoming events, company description, earnings-transcript summary) lives
     # inside their own adapters via free_quota / hand-rolled counters — there is
@@ -802,8 +818,7 @@ def api(endpoint, ticker):
 @public_route(30, 10, 60)     # signed-in 30/min/user · guest 10/min/IP
 def api_search():
     if not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     return _search_fmp(request.args.get('q') or '')
 
 
@@ -815,8 +830,7 @@ def api_search():
 @public_route(30, 15, 60)     # signed-in 30/min/user · guest 15/min/IP
 def api_sector():
     if not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     sector = canonical_sector(request.args.get('name') or '')
     if not sector:
         return json_error(404, 'Unknown sector.')
@@ -832,8 +846,7 @@ def api_sector():
 @public_route(60, 20, 60)     # signed-in 60/min/user · guest 20/min/IP
 def api_market_overview():
     if not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     return _market_overview_fmp()
 
 
@@ -841,8 +854,7 @@ def api_market_overview():
 @public_route(60, 20, 60)     # signed-in 60/min/user · guest 20/min/IP
 def api_market_calendar():
     if not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     return _market_calendar_fmp()
 
 
@@ -878,8 +890,7 @@ _SSE_PAD = ':' + (' ' * 4096) + '\n'   # comment line — ignored by the EventSo
 @requires_auth
 def api_institutional_activity_stream(ticker):
     if not FMP_KEY:
-        return json_error(503,
-            'FMP_KEY not configured. Add your Premium key to .env to enable data endpoints.')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
     if not _SYMBOL_RE.match(ticker):
         return json_error(400, 'Invalid symbol.')
 
@@ -1072,6 +1083,41 @@ def api_billing_portal():
     if not url:
         return json_error(400, 'No subscription to manage.')
     return json_ok({'url': url})
+
+
+@app.route('/api/billing/grant-pro', methods=['POST'])
+@requires_auth
+@rate_limited(10, 60)
+def api_billing_grant_pro():
+    """Grant the current account Pro for free — monetisation is disabled, so the
+    "Upgrade to Pro" button unlocks Pro directly instead of going through Stripe.
+    Persists plan='pro' + the granted_pro flag (so _sync_comped_plan won't demote
+    it) and updates the session so every gate applies immediately. The Stripe
+    checkout path (api_billing_checkout / billing.py) is left intact but unused."""
+    uid = current_user_id()
+    db.set_user_plan(uid, 'pro')
+    db.set_granted_pro(uid, True)
+    session['plan']       = 'pro'
+    session['pro_sticky'] = True
+    return json_ok({'plan': 'pro'})
+
+
+@app.route('/api/billing/cancel-pro', methods=['POST'])
+@requires_auth
+@rate_limited(10, 60)
+def api_billing_cancel_pro():
+    """Cancel a free (directly-granted) Pro membership — the counterpart to
+    grant-pro now that monetisation is off. Downgrades to free, clears the
+    granted_pro flag, and updates the session so the gates re-apply immediately.
+    (A real Stripe subscriber, if any legacy ones exist, cancels via the Customer
+    Portal instead — the SPA only calls this for non-Stripe pros. Note: an account
+    listed in PRO_EMAILS will be re-promoted on the next request by design.)"""
+    uid = current_user_id()
+    db.set_user_plan(uid, 'free')
+    db.set_granted_pro(uid, False)
+    session['plan']       = 'free'
+    session['pro_sticky'] = False
+    return json_ok({'plan': 'free'})
 
 
 @app.route('/api/billing/sync', methods=['POST'])
@@ -1272,9 +1318,7 @@ def api_strategy_find_auto():
     if not ANTHROPIC_KEY:
         return json_error(503, 'Set ANTHROPIC_KEY to enable AI features')
     if not FMP_KEY:
-        return json_error(503,
-            'Set FMP_KEY in .env to enable Auto-Scan Market. '
-            'Get a free key at https://site.financialmodelingprep.com')
+        return json_error(503, _DATA_UNAVAILABLE_MSG)
 
     body = request.get_json(silent=True) or {}
     description = (body.get('description') or '').strip()

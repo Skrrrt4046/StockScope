@@ -112,6 +112,11 @@ USERS = Table(
     # Stripe Customer id (cus_…) once the user starts a checkout; NULL otherwise.
     # Maps subscription webhooks back to the account. Indexed for that lookup.
     Column('stripe_customer_id', String(64), index=True, nullable=True),
+    # True when Pro was granted directly (the free "unlock Pro" path — monetisation
+    # is off), as opposed to via Stripe or PRO_EMAILS. This is what makes such a
+    # grant STICK: routes._sync_comped_plan would otherwise demote any 'pro' with
+    # no stripe_customer_id that isn't in PRO_EMAILS. Default False.
+    Column('granted_pro',   Boolean, nullable=False, default=False),
     # Vestigial: there is no admin account or admin-gated route anymore. The
     # column stays (always False) because dropping it would be a destructive
     # cross-dialect migration on the live DB for no user-visible gain; nothing
@@ -216,6 +221,7 @@ def _user_row_to_dict(row):
         'email_verified': bool(row.email_verified),
         'plan':  row.plan or 'free',
         'stripe_customer_id': row.stripe_customer_id,
+        'granted_pro': bool(row.granted_pro),
     }
 
 
@@ -299,6 +305,19 @@ def init_db():
                 if 'stripe_customer_id' not in {c['name'] for c in inspect(conn).get_columns('users')}:
                     raise
 
+    if 'granted_pro' not in existing_cols:
+        # Same race-safe ALTER + backfill. Every pre-existing account is FALSE
+        # (their 'pro', if any, came from Stripe or PRO_EMAILS, not a free grant).
+        try:
+            with ENGINE.begin() as conn:
+                conn.exec_driver_sql('ALTER TABLE users ADD COLUMN granted_pro BOOLEAN')
+                conn.exec_driver_sql('UPDATE users SET granted_pro = FALSE WHERE granted_pro IS NULL')
+            print('  [db] migrated: added users.granted_pro')
+        except Exception:
+            with ENGINE.connect() as conn:
+                if 'granted_pro' not in {c['name'] for c in inspect(conn).get_columns('users')}:
+                    raise
+
 
 # ── Users / auth ──────────────────────────────────────────────
 def create_user(email, password):
@@ -355,6 +374,15 @@ def set_user_plan(user_id, plan):
     PRO_EMAILS promotion on login and by the Stripe webhook."""
     with ENGINE.begin() as conn:
         conn.execute(update(USERS).where(USERS.c.id == user_id).values(plan=plan))
+
+
+def set_granted_pro(user_id, value=True):
+    """Flag (or clear) a directly-granted Pro account — the free 'unlock Pro'
+    path. Distinct from Stripe/PRO_EMAILS so routes._sync_comped_plan leaves it
+    alone (won't demote it back to free)."""
+    with ENGINE.begin() as conn:
+        conn.execute(update(USERS).where(USERS.c.id == user_id)
+                     .values(granted_pro=bool(value)))
 
 
 def set_stripe_customer_id(user_id, customer_id):
