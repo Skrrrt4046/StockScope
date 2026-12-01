@@ -3,6 +3,7 @@
 Stock research and trading-strategy analytics in one place: live quotes, fundamentals, analyst consensus, 13F institutional ownership, ETF, fund and sector data, plus tools to track your trades and test whether your strategy has a statistically real edge.
  
 **Live site:** [stock--scope.com](https://stock--scope.com)
+(Site may be unavailable due to high monthly fees, as this was only a temporary side project)
  
 **Built with:** Python, Flask, PostgreSQL, Redis, vanilla JavaScript, Anthropic Claude API, Stripe, Google OAuth, Gunicorn, Railway
  
